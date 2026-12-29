@@ -1404,6 +1404,13 @@ async def admin_partners(admin: dict = Depends(_require_super_admin)):
     return await db.partner_teachers.find({}, {"_id":0}).to_list(100)
 
 
+@app.put("/api/admin/partners/{partner_id}")
+async def admin_partner_update(partner_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    body.pop("id", None)
+    await db.partner_teachers.update_one({"id": partner_id}, {"$set": body})
+    return await db.partner_teachers.find_one({"id": partner_id}, {"_id":0}) or {}
+
+
 @app.put("/api/admin/reels/{reel_id}")
 async def admin_reel_update(reel_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
     await db.exam_reels.update_one({"id": reel_id}, {"$set": body})
