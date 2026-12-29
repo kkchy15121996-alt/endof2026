@@ -1,9 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiGet } from "@/lib/api";
-import type { TestAttemptOut } from "@/lib/types";
+import type { TestAttemptOut, TestResult } from "@/lib/types";
+import PostTestAnalytics from "@/components/PostTestAnalytics";
 
 export default function Analytics() {
+  const [searchParams]=useSearchParams();
+  const attempt=searchParams.get("attempt");
+  const test=searchParams.get("test");
+  const attemptResult=useQuery({queryKey:["tests",test,"attempt",attempt],queryFn:()=>apiGet<TestResult>(`/tests/${test}/attempts/${attempt}`),enabled:Boolean(attempt&&test),retry:false});
+  const attemptAnalytics=useQuery({queryKey:["tests","attempt",attempt,"analytics"],queryFn:()=>apiGet<TestResult["analytics"]>(`/tests/attempts/${attempt}/analytics`),enabled:Boolean(attempt),retry:false});
   const attempts = useQuery({ queryKey: ["tests", "my-attempts"], queryFn: () => apiGet<TestAttemptOut[]>("/tests/my-attempts") });
   const data = (attempts.data ?? []).slice().reverse();
   const trajectory = data.map((item, i) => ({ label: `Attempt ${i+1}`, score: item.score, percentile: item.accuracy, cutoff: 55 }));
@@ -12,6 +19,11 @@ export default function Analytics() {
     { axis:"Question Selection", you:68, topper:89 }, { axis:"Stamina", you:64, topper:88 }, { axis:"Cutoff Margin", you:58, topper:95 },
   ];
   const heat = Array.from({length:140},(_,i)=>({day:i,count:(i*11+i*i)%7}));
+  if(attempt&&(attemptResult.isError||attemptAnalytics.isError))return <div className="p-8 text-rose-700">Attempt analytics unavailable. Please reopen the attempt from My Attempts.</div>;
+  if(attempt&&attemptResult.data){
+    if(attemptResult.isLoading||attemptAnalytics.isLoading||!attemptAnalytics.data)return <div className="p-8">Loading deep post-test analytics…</div>;
+    return <div className="p-4 sm:p-6"><PostTestAnalytics result={{...attemptResult.data,analytics:attemptAnalytics.data}}/></div>;
+  }
   return <div className="space-y-6 p-4 sm:p-6">
     <header><p className="text-xs font-black uppercase tracking-[0.18em] text-indigo-600">Personal Analytics Lab</p><h1 className="mt-2 font-heading text-4xl font-black">Your Exam Intelligence</h1></header>
     <section className="grid gap-5 lg:grid-cols-2">
