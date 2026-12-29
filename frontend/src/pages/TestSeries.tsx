@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/hooks/useMe";
 import { useSite } from "@/hooks/useSite";
 import { useQuery } from "@tanstack/react-query";
@@ -61,6 +61,7 @@ export default function TestSeries() {
   const [selectedExam, setSelectedExam] = useState("");
   const [selectedSubfolder, setSelectedSubfolder] = useState("");
   const [catalogSearch, setCatalogSearch] = useState("");
+  const sliderRef = useRef<HTMLDivElement>(null);
   const { data: meUser } = useMe();
   const site = useSite().data;
   const copy = (key: string) => testCopy(site?.test_ui_config, key);
@@ -114,11 +115,27 @@ export default function TestSeries() {
   const categoryFolders = (catalog.data?.folders ?? []).filter((exam) => exam.category_id === selectedCategory);
   const visibleFolders = categoryFolders.filter((exam) => `${exam.name} ${exam.tagline}`.toLowerCase().includes(catalogSearch.toLowerCase()));
   const examSubfolders = (catalog.data?.subfolders ?? []).filter((item) => item.exam_id === selectedExam);
+  const catalogTests = catalog.data?.tests ?? tests.data ?? [];
+  const visibleCatalogTests = catalogTests.filter((test) =>
+    (!selectedExam || test.exam_id === selectedExam)
+    && (!selectedSubfolder || test.subfolder_id === selectedSubfolder),
+  );
+
+  useEffect(() => {
+    const slider = sliderRef.current;
+    if (!slider || (catalog.data?.sliders?.length ?? 0) < 2) return;
+    const interval = window.setInterval(() => {
+      const width = slider.clientWidth;
+      const next = slider.scrollLeft + width >= slider.scrollWidth - 2 ? 0 : slider.scrollLeft + width;
+      slider.scrollTo({ left: next, behavior: "smooth" });
+    }, 4500);
+    return () => window.clearInterval(interval);
+  }, [catalog.data?.sliders?.length]);
 
   return (
     <div className="space-y-8" data-testid="test-series-page">
       <section className="overflow-hidden rounded-3xl bg-slate-950 text-white" data-testid="exam-slider">
-        <div className="flex snap-x overflow-x-auto">{(catalog.data?.sliders ?? []).map((slide) => (
+        <div ref={sliderRef} className="flex snap-x overflow-x-auto scroll-smooth">{(catalog.data?.sliders ?? []).map((slide) => (
           <article key={slide.id} className="relative min-w-full snap-start">
             <img src={slide.image_url} alt={slide.title} className="h-56 w-full object-cover opacity-70 sm:h-72"/>
             <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/70 to-transparent"/>
@@ -165,6 +182,32 @@ export default function TestSeries() {
           {examSubfolders.map((item)=><button key={item.id} onClick={()=>setSelectedSubfolder(item.id)} className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold ${selectedSubfolder===item.id?"bg-sky-600 text-white":"bg-slate-100"}`}>{item.name}</button>)}
         </div>
       </section>}
+      <section className="rounded-3xl border border-slate-200 bg-white p-5" data-testid="exam-test-cards">
+        <h2 className="font-heading text-2xl">{selectedExamData ? `${selectedExamData.name} Tests` : "All Exam Tests"}</h2>
+        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {visibleCatalogTests.map((test) => {
+            const attempt = latestAttempt.get(test.id);
+            return (
+              <article key={test.id} className="rounded-2xl border border-slate-200 p-5">
+                <span className="rounded-full bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700">{test.exam_category}</span>
+                <h3 className="mt-3 font-heading text-xl">{test.title}</h3>
+                <p className="mt-2 text-sm text-slate-600">{test.description}</p>
+                <div className="mt-4 flex flex-wrap gap-3 text-xs text-slate-500">
+                  <span><Layers className="mr-1 inline size-3.5"/>{test.question_count} Questions</span>
+                  <span><Clock className="mr-1 inline size-3.5"/>{test.duration_mins} Mins</span>
+                  <span><Star className="mr-1 inline size-3.5"/>+{test.marks_per_q} / −{test.negative}</span>
+                  <span>{test.question_count * test.marks_per_q} Marks</span>
+                </div>
+                <div className="mt-5 flex gap-2">
+                  {attempt?.has_analysis && <Link to={`/test-series/${test.id}?attempt=${attempt.id}`} className="flex-1 rounded-full border border-sky-600 px-3 py-2.5 text-center text-sm font-semibold text-sky-700">Analysis</Link>}
+                  <Link to={`/test-series/${test.id}`} className="flex-1 rounded-full bg-sky-600 px-3 py-2.5 text-center text-sm font-semibold text-white">{attempt ? "Reattempt" : "Start Now"}</Link>
+                </div>
+              </article>
+            );
+          })}
+          {visibleCatalogTests.length === 0 && <p className="col-span-full rounded-2xl bg-slate-50 p-8 text-center text-sm text-slate-500">No tests in this sub-folder yet.</p>}
+        </div>
+      </section>
       <header>
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">{copy("catalog_eyebrow")}</p>
         <h1 className="mt-2 font-heading text-4xl tracking-tight text-slate-900">{copy("catalog_title")}</h1>
@@ -230,7 +273,7 @@ export default function TestSeries() {
         </section>
       )}
 
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]" data-testid="test-catalog-filters">
+      <section className="hidden rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]" data-testid="test-catalog-filters">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-heading text-xl text-slate-900">{copy("filters_title")}</h2>
           <button
@@ -262,6 +305,7 @@ export default function TestSeries() {
         </div>
       </section>
 
+      <div className="hidden">
       {tests.isLoading && <PageLoader label={copy("loading_catalog")} />}
       {tests.isError && <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500" data-testid="tests-error">{copy("catalog_error")}</p>}
       {!tests.isLoading && !tests.isError && (
@@ -317,6 +361,7 @@ export default function TestSeries() {
           {visibleTests.length === 0 && <p className="col-span-full rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">{copy("no_filter_results")}</p>}
         </div>
       )}
+      </div>
 
       <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] sm:p-8" data-testid="my-attempts-section">
         <h2 className="flex items-center gap-2 font-heading text-2xl text-slate-900"><Trophy className="size-5 text-amber-500" /> {copy("attempts_title")}</h2>

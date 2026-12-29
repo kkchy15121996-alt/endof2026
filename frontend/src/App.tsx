@@ -80,6 +80,7 @@ export default function App() {
       <Route path="/courses" element={<AppShell><Courses /></AppShell>} />
       <Route path="/pyq-practice" element={<AppShell><PyqPractice /></AppShell>} />
       <Route path="/test-series" element={<AppShell><TestSeries /></AppShell>} />
+      <Route path="/tests" element={<AppShell><TestSeries /></AppShell>} />
       <Route path="/test-series/:testId" element={<AppShell><TestTake /></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />
       <Route path="/ai-examiner" element={<AppShell><AiExaminer /></AppShell>} />

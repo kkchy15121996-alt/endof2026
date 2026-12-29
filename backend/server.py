@@ -4,6 +4,7 @@ import inspect
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
+from fastapi.encoders import jsonable_encoder
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
@@ -370,8 +371,7 @@ def _exam_doc(model: BaseModel) -> dict:
 
 
 async def _seed_exam_catalog():
-    if await db.exam_categories.count_documents({}) > 0:
-        return
+    has_categories = await db.exam_categories.count_documents({}) > 0
     categories = [
         {"id": "cat-ssc", "name": "SSC Exams", "image_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=800", "icon_url": "", "accent_color": "#0284C7", "order": 1, "is_active": True},
         {"id": "cat-banking", "name": "Banking Exams", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=800", "icon_url": "", "accent_color": "#059669", "order": 2, "is_active": True},
@@ -398,10 +398,11 @@ async def _seed_exam_catalog():
         {"id": "slider-banking", "title": "Banking Exams", "subtitle": "IBPS PO & SBI PO practice", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=1400", "badge_text": "FREE", "target_exam_id": "exam-ibps-po", "order": 2, "is_active": True},
         {"id": "slider-railway", "title": "RRB NTPC", "subtitle": "Previous year papers and mocks", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=1400", "badge_text": "HOT", "target_exam_id": "exam-rrb-ntpc", "order": 3, "is_active": True},
     ]
-    await db.exam_categories.insert_many(categories)
-    await db.exam_folders.insert_many(folders)
-    await db.test_subfolders.insert_many(subfolders)
-    await db.exam_sliders.insert_many(sliders)
+    if not has_categories:
+        await db.exam_categories.insert_many(categories)
+        await db.exam_folders.insert_many(folders)
+        await db.test_subfolders.insert_many(subfolders)
+        await db.exam_sliders.insert_many(sliders)
 
     sample_questions = [
         {"id": "sample-ssc-q1", "kind": "ai", "subject": "General Intelligence", "topic": "Analogy", "topic_tag": "Analogy",
@@ -417,7 +418,8 @@ async def _seed_exam_catalog():
          "options_hi": [{"key":"A","text":"अनुच्छेद 14"},{"key":"B","text":"अनुच्छेद 19"},{"key":"C","text":"अनुच्छेद 21"},{"key":"D","text":"अनुच्छेद 32"}],
          "answer_key":"A","explanation":"Article 14 guarantees equality before law and equal protection of laws.","difficulty":"moderate","chapter":"Constitution","created_at":datetime.now(timezone.utc)},
     ]
-    await db.questions.insert_many(sample_questions)
+    for question in sample_questions:
+        await db.questions.update_one({"id": question["id"]}, {"$set": question}, upsert=True)
     sample_test = {
         "id": "sample-ssc-cgl-full", "title": "SSC CGL Full Length Sample", "description": "Bilingual sample mock with live analytics",
         "subject": "Mixed", "subjects": ["General Intelligence", "General Awareness"], "kind": "full",
@@ -427,7 +429,7 @@ async def _seed_exam_catalog():
         "sections": ["PART-A", "PART-B", "PART-C", "PART-D"], "cutoffs": {"UR": 2.0, "OBC": 1.5, "EWS": 1.8, "SC": 1.0, "ST": 0.8},
         "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
     }
-    await db.tests.insert_one(sample_test)
+    await db.tests.update_one({"id": sample_test["id"]}, {"$set": sample_test}, upsert=True)
 
     sample2_questions = [
         {"id": "sample-banking-q1", "kind": "ai", "subject": "Quantitative Aptitude", "topic": "Percentage", "topic_tag": "Percentage",
@@ -443,7 +445,8 @@ async def _seed_exam_catalog():
          "options_hi": [{"key":"A","text":"28"},{"key":"B","text":"30"},{"key":"C","text":"32"},{"key":"D","text":"36"}],
          "answer_key":"B","explanation":"The differences are 4, 6, 8, so the next difference is 10 and 20 + 10 = 30.","difficulty":"moderate","chapter":"Series","created_at":datetime.now(timezone.utc)},
     ]
-    await db.questions.insert_many(sample2_questions)
+    for question in sample2_questions:
+        await db.questions.update_one({"id": question["id"]}, {"$set": question}, upsert=True)
     sample2_test = {
         "id": "sample-ibps-po-full", "title": "IBPS PO Full Length Sample", "description": "Bilingual banking sample mock",
         "subject": "Mixed", "subjects": ["Quantitative Aptitude", "Reasoning"], "kind": "full",
@@ -453,7 +456,7 @@ async def _seed_exam_catalog():
         "sections": ["PART-A", "PART-B", "PART-C", "PART-D"], "cutoffs": {"UR": 1.0, "OBC": 0.8, "EWS": 0.9, "SC": 0.6, "ST": 0.5},
         "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
     }
-    await db.tests.insert_one(sample2_test)
+    await db.tests.update_one({"id": sample2_test["id"]}, {"$set": sample2_test}, upsert=True)
 
 
 @app.get("/api/exams/catalog")
@@ -467,7 +470,7 @@ async def public_exam_catalog():
     tests = await db.tests.find({"exam_id": {"$exists": True}}, {"_id": 0}).sort("created_at", -1).to_list(500)
     for test in tests:
         test["question_count"] = len(test.get("question_ids", []))
-    return JSONResponse({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "tests": tests}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "tests": tests}), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/admin/exams/{kind}")

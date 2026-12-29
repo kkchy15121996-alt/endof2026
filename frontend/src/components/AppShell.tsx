@@ -31,7 +31,7 @@ export function Accent({ text, className = "text-sky-500" }: { text: string; cla
 export const DEFAULT_NAV: NavItem[] = [
   { label: "Dashboard", to: "/dashboard", group: "main", highlight: false, badge: "" },
   { label: "Current Affairs", to: "/current-affairs", group: "main", highlight: false, badge: "LIVE" },
-  { label: "Test Series", to: "/test-series", group: "main", highlight: false, badge: "" },
+  { label: "Tests / Exams", to: "/test-series", group: "main", highlight: false, badge: "" },
   { label: "Mains", to: "/mains-evaluator", group: "more", highlight: false, badge: "" },
   { label: "PYQ Practice", to: "/pyq-practice", group: "more", highlight: false, badge: "" },
   { label: "AI Examiner", to: "/ai-examiner", group: "more", highlight: false, badge: "" },
@@ -219,7 +219,7 @@ function DesktopNav() {
         Exam Notifications
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
       </NavLink>
-      <NavLink to="/test-series" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Test Series</NavLink>
+      <NavLink to="/test-series" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Tests / Exams</NavLink>
       <DropdownMenu>
         <DropdownMenuTrigger data-testid="nav-exam-help" className="flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 outline-none hover:bg-sky-50">
           Exam Help <ChevronDown className="size-3.5" />
@@ -244,7 +244,7 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
   const all = [
     { label: "Current Affairs", to: "/current-affairs" },
     { label: `Exam Notifications${site?.new_badge_visible ? ` ${site.new_badge_text || "NEW"}` : ""}`, to: "/desk/exam-notifications" },
-    { label: "Test Series", to: "/test-series" },
+    { label: "Tests / Exams", to: "/test-series" },
     { label: "Mains PYQ Practice", to: "/pyq-practice" },
     { label: "AI Examiner", to: "/ai-examiner" },
     { label: "AI Mentor", to: "/ai-mentor" },
