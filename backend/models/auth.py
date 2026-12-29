@@ -39,3 +39,8 @@ class UserOut(BaseModel):
     xp: int = 0
     role: str = "student"  # student | admin
     created_at: datetime
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: UserOut

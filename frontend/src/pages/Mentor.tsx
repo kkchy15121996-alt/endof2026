@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bot, Loader2, Send } from "lucide-react";
-import { API_BASE, ApiError, apiGet } from "@/lib/api";
+import { API_BASE, ApiError, apiGet, getAuthHeaders } from "@/lib/api";
 import { useSite } from "@/hooks/useSite";
 import { useMe } from "@/hooks/useMe";
 import type { MentorMessage } from "@/lib/types";
@@ -87,7 +87,7 @@ export default function Mentor() {
       // SSE needs the raw stream body while using the configured backend origin.
       const res = await fetch(`${API_BASE}/mentor/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...await getAuthHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({ message, lang }),
         credentials: "include",
       });

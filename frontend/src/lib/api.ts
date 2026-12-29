@@ -27,20 +27,33 @@ export class ApiError extends Error {
 }
 
 type JsonBody = unknown;
+const AUTH_TOKEN_STORAGE_KEY = "kr_auth_token";
 
-// Cookie-session auth needs nothing here: the cookie rides same-origin fetches. Token sign-in
-// (Clerk) registers getToken via configureAuthSession (lib/session) or setAuthTokenGetter.
 export type TokenGetter = () => Promise<string | null | undefined>;
 let getAuthToken: TokenGetter | null = null;
 export function setAuthTokenGetter(getter: TokenGetter | null): void {
   getAuthToken = getter;
 }
 
+export function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+}
+
+export function setStoredAuthToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+  else window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+}
+
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  const token = (await getAuthToken?.()) || getStoredAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function request<T>(method: string, path: string, body?: JsonBody): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers = await getAuthHeaders();
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const token = await getAuthToken?.();
-  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
@@ -73,6 +86,7 @@ export async function apiUpload<T>(path: string, file: File): Promise<T> {
   form.append("file", file);
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
+    headers: await getAuthHeaders(),
     body: form,
     credentials: "include",
   });

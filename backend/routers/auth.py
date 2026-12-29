@@ -18,6 +18,7 @@ from lib.auth import (
     destroy_session,
     hash_password,
     require_user,
+    session_tokens_from_request,
     role_of,
     set_session_cookie,
     touch_activity,
@@ -25,7 +26,7 @@ from lib.auth import (
 )
 from lib.db import db
 from emailer import send_email
-from models.auth import ForgotPassword, PasswordChange, ResetPassword, UserCreate, UserLogin, UserOut
+from models.auth import AuthResponse, ForgotPassword, PasswordChange, ResetPassword, UserCreate, UserLogin, UserOut
 from pydantic import BaseModel
 from auth_providers import get_auth_config, send_otp, verify_otp
 
@@ -74,7 +75,7 @@ async def send_auth_otp(body: SendOtpIn):
     return await send_otp(db, body.channel, body.target, config)
 
 
-@router.post("/verify-otp", response_model=UserOut)
+@router.post("/verify-otp", response_model=AuthResponse)
 async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Response):
     await verify_otp(db, body.channel, body.target, body.otp)
     channel = body.channel.lower()
@@ -95,12 +96,11 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             "xp": 0,
         }
         await db.users.insert_one(doc)
-    set_session_cookie(response, await create_session(doc["id"]))
     await _record_auth_event(doc, "login", request)
-    return _out(doc)
+    return await _auth_response(doc, response)
 
 
-@router.post("/google", response_model=UserOut)
+@router.post("/google", response_model=AuthResponse)
 async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
     config = await get_auth_config(db)
     if not config.get("google_enabled", True):
@@ -129,9 +129,8 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
     if not doc:
         doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "streak_count": 0, "streak_last": None, "xp": 0}
         await db.users.insert_one(doc)
-    set_session_cookie(response, await create_session(doc["id"]))
     await _record_auth_event(doc, "login", request)
-    return _out(doc)
+    return await _auth_response(doc, response)
 
 
 def _out(doc: dict) -> UserOut:
@@ -147,7 +146,14 @@ def _out(doc: dict) -> UserOut:
     )
 
 
-@router.post("/signup", response_model=UserOut)
+async def _auth_response(doc: dict, response: Response) -> AuthResponse:
+    token = await create_session(doc["id"])
+    set_session_cookie(response, token)
+    return AuthResponse(token=token, user=_out(doc))
+
+
+@router.post("/register", response_model=AuthResponse, include_in_schema=False)
+@router.post("/signup", response_model=AuthResponse)
 async def signup(input: UserCreate, request: Request, response: Response):
     config = await get_auth_config(db)
     if not config.get("email_password", True):
@@ -169,12 +175,11 @@ async def signup(input: UserCreate, request: Request, response: Response):
         "xp": 0,
     }
     await db.users.insert_one(doc)
-    set_session_cookie(response, await create_session(doc["id"]))
     await _record_auth_event(doc, "signup", request)
-    return _out(doc)
+    return await _auth_response(doc, response)
 
 
-@router.post("/login", response_model=UserOut)
+@router.post("/login", response_model=AuthResponse)
 async def login(input: UserLogin, request: Request, response: Response):
     config = await get_auth_config(db)
     if not config.get("email_password", True):
@@ -183,17 +188,31 @@ async def login(input: UserLogin, request: Request, response: Response):
     if not doc or not verify_password(input.password, doc.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="invalid email or password")
     await touch_activity(doc)  # a returning login keeps the streak alive
-    set_session_cookie(response, await create_session(doc["id"]))
     await _record_auth_event(doc, "login", request)
-    return _out(doc)
+    return await _auth_response(doc, response)
+
+
+@router.post("/demo", response_model=AuthResponse)
+async def demo_login(request: Request, response: Response):
+    doc = await db.users.find_one({"email": "demo@kalamrobot.in"})
+    if not doc:
+        raise HTTPException(status_code=503, detail="demo account is not available")
+    await touch_activity(doc)
+    await _record_auth_event(doc, "login", request)
+    return await _auth_response(doc, response)
 
 
 @router.post("/logout")
 async def logout(request: Request, response: Response):
-    token = request.cookies.get(COOKIE_NAME)
-    if token:
+    for token in session_tokens_from_request(request):
         await destroy_session(token)
-    response.delete_cookie(COOKIE_NAME, path="/")
+    cross_site = os.getenv("APP_ENV", "").lower() == "production"
+    response.delete_cookie(
+        COOKIE_NAME,
+        path="/",
+        samesite="none" if cross_site else "lax",
+        secure=cross_site,
+    )
     return {"ok": True}
 
 
@@ -205,7 +224,10 @@ async def change_password(input: PasswordChange, request: Request, user: dict = 
         raise HTTPException(status_code=422, detail="new password must be at least 8 characters")
     await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(input.new_password)}})
     # sign out every other device; keep this one
-    await db.sessions.delete_many({"user_id": user["id"], "token": {"$ne": request.cookies.get(COOKIE_NAME)}})
+    await db.sessions.delete_many({
+        "user_id": user["id"],
+        "token": {"$nin": session_tokens_from_request(request)},
+    })
     return {"ok": True}
 
 

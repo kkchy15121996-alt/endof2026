@@ -1,16 +1,18 @@
-// Session boundary: cookie auth means the server holds the session; this module only
-// resets the react-query cache when a session starts or ends (lib owns the cache).
-import { apiPost } from "@/lib/api";
+import { apiPost, setStoredAuthToken } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
+import type { AuthResponse } from "@/lib/types";
 
-export async function beginSession(): Promise<void> {
-  await queryClient.invalidateQueries();
+export function beginSession(session: AuthResponse): void {
+  setStoredAuthToken(session.token);
+  queryClient.setQueryData(["me"], session.user);
+  void queryClient.invalidateQueries();
 }
 
 export async function endSession(redirect = "/"): Promise<void> {
   try {
     await apiPost("/auth/logout");
   } finally {
+    setStoredAuthToken(null);
     queryClient.clear();
     window.location.assign(redirect);
   }

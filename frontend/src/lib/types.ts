@@ -12,6 +12,11 @@ export interface UserOut {
   created_at: string;
 }
 
+export interface AuthResponse {
+  token: string;
+  user: UserOut;
+}
+
 export interface Option {
   key: string;
   text: string;

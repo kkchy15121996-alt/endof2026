@@ -56,19 +56,32 @@ async def destroy_session(token: str) -> None:
     await db.sessions.delete_one({"token": token})
 
 
+def session_tokens_from_request(request: Request) -> list[str]:
+    tokens: list[str] = []
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, credential = authorization.partition(" ")
+    if separator and scheme.lower() == "bearer" and credential.strip():
+        tokens.append(credential.strip())
+    cookie_token = request.cookies.get(COOKIE_NAME)
+    if cookie_token and cookie_token not in tokens:
+        tokens.append(cookie_token)
+    return tokens
+
+
 async def current_user(request: Request) -> dict | None:
     """The logged-in user document, or None."""
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        return None
-    session = await db.sessions.find_one({"token": token})
-    if not session:
-        return None
-    expires = session.get("expires_at")
-    if expires and expires.replace(tzinfo=timezone.utc) < utcnow():
-        await db.sessions.delete_one({"token": token})
-        return None
-    return await db.users.find_one({"id": session["user_id"]})
+    for token in session_tokens_from_request(request):
+        session = await db.sessions.find_one({"token": token})
+        if not session:
+            continue
+        expires = session.get("expires_at")
+        if expires and expires.replace(tzinfo=timezone.utc) < utcnow():
+            await db.sessions.delete_one({"token": token})
+            continue
+        user = await db.users.find_one({"id": session["user_id"]})
+        if user:
+            return user
+    return None
 
 
 async def require_user(request: Request) -> dict:

@@ -4,20 +4,16 @@ import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronLeft, ChevronRight, Flame, Target } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { apiGet } from "@/lib/api";
+import { apiGet, ApiError, apiPost } from "@/lib/api";
 import type { SiteSettings } from "@/lib/types";
 import { motion } from "motion/react";
-import { ApiError, apiPost } from "@/lib/api";
 import { beginSession } from "@/lib/session";
-import type { UserOut } from "@/lib/types";
+import type { AuthResponse } from "@/lib/types";
 import { Logo, SiteFooter } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-
-const DEMO_EMAIL = "demo@kalamrobot.in";
-const DEMO_PASSWORD = "demo1234";
 
 function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
@@ -101,33 +97,50 @@ export default function Login() {
     onError: (err) => toast.error(errorMessage(err)),
   });
   const verifyOtp = useMutation({
-    mutationFn: () => apiPost<UserOut>("/auth/verify-otp", { channel: otpChannel, target: otpTarget, otp: otpCode }),
-    onSuccess: async () => { await beginSession(); toast.success("Signed in successfully"); navigate("/"); },
+    mutationFn: () => apiPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpTarget, otp: otpCode }),
+    onSuccess: (session) => {
+      beginSession(session);
+      toast.success("Signed in successfully");
+      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+    },
     onError: (err) => toast.error(errorMessage(err)),
   });
   const google = useMutation({
-    mutationFn: () => apiPost<UserOut>("/auth/google", {}),
-    onSuccess: async () => { await beginSession(); toast.success("Signed in with Google"); navigate("/"); },
+    mutationFn: () => apiPost<AuthResponse>("/auth/google", {}),
+    onSuccess: (session) => {
+      beginSession(session);
+      toast.success("Signed in with Google");
+      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const demo = useMutation({
+    mutationFn: () => apiPost<AuthResponse>("/auth/demo"),
+    onSuccess: (session) => {
+      beginSession(session);
+      toast.success(`Welcome back, ${session.user.name}!`);
+      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+    },
     onError: (err) => toast.error(errorMessage(err)),
   });
 
   const login = useMutation({
-    mutationFn: (body: { email: string; password: string }) => apiPost<UserOut>("/auth/login", body),
-    onSuccess: async (user) => {
-      await beginSession();
-      toast.success(`Welcome back, ${user.name}!`);
-      navigate(user.role === "admin" ? "/admin" : "/dashboard");
+    mutationFn: (body: { email: string; password: string }) => apiPost<AuthResponse>("/auth/login", body),
+    onSuccess: (session) => {
+      beginSession(session);
+      toast.success(`Welcome back, ${session.user.name}!`);
+      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
 
   const signup = useMutation({
     mutationFn: (body: { name: string; email: string; password: string }) =>
-      apiPost<UserOut>("/auth/signup", body),
-    onSuccess: async (user) => {
-      await beginSession();
-      toast.success(`Welcome to KalamRobot, ${user.name}! Day 1 of 365 starts now.`);
-      navigate(user.role === "admin" ? "/admin" : "/dashboard");
+      apiPost<AuthResponse>("/auth/register", body),
+    onSuccess: (session) => {
+      beginSession(session);
+      toast.success(`Welcome to KalamRobot, ${session.user.name}! Day 1 of 365 starts now.`);
+      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -211,12 +224,10 @@ export default function Login() {
                 data-testid="login-demo-fill-button"
                 variant="outline"
                 className="w-full rounded-full border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                onClick={() => {
-                  setLoginEmail(DEMO_EMAIL);
-                  setLoginPassword(DEMO_PASSWORD);
-                }}
+                disabled={demo.isPending}
+                onClick={() => demo.mutate()}
               >
-                Fill demo account
+                {demo.isPending ? "Signing in…" : "Continue with demo account"}
               </Button>
             </TabsContent>
 
