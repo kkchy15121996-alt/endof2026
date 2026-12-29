@@ -11,6 +11,7 @@ import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { Logo, SiteFooter } from "@/components/AppShell";
 import { BlockView } from "@/pages/Courses";
 import { useMe } from "@/hooks/useMe";
+import TestSeries from "@/pages/TestSeries";
 
 const HERO_FALLBACK = "https://static.prod-images.emergentagent.com/jobs/d1128a5a-f4ac-4494-87e8-e80fb4828f04/images/030f90262fcf101a80293d8b071277b83a95da2918683465ce91ecfd287b64b9.jpeg";
 const DEFAULTS: SiteSettings = {
@@ -97,6 +98,10 @@ function Countdown({ target }: { target: string }) {
 export default function Landing() {
   const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site"), retry: false });
   const { data: me } = useMe();
+  const [hubTab,setHubTab]=useState("Exam Notifications");
+  const currentAffairs=useQuery({queryKey:["hub","current-affairs"],queryFn:()=>apiGet<{id:string;title:string;summary:string;date:string;section:string}[]>("/current-affairs"),staleTime:60_000});
+  const officialAlerts=useQuery({queryKey:["hub","official-alerts"],queryFn:()=>apiGet<{id:string;title:string;conducting_body:string;synced_at:string;official_notice_url:string}[]>("/official-alerts"),staleTime:60_000});
+  const reels=useQuery({queryKey:["hub","reels"],queryFn:()=>apiGet<{id:string;title:string;summary:string;thumbnail_url:string;category:string}[]>("/reels"),staleTime:60_000});
   const site = { ...DEFAULTS, ...(data ?? {}) };
   const activeHeroBanner = site.hero_banners?.find((b) => b.enabled);
   return (
@@ -143,6 +148,20 @@ export default function Landing() {
           </div>
         </div>
       )}
+      <section className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8" data-testid="homepage-command-hub">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex gap-2 overflow-x-auto border-b border-slate-200 p-3">
+            {["Exam Notifications","Exams","Current Affairs","Exam Help","Reels"].map((tab)=><button key={tab} onClick={()=>setHubTab(tab)} className={`whitespace-nowrap rounded-xl px-4 py-2 text-sm font-bold ${hubTab===tab?"bg-indigo-600 text-white":"bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>{tab}</button>)}
+          </div>
+          <div className="p-4 sm:p-6">
+            {hubTab==="Exams"&&<div className="-mx-4 sm:-mx-6"><TestSeries /></div>}
+            {hubTab==="Exam Notifications"&&<div className="grid gap-3 md:grid-cols-2">{(officialAlerts.data??[]).slice(0,8).map((alert)=><a key={alert.id} href={alert.official_notice_url||"/desk/exam-notifications"} target={alert.official_notice_url?"_blank":undefined} rel="noreferrer" className="rounded-2xl border border-slate-200 p-4 hover:border-indigo-400"><p className="text-xs font-black text-emerald-700">OFFICIAL · {alert.conducting_body}</p><h3 className="mt-2 font-heading text-lg">{alert.title}</h3><p className="mt-2 text-xs text-slate-500">{alert.synced_at?new Date(alert.synced_at).toLocaleString("en-IN"):"Live official feed"}</p></a>)}{!officialAlerts.data?.length&&<p className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-500">Official notifications will appear here as soon as the live feed syncs.</p>}</div>}
+            {hubTab==="Current Affairs"&&<div className="grid gap-3 md:grid-cols-2">{(currentAffairs.data??[]).slice(0,8).map((item)=><Link key={item.id} to={`/current-affairs/${item.id}`} className="rounded-2xl border border-slate-200 p-4 hover:border-indigo-400"><p className="text-xs font-black text-indigo-700">{item.section} · {item.date}</p><h3 className="mt-2 font-heading text-lg">{item.title}</h3><p className="mt-2 line-clamp-2 text-sm text-slate-600">{item.summary}</p><span className="mt-3 inline-block rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white">Read + 5-Q AI News Quiz →</span></Link>)}{!currentAffairs.data?.length&&<p className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-500">Current affairs will appear here when the live desk syncs.</p>}</div>}
+            {hubTab==="Exam Help"&&<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[{title:"Syllabus & Strategy",to:"/study-material"},{title:"Cutoffs & Eligibility",to:"/alerts"},{title:"PYQ Practice",to:"/pyq-practice"},{title:"AI Examiner & Mentor",to:"/ai-examiner"}].map((item)=><Link key={item.title} to={item.to} className="rounded-2xl border border-slate-200 p-5 hover:border-indigo-400"><h3 className="font-heading text-lg">{item.title}</h3><p className="mt-2 text-sm text-slate-600">Open the focused study tool directly.</p><span className="mt-4 inline-block text-sm font-bold text-indigo-700">Open Tool →</span></Link>)}</div>}
+            {hubTab==="Reels"&&<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{(reels.data??[]).slice(0,6).map((reel)=><Link key={reel.id} to="/reels" className="group overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 text-white"><div className="aspect-[9/16] max-h-72 overflow-hidden"><img src={reel.thumbnail_url} alt="" className="h-full w-full object-cover opacity-80 transition-transform group-hover:scale-105"/></div><div className="p-3"><p className="text-xs font-black text-sky-300">{reel.category}</p><h3 className="mt-1 font-heading text-lg">{reel.title}</h3></div></Link>)}<Link to="/reels" className="grid min-h-40 place-items-center rounded-2xl bg-indigo-600 p-6 text-center font-heading text-xl font-bold text-white">Launch Fullscreen Reels →</Link></div>}
+          </div>
+        </div>
+      </section>
       <section className="relative isolate overflow-hidden bg-slate-950 text-white" data-testid="portal-home">
         <div className="absolute inset-0 opacity-70" style={{ background: `radial-gradient(circle at 20% 20%, ${site.primary_color}, transparent 35%), radial-gradient(circle at 80% 30%, ${site.secondary_gradient_color}, transparent 38%), linear-gradient(135deg,#020617,#0f172a)` }} />
         {site.hero_banners?.filter((b) => b.enabled).slice(0, 1).map((banner) => (

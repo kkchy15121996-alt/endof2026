@@ -70,6 +70,20 @@ interface ExamFolderItem {
   is_active: boolean;
 }
 interface ExamSubfolderItem { id: string; exam_id: string; name: string; icon_url: string; order: number }
+const FALLBACK_CATEGORIES: ExamCatalogItem[] = [
+  { id:"cat-ssc", name:"SSC Exams", image_url:"", icon_url:"", accent_color:"#0284C7", order:1, is_active:true },
+  { id:"cat-banking", name:"Banking Exams", image_url:"", icon_url:"", accent_color:"#059669", order:2, is_active:true },
+  { id:"cat-upsc", name:"Civil Services Exam", image_url:"", icon_url:"", accent_color:"#7C3AED", order:3, is_active:true },
+  { id:"cat-railway", name:"Railways Exams", image_url:"", icon_url:"", accent_color:"#EA580C", order:4, is_active:true },
+];
+const FALLBACK_FOLDERS: ExamFolderItem[] = [
+  { id:"exam-ssc-cgl", category_id:"cat-ssc", name:"SSC CGL", logo_url:"", banner_url:"", tagline:"Combined Graduate Level", order:1, is_active:true },
+  { id:"exam-ssc-chsl", category_id:"cat-ssc", name:"SSC CHSL", logo_url:"", banner_url:"", tagline:"Combined Higher Secondary Level", order:2, is_active:true },
+  { id:"exam-ssc-gd", category_id:"cat-ssc", name:"SSC GD", logo_url:"", banner_url:"", tagline:"General Duty", order:3, is_active:true },
+  { id:"exam-ibps-po", category_id:"cat-banking", name:"IBPS PO", logo_url:"", banner_url:"", tagline:"Probationary Officer", order:1, is_active:true },
+  { id:"exam-upsc-cse", category_id:"cat-upsc", name:"UPSC CSE", logo_url:"", banner_url:"", tagline:"Civil Services Examination", order:1, is_active:true },
+  { id:"exam-rrb-ntpc", category_id:"cat-railway", name:"RRB NTPC", logo_url:"", banner_url:"", tagline:"Non-Technical Popular Categories", order:1, is_active:true },
+];
 
 /** The menu: admin's list from site settings, else defaults with nav-visible desks after Current Affairs. */
 export function useNavItems(): NavItem[] {
@@ -229,10 +243,13 @@ function DesktopNav() {
     queryFn: () => apiGet<{ categories: ExamCatalogItem[]; folders: ExamFolderItem[]; subfolders: ExamSubfolderItem[] }>("/exams/catalog"),
     staleTime: 30_000,
   });
-  const categories = (catalog?.categories ?? []).filter((category, index, all) =>
+  const mergedCategories = [...(catalog?.categories ?? []), ...FALLBACK_CATEGORIES.filter((fallback)=>!(catalog?.categories ?? []).some((item)=>item.id===fallback.id||item.name.toLowerCase()===fallback.name.toLowerCase()))];
+  const categories = mergedCategories.filter((category, index, all) =>
     all.findIndex((item) => item.name.trim().toLowerCase() === category.name.trim().toLowerCase()) === index);
-  const active = activeCategory || categories[0]?.id || "";
-  const folders = (catalog?.folders ?? []).filter((folder) => folder.category_id === active);
+  const firstPopulated = categories.find((category)=>[...(catalog?.folders ?? []),...FALLBACK_FOLDERS].some((folder)=>folder.category_id===category.id))?.id || categories[0]?.id || "";
+  const active = activeCategory || firstPopulated;
+  const mergedFolders = [...(catalog?.folders ?? []), ...FALLBACK_FOLDERS.filter((fallback)=>!(catalog?.folders ?? []).some((item)=>item.id===fallback.id||item.name.toLowerCase()===fallback.name.toLowerCase()))];
+  const folders = mergedFolders.filter((folder) => folder.category_id === active);
   const activeExamId = activeExam || folders[0]?.id || "";
   const subfolders = (catalog?.subfolders ?? []).filter((subfolder) => subfolder.exam_id === activeExamId);
   const activeCategoryData = categories.find((category) => category.id === active);

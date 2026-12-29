@@ -210,7 +210,7 @@ export default function TestSeries() {
     <div className="w-full max-w-7xl mx-auto overflow-x-hidden px-4 sm:px-6 lg:px-8 space-y-8" data-testid="test-series-page">
       {officialAlerts.data?.some((alert)=>alert.matched_exam_id===selectedExam) && <div className="rounded-xl bg-emerald-950 px-3 py-2 text-xs font-bold text-emerald-100">● LIVE OFFICIAL {officialAlerts.data.find((alert)=>alert.matched_exam_id===selectedExam)?.conducting_body} — {officialAlerts.data.find((alert)=>alert.matched_exam_id===selectedExam)?.title}</div>}
       <section className="rounded-3xl border border-slate-200 bg-white p-3 shadow-sm" data-testid="exam-folder-tree">
-        <div className="grid gap-5 overflow-x-hidden md:grid-cols-[240px_1fr_320px] lg:grid-cols-[260px_1fr_360px]">
+        <div className="grid gap-5 overflow-x-hidden md:grid-cols-[240px_1fr_320px] lg:grid-cols-[240px_280px_280px_minmax(320px,1fr)]">
           <div className="min-w-[220px] rounded-2xl bg-slate-50 p-3 p-2 -m-2">
             <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Exam Category</p>
             {categories.map((category) => (
@@ -245,7 +245,7 @@ export default function TestSeries() {
               </button>
             ))}
           </div>
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900 md:col-span-3 lg:col-span-3">
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-slate-900">
             <div className="mb-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3">
               <span className="exam-logo-badge is-active relative flex size-10 shrink-0 overflow-hidden rounded-full border border-slate-100 bg-sky-100 ring-2 ring-indigo-500/40 shadow-md">
                 {selectedExamData?.logo_url ? <img src={selectedExamData.logo_url} alt="" className="size-full scale-110 object-cover transition-transform duration-300 ease-out"/> : <span className="size-full rounded-full bg-sky-100"/>}
