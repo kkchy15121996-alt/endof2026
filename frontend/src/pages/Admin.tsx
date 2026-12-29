@@ -493,6 +493,35 @@ function normalizeBulkQuestions(rows: unknown[], defaultSubject = "General"): Bu
   });
 }
 
+function TestCutoffEditor() {
+  const qc = useQueryClient();
+  const tests = useQuery({ queryKey: ["admin", "cutoff-tests"], queryFn: () => apiGet<Record<string, unknown>[]>("/admin/content/tests") });
+  const [testId, setTestId] = useState("");
+  const [cutoffs, setCutoffs] = useState({ UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 });
+  const selected = (tests.data ?? []).find((test) => test.id === testId);
+  useEffect(() => {
+    if (!selected) return;
+    const saved = selected.cutoffs && typeof selected.cutoffs === "object" ? selected.cutoffs as Record<string, number> : {};
+    setCutoffs({ UR: Number(saved.UR || 0), OBC: Number(saved.OBC || 0), EWS: Number(saved.EWS || 0), SC: Number(saved.SC || 0), ST: Number(saved.ST || 0) });
+  }, [selected]);
+  const save = useMutation({
+    mutationFn: () => apiPut(`/admin/content/tests/${testId}`, { ...selected, cutoffs }),
+    onSuccess: () => { toast.success("Category cutoffs saved"); void qc.invalidateQueries({ queryKey: ["admin", "cutoff-tests"] }); },
+  });
+  return (
+    <section className={card + " space-y-4"} data-testid="test-cutoff-editor">
+      <h2 className="font-heading text-xl">Category-Wise Test Cutoffs</h2>
+      <select value={testId} onChange={(e) => setTestId(e.target.value)} className="h-10 w-full rounded-lg border px-3 text-sm">
+        <option value="">Select test</option>
+        {(tests.data ?? []).map((test) => <option key={String(test.id)} value={String(test.id)}>{String(test.title)}</option>)}
+      </select>
+      {testId && <div className="grid gap-3 sm:grid-cols-5">{(["UR","OBC","EWS","SC","ST"] as const).map((category) => <label key={category} className="text-xs font-semibold">{category}<Input type="number" value={cutoffs[category]} onChange={(e) => setCutoffs({ ...cutoffs, [category]: Number(e.target.value) })}/></label>)}</div>}
+      {testId && <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Cutoffs"}</Button>}
+      <p className="text-xs text-slate-500">Leave a category at 0 to use the smart percentage default.</p>
+    </section>
+  );
+}
+
 function TestEngineStudio() {
   const qc = useQueryClient();
   const { data: site } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
@@ -1277,7 +1306,7 @@ export default function Admin() {
         <TabsContent value="pdf" className="mt-6"><AdminActionGate module="pdf-converter" action="can_create"><PdfImporter /></AdminActionGate></TabsContent>
         <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>
         <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
-        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><TestEngineStudio /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
+        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><TestEngineStudio /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}
           preview={(r) => (r.url ? <MediaView item={{ kind: String(r.kind) === "article" ? "pdf" : String(r.kind), url: String(r.url), caption: "" }} /> : <span className="text-xs text-slate-400">Preview appears after you add a file or link</span>)} /></TabsContent>

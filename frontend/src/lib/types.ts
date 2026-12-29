@@ -136,7 +136,30 @@ export interface TestResult {
   percentile: number;
   review: ReviewItem[];
   submitted_at: string;
+  analytics?: TestAttemptAnalytics;
 }
+
+export interface TestAttemptAnalytics {
+  overall: { score: number; max_score: number; rank: number; total_participants: number; percentile: number; attempted: number; total_questions: number; correct: number; wrong: number; unattempted: number; accuracy: number; total_time_seconds: number; max_time_seconds: number };
+  cutoffs: Record<"UR" | "OBC" | "EWS" | "SC" | "ST", number>;
+  cutoff_gap: number;
+  sectional_summary: { name: string; score: number; max_score: number; cutoff: number; attempted: number; total: number; correct: number; wrong: number; accuracy: number; time_seconds: number; allocated_seconds: number }[];
+  weak_chapters: ChapterAnalytics[];
+  strong_chapters: ChapterAnalytics[];
+  uncategorized_chapters: ChapterAnalytics[];
+  question_bubbles: QuestionBubble[];
+  compare: { overall: { you: ComparisonMetric; topper: ComparisonMetric; average: ComparisonMetric }; sections: Record<string, { you: ComparisonMetric; topper: ComparisonMetric; average: ComparisonMetric }> };
+  distribution: { label: string; count: number }[];
+  rank_marker: { rank: number; score: number; position_pct: number };
+  time_trap_questions: DiagnosticQuestion[];
+  silly_mistakes: DiagnosticQuestion[];
+  accuracy_vs_speed_quadrant: { q_no: number; question_id: string; speed: string; accuracy: string; time_spent: number }[];
+  ai_study_plan: string[];
+}
+export interface ChapterAnalytics { name: string; correct: number; attempted: number; total: number; correct_pct: number; question_bubbles: QuestionBubble[] }
+export interface QuestionBubble { q_no: number; question_id: string; status: "correct" | "wrong" | "skipped"; time_spent: number }
+export interface ComparisonMetric { score: number; accuracy: number; correct: number; wrong: number; time_seconds: number }
+export interface DiagnosticQuestion { q_no: number; question_id: string; time_spent: number; reason: string }
 
 export interface TestAttemptOut {
   id: string;

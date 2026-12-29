@@ -10,6 +10,7 @@ import { setLang, useLang, withLang } from "@/lib/lang";
 import { useSite } from "@/hooks/useSite";
 import { testCopy } from "@/lib/testUi";
 import Leaderboard from "@/components/Leaderboard";
+import PostTestAnalytics from "@/components/PostTestAnalytics";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -46,6 +47,12 @@ export default function TestTake() {
     enabled: Boolean(attemptId),
     retry: false,
   });
+  const previousAnalytics = useQuery({
+    queryKey: ["tests", "attempt", attemptId, "analytics"],
+    queryFn: () => apiGet<TestResult["analytics"]>(`/tests/attempts/${attemptId}/analytics`),
+    enabled: Boolean(attemptId),
+    retry: false,
+  });
 
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -55,6 +62,9 @@ export default function TestTake() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
   const submittedRef = useRef(false);
+  const questionStartedAt = useRef(Date.now());
+  const questionTimes = useRef<Record<string, number>>({});
+  const lastQuestionId = useRef<string | null>(null);
   const attempts = useQuery({
     queryKey: ["tests", "my-attempts"],
     queryFn: () => apiGet<TestAttemptOut[]>("/tests/my-attempts"),
@@ -70,10 +80,18 @@ export default function TestTake() {
     .reduce((acc, attempt, _index, all) => acc + attempt.time_taken_seconds / all.length, 0);
 
   const submit = useMutation({
-    mutationFn: () => apiPost<TestResult>(`/tests/${testId}/submit`, {
-      answers,
-      time_taken_seconds: Math.max(0, (detail.data?.test.duration_mins ?? 0) * 60 - (secondsLeft ?? 0)),
-    }),
+    mutationFn: () => {
+      const now = Date.now();
+      if (lastQuestionId.current) {
+        questionTimes.current[lastQuestionId.current] = (questionTimes.current[lastQuestionId.current] || 0)
+          + Math.round((now - questionStartedAt.current) / 1000);
+      }
+      return apiPost<TestResult>(`/tests/${testId}/submit`, {
+        answers,
+        time_taken_seconds: Math.max(0, (detail.data?.test.duration_mins ?? 0) * 60 - (secondsLeft ?? 0)),
+        question_time_seconds: questionTimes.current,
+      });
+    },
     onSuccess: (res) => {
       submittedRef.current = true;
       setResult(res);
@@ -98,13 +116,20 @@ export default function TestTake() {
   useEffect(() => {
     if (!previousAttempt.data) return;
     submittedRef.current = true;
-    setResult(previousAttempt.data);
-  }, [previousAttempt.data]);
+    setResult({ ...previousAttempt.data, analytics: previousAnalytics.data });
+  }, [previousAttempt.data, previousAnalytics.data]);
 
   useEffect(() => {
     if (!q) return;
+    const now = Date.now();
+    if (lastQuestionId.current) {
+      questionTimes.current[lastQuestionId.current] = (questionTimes.current[lastQuestionId.current] || 0)
+        + Math.round((now - questionStartedAt.current) / 1000);
+    }
+    lastQuestionId.current = q.id;
+    questionStartedAt.current = now;
     setVisited((items) => items.has(q.id) ? items : new Set(items).add(q.id));
-  }, [q]);
+  }, [q, current]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (secondsLeft === null || result) return;
@@ -140,6 +165,7 @@ export default function TestTake() {
   if (result) {
     return (
       <div className="space-y-8" data-testid="test-result-view">
+        <PostTestAnalytics result={result} />
         <div className="rounded-2xl border border-slate-200/90 bg-white p-8 text-center shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">{result.test_title}</p>
           <p className="mt-4 font-mono text-6xl font-bold tracking-tight text-sky-700" data-testid="result-score">

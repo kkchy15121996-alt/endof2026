@@ -162,6 +162,7 @@ class TestSeries(BaseModel):
     question_ids: list[str] = []
     owner_id: str | None = None  # set for a student's personal revision test (hidden from catalog)
     course_id: str = ""  # set → only buyers of that course can open it
+    cutoffs: dict[str, float] = {}
     created_at: datetime = Field(default_factory=_now)
 
 
