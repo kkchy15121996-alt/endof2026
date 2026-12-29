@@ -152,7 +152,7 @@ export default function PostTestAnalytics({ result }: { result: TestResult }) {
       </section>
 
       <section className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">5-Axis Exam Readiness Radar</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><RadarChart data={analytics.readiness_radar}><PolarGrid/><PolarAngleAxis dataKey="axis"/><Radar dataKey="value" stroke="#0284C7" fill="#38BDF8" fillOpacity={0.35}/><Tooltip/></RadarChart></ResponsiveContainer></div></div>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">5-Axis Exam Readiness Radar</h2><p className="text-xs text-slate-500">Speed · Accuracy · Question Selection · Stamina · Cutoff Margin</p><div className="h-72"><ResponsiveContainer width="100%" height="100%"><RadarChart data={analytics.readiness_radar}><PolarGrid/><PolarAngleAxis dataKey="axis"/><Radar dataKey="value" stroke="#0284C7" fill="#38BDF8" fillOpacity={0.35}/><Tooltip/></RadarChart></ResponsiveContainer></div></div>
         <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">Difficulty Mastery</h2><div className="mt-4 grid gap-3">{analytics.difficulty_mastery.map((item)=><div key={item.difficulty} className="rounded-2xl bg-slate-50 p-4"><div className="flex justify-between text-sm"><b>{item.difficulty}</b><span>{item.correct_pct}%</span></div><div className="mt-2 h-2 rounded-full bg-slate-200"><div className="h-full rounded-full bg-violet-500" style={{width:`${item.correct_pct}%`}}/></div></div>)}</div></div>
       </section>
 

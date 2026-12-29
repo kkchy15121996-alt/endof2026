@@ -221,17 +221,41 @@ function DesktopNav() {
   const [examsOpen, setExamsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("");
   const [activeExam, setActiveExam] = useState("");
+  const [pinnedCategory, setPinnedCategory] = useState("");
+  const [pinnedExam, setPinnedExam] = useState("");
+  const hoverTimer = useRef<number | null>(null);
   const { data: catalog } = useQuery({
     queryKey: ["exams", "catalog", "navbar"],
     queryFn: () => apiGet<{ categories: ExamCatalogItem[]; folders: ExamFolderItem[]; subfolders: ExamSubfolderItem[] }>("/exams/catalog"),
     staleTime: 30_000,
   });
-  const categories = catalog?.categories ?? [];
+  const categories = (catalog?.categories ?? []).filter((category, index, all) =>
+    all.findIndex((item) => item.name.trim().toLowerCase() === category.name.trim().toLowerCase()) === index);
   const active = activeCategory || categories[0]?.id || "";
   const folders = (catalog?.folders ?? []).filter((folder) => folder.category_id === active);
   const activeExamId = activeExam || folders[0]?.id || "";
   const subfolders = (catalog?.subfolders ?? []).filter((subfolder) => subfolder.exam_id === activeExamId);
   const activeCategoryData = categories.find((category) => category.id === active);
+  const hoverCategory = (id: string) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      if (!pinnedCategory) { setActiveCategory(id); setActiveExam(""); }
+    }, 250);
+  };
+  const pinCategory = (id: string) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    setPinnedCategory(id); setActiveCategory(id); setPinnedExam(""); setActiveExam("");
+  };
+  const hoverExam = (id: string) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      if (!pinnedExam) setActiveExam(id);
+    }, 250);
+  };
+  const pinExam = (id: string) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    setPinnedExam(id); setActiveExam(id);
+  };
   const examHelp = [
     { label: "Mains PYQ Practice", to: "/pyq-practice", Icon: ClipboardList },
     { label: "AI Examiner", to: "/ai-examiner", Icon: BrainCircuit },
@@ -255,17 +279,22 @@ function DesktopNav() {
         Exam Notifications
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
       </NavLink>
-      <div className="relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => setExamsOpen(false)}>
+      <div className="relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
+        if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+        hoverTimer.current = window.setTimeout(() => {
+          if (!pinnedCategory && !pinnedExam) setExamsOpen(false);
+        }, 250);
+      }}>
         <button type="button" onClick={() => setExamsOpen((open) => !open)} className="flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-exams-dropdown">
           Exams <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} />
         </button>
         {examsOpen && (
-          <div className="absolute left-1/2 top-full z-[70] w-[940px] -translate-x-[45%] rounded-2xl border border-slate-200 bg-white p-0 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="exams-mega-dropdown">
+          <div className="absolute left-1/2 top-full z-[70] w-[940px] -translate-x-[45%] rounded-2xl border border-slate-200 bg-white p-2 -m-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="exams-mega-dropdown">
             <div className="grid grid-cols-[280px_1fr]">
               <div className="border-r border-slate-100 p-3">
                 <p className="px-3 py-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Exam Categories</p>
                 {categories.map((category) => (
-                  <button key={category.id} onMouseEnter={() => { setActiveCategory(category.id); setActiveExam(""); }} onClick={() => { setActiveCategory(category.id); setActiveExam(""); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${active === category.id ? "bg-sky-50 text-sky-700" : "text-slate-700 hover:bg-slate-50"}`}>
+                  <button key={category.id} onMouseEnter={() => hoverCategory(category.id)} onClick={() => pinCategory(category.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${active === category.id ? "ring-2 ring-indigo-500 bg-indigo-50/80 text-indigo-900" : "text-slate-700 hover:bg-slate-50"}`}>
                     {category.icon_url || category.image_url ? <img src={category.icon_url || category.image_url} alt="" className="size-8 rounded-full object-cover"/> : <span className="size-8 rounded-full bg-sky-100"/>}
                     <span className="flex-1">{category.name}</span><ChevronRight className="size-4"/>
                   </button>
@@ -275,7 +304,7 @@ function DesktopNav() {
                 <div className="mb-4 flex items-center gap-3"><span className="h-1 w-8 rounded-full" style={{ background: activeCategoryData?.accent_color || "#0284C7" }}/><h3 className="font-heading text-xl font-bold">{activeCategoryData?.name || "Exams"}</h3></div>
                 <div className="grid grid-cols-3 gap-3">
                   {folders.map((folder) => (
-                    <Link key={folder.id} to={`/test-series?exam=${examSlug(folder.name)}`} onMouseEnter={() => setActiveExam(folder.id)} onClick={() => setExamsOpen(false)} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
+                    <Link key={folder.id} to={`/test-series?exam=${examSlug(folder.name)}`} onMouseEnter={() => hoverExam(folder.id)} onClick={() => { pinExam(folder.id); setExamsOpen(false); }} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
                       {folder.logo_url ? <img src={folder.logo_url} alt="" className="size-10 shrink-0 rounded-full border border-slate-100 object-cover"/> : <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-black text-sky-700">{folder.name.slice(0,2)}</span>}
                       <span className="min-w-0 flex-1 text-xs font-bold leading-tight text-slate-800">{folder.name}</span><ChevronRight className="size-4 shrink-0 text-slate-400"/>
                     </Link>

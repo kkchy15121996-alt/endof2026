@@ -68,6 +68,7 @@ export default function TestTake() {
   const [declaration, setDeclaration] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [paused, setPaused] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(true);
   const submittedRef = useRef(false);
   const questionStartedAt = useRef(Date.now());
   const questionTimes = useRef<Record<string, number>>({});
@@ -286,13 +287,23 @@ export default function TestTake() {
 
   if (!attemptId && cbtStage === 1) {
     return (
-      <div className="mx-auto max-w-4xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" data-testid="cbt-instructions-stage-1">
+      <div className="mx-auto max-w-5xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" data-testid="cbt-instructions-stage-1">
+        <div className="mb-5 grid gap-3 rounded-xl bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
+          <span><b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"}</span><span><b>Roll:</b> KG2026XXXX</span><span><b>System:</b> C001</span><span><b>Exam:</b> {detail.data.test.title}</span><span><b>Photo:</b> Candidate Avatar</span>
+        </div>
         <h1 className="font-heading text-3xl">General Instructions</h1>
         <p className="mt-2 text-sm text-slate-600">Please read the following instructions carefully before beginning the CBT examination.</p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+        <div className="mt-5 grid gap-5 lg:grid-cols-[1.35fr_.65fr]">
+          <div>
           {[
             ["Not Visited", "bg-slate-200"], ["Not Answered", "bg-rose-200"], ["Answered", "bg-emerald-300"], ["Marked for Review", "bg-violet-300"], ["Answered & Marked", "bg-teal-300"],
           ].map(([label, color]) => <div key={label} className="flex items-center gap-3 rounded-xl border p-3"><span className={`size-7 rounded ${color}`}/><span className="text-sm font-semibold">{label}</span></div>)}
+          </div>
+          <div className="rounded-2xl border border-sky-200 bg-sky-50 p-5 text-center">
+            <div className="mx-auto flex size-28 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-600 text-4xl font-black text-white">{(meUser?.name || "K").slice(0,1).toUpperCase()}</div>
+            <p className="mt-3 font-heading text-xl font-bold">{meUser?.name || "KapaGlobal Candidate"}</p>
+            <p className="text-sm text-slate-600">Roll No: KG2026XXXX · System C001</p>
+          </div>
         </div>
         <div className="mt-5 rounded-2xl bg-sky-50 p-4 text-sm text-sky-950">
           <b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"} · Roll No: KG-{String(testId).slice(-6).toUpperCase()} · Test: {detail.data.test.title}
@@ -310,9 +321,13 @@ export default function TestTake() {
 
   if (!attemptId && cbtStage === 2) {
     return (
-      <div className="mx-auto max-w-4xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" data-testid="cbt-instructions-stage-2">
+      <div className="mx-auto max-w-5xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" data-testid="cbt-instructions-stage-2">
+        <div className="mb-5 grid gap-3 rounded-xl bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
+          <span><b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"}</span><span><b>Roll:</b> KG2026XXXX</span><span><b>System:</b> C001</span><span><b>Exam:</b> {detail.data.test.title}</span><span><b>Photo:</b> Candidate Avatar</span>
+        </div>
         <h1 className="font-heading text-3xl">Exam Specific Instructions</h1>
         <p className="mt-3 text-sm text-slate-700">Choose your default language and confirm the declaration before entering the live CBT player.</p>
+        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[520px] text-sm"><thead><tr className="border-b"><th className="py-2 text-left">Section</th><th>Questions</th><th>Marks</th><th>Duration</th></tr></thead><tbody><tr><td className="py-2">PART-A..D</td><td className="text-center">{questions.length}</td><td className="text-center">{detail.data.test.question_count * detail.data.test.marks_per_q}</td><td className="text-center">{detail.data.test.duration_mins} mins</td></tr></tbody></table></div>
         <label className="mt-5 block text-sm font-semibold">Default language
           <select value={defaultLanguage} onChange={(e)=>{setDefaultLanguage(e.target.value);setLang(e.target.value==="Hindi"?"hi":"en");}} className="mt-2 h-11 w-full rounded-xl border px-3">
             <option>English</option><option>Hindi</option>
@@ -323,7 +338,7 @@ export default function TestTake() {
           <span>I have read and understood the instructions and I am ready to begin the examination.</span>
         </label>
         <div className="mt-6 flex gap-3">
-          <Button variant="outline" onClick={()=>setCbtStage(1)} className="rounded-full">Back</Button>
+          <Button variant="outline" onClick={()=>setCbtStage(1)} className="rounded-full">← Previous</Button>
           <Button disabled={!declaration} onClick={()=>setCbtStage(3)} className="rounded-full bg-emerald-600 hover:bg-emerald-700">I am ready to begin</Button>
         </div>
       </div>
@@ -368,6 +383,9 @@ export default function TestTake() {
 
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12" data-testid="test-take-page">
+      <div className="lg:col-span-12 grid gap-3 rounded-xl bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
+        <span><b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"}</span><span><b>Roll:</b> KG2026XXXX</span><span><b>System:</b> C001</span><span><b>Exam:</b> {detail.data.test.title}</span><span><b>Photo:</b> Candidate Avatar</span>
+      </div>
       <div className="lg:col-span-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -507,6 +525,9 @@ export default function TestTake() {
 
       {/* Palette */}
       <aside className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] lg:sticky lg:top-24 lg:col-span-4" data-testid="test-palette-panel">
+        <div className="mb-3 flex items-center gap-3 rounded-xl bg-sky-50 p-3"><div className="flex size-10 items-center justify-center rounded-full bg-sky-600 font-bold text-white">{(meUser?.name || "K").slice(0,1).toUpperCase()}</div><div><b className="block text-sm">{meUser?.name || "Candidate"}</b><span className="text-xs text-slate-500">KG2026XXXX · C001</span></div></div>
+        <button onClick={() => setPaletteOpen((open) => !open)} className="mb-3 w-full rounded-lg border px-3 py-2 text-sm font-bold">{paletteOpen ? "Collapse Palette" : "Expand Palette"}</button>
+        {paletteOpen && <>
         <h2 className="font-heading text-xl text-slate-900">{copy("palette_title")}</h2>
         <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500">
           <span className="flex items-center gap-1"><span className="size-3 rounded border" style={{ backgroundColor: ui?.answered_color ?? "#34D399" }} /> {copy("answered_label")}</span>
@@ -548,6 +569,7 @@ export default function TestTake() {
         >
           {copy("submit_test")}
         </Button>
+        </>}
       </aside>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

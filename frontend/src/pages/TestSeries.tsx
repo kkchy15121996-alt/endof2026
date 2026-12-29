@@ -64,6 +64,12 @@ export default function TestSeries() {
   const [selectedExam, setSelectedExam] = useState("");
   const [selectedSubfolder, setSelectedSubfolder] = useState("");
   const [selectedNode, setSelectedNode] = useState("");
+  const [pinnedCategory, setPinnedCategory] = useState("");
+  const [pinnedExam, setPinnedExam] = useState("");
+  const [pinnedSubfolder, setPinnedSubfolder] = useState("");
+  const [pinnedNode, setPinnedNode] = useState("");
+  const hoverTimer = useRef<number | null>(null);
+  const [testFilter, setTestFilter] = useState("All");
   const [catalogSearch, setCatalogSearch] = useState("");
   const sliderRef = useRef<HTMLDivElement>(null);
   const { data: meUser } = useMe();
@@ -115,7 +121,10 @@ export default function TestSeries() {
     && (!selectedExam || test.exam_id === selectedExam)
     && (!selectedSubfolder || test.subfolder_id === selectedSubfolder),
   ), [tests.data, category, kind, subject, difficulty, selectedExam, selectedSubfolder]);
+  const categories = (catalog.data?.categories ?? []).filter((category, index, all) =>
+    all.findIndex((item) => item.name.trim().toLowerCase() === category.name.trim().toLowerCase()) === index);
   const selectedExamData = (catalog.data?.folders ?? []).find((exam) => exam.id === selectedExam);
+  const selectedSubfolderData = (catalog.data?.subfolders ?? []).find((item) => item.id === selectedSubfolder);
   const categoryFolders = (catalog.data?.folders ?? []).filter((exam) => exam.category_id === selectedCategory);
   const visibleFolders = categoryFolders.filter((exam) => `${exam.name} ${exam.tagline}`.toLowerCase().includes(catalogSearch.toLowerCase()));
   const examSubfolders = (catalog.data?.subfolders ?? []).filter((item) => item.exam_id === selectedExam).sort((a, b) =>
@@ -133,6 +142,28 @@ export default function TestSeries() {
     (!selectedSubfolder || test.subfolder_id === selectedSubfolder)
     && (!selectedNode || test.node_id === selectedNode),
   );
+  const filteredBranchTests = branchTests.filter((test) => {
+    if (testFilter === "Attempted") return Boolean(latestAttempt.get(test.id));
+    if (testFilter === "Free") return !test.locked;
+    if (testFilter === "Pro") return Boolean(test.locked);
+    return true;
+  });
+  const hoverSelect = (level: "category" | "exam" | "subfolder" | "node", id: string) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      if (level === "category" && !pinnedCategory) { setSelectedCategory(id); setSelectedExam(""); setSelectedSubfolder(""); setSelectedNode(""); }
+      if (level === "exam" && !pinnedExam) { setSelectedExam(id); setSelectedSubfolder(""); setSelectedNode(""); }
+      if (level === "subfolder" && !pinnedSubfolder) { setSelectedSubfolder(id); setSelectedNode(""); }
+      if (level === "node" && !pinnedNode) { setSelectedNode(id); setSelectedSubfolder(""); }
+    }, 250);
+  };
+  const pin = (level: "category" | "exam" | "subfolder" | "node", id: string) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    if (level === "category") { setPinnedCategory(id); setSelectedCategory(id); setPinnedExam(""); setSelectedExam(""); setPinnedSubfolder(""); setSelectedSubfolder(""); setPinnedNode(""); setSelectedNode(""); }
+    if (level === "exam") { setPinnedExam(id); setSelectedExam(id); setPinnedSubfolder(""); setSelectedSubfolder(""); setPinnedNode(""); setSelectedNode(""); }
+    if (level === "subfolder") { setPinnedSubfolder(id); setSelectedSubfolder(id); setPinnedNode(""); setSelectedNode(""); }
+    if (level === "node") { setPinnedNode(id); setSelectedNode(id); setPinnedSubfolder(""); setSelectedSubfolder(""); }
+  };
 
   useEffect(() => {
     const slider = sliderRef.current;
@@ -155,55 +186,81 @@ export default function TestSeries() {
     }
   }, [examSlugParam, catalog.data]);
 
+  useEffect(() => {
+    if (!selectedCategory && categories.length) pin("category", categories[0].id);
+  }, [categories.length, selectedCategory]);
+  useEffect(() => {
+    if (selectedCategory && !selectedExam) {
+      const first = (catalog.data?.folders ?? []).find((folder) => folder.category_id === selectedCategory);
+      if (first) pin("exam", first.id);
+    }
+  }, [selectedCategory, selectedExam, catalog.data?.folders]);
+  useEffect(() => {
+    if (selectedExam && !selectedSubfolder && !selectedNode) {
+      const firstSubfolder = (catalog.data?.subfolders ?? []).find((item) => item.exam_id === selectedExam);
+      const firstNode = (catalog.data?.nodes ?? []).find((node) => node.parent_id === selectedExam);
+      if (firstSubfolder) pin("subfolder", firstSubfolder.id);
+      else if (firstNode) pin("node", firstNode.id);
+    }
+  }, [selectedExam, selectedSubfolder, selectedNode, catalog.data?.subfolders, catalog.data?.nodes]);
+
   return (
     <div className="space-y-8" data-testid="test-series-page">
       <section className="rounded-3xl border border-slate-200 bg-white p-3 shadow-sm" data-testid="exam-folder-tree">
         <div className="grid gap-3 overflow-x-auto lg:grid-cols-[240px_280px_280px_minmax(320px,1fr)]">
-          <div className="min-w-[220px] rounded-2xl bg-slate-50 p-3">
+          <div className="min-w-[220px] rounded-2xl bg-slate-50 p-3 p-2 -m-2">
             <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Exam Category</p>
-            {(catalog.data?.categories ?? []).map((category) => (
-              <button key={category.id} onMouseEnter={() => { setSelectedCategory(category.id); setSelectedExam(""); setSelectedNode(""); setSelectedSubfolder(""); }} onClick={() => { setSelectedCategory(category.id); setSelectedExam(""); setSelectedNode(""); setSelectedSubfolder(""); }} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedCategory === category.id ? "bg-sky-600 text-white" : "hover:bg-white"}`}>
+            {categories.map((category) => (
+              <button key={category.id} onMouseEnter={() => hoverSelect("category", category.id)} onClick={() => pin("category", category.id)} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedCategory === category.id ? "ring-2 ring-indigo-500 bg-indigo-50/80 text-indigo-900" : "hover:bg-white"}`}>
                 <img src={category.icon_url || category.image_url} alt="" className="size-9 rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"/>
                 <span className="flex-1 text-sm font-bold">{category.name}</span><ChevronRight className="size-4"/>
               </button>
             ))}
           </div>
-          <div className="min-w-[260px] rounded-2xl border border-slate-100 p-3">
+          <div className="min-w-[260px] rounded-2xl border border-slate-100 p-3 p-2 -m-2">
             <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Specific Exam</p>
             {(catalog.data?.folders ?? []).filter((folder) => folder.category_id === selectedCategory).map((folder) => (
-              <button key={folder.id} onMouseEnter={() => { setSelectedExam(folder.id); setSelectedNode(""); setSelectedSubfolder(""); }} onClick={() => { setSelectedExam(folder.id); setSelectedNode(""); setSelectedSubfolder(""); }} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedExam === folder.id ? "bg-sky-50 text-sky-700" : "hover:bg-slate-50"}`}>
+              <button key={folder.id} onMouseEnter={() => hoverSelect("exam", folder.id)} onClick={() => pin("exam", folder.id)} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedExam === folder.id ? "ring-2 ring-indigo-500 bg-indigo-50/80 text-indigo-900" : "hover:bg-slate-50"}`}>
                 {folder.logo_url ? <img src={folder.logo_url} alt="" className="size-10 rounded-full border object-cover transition-transform duration-300 group-hover:scale-105"/> : <span className="size-10 rounded-full bg-sky-100"/>}
                 <span className="flex-1 text-sm font-bold">{folder.name}</span><ChevronRight className="size-4"/>
               </button>
             ))}
           </div>
-          <div className="min-w-[260px] rounded-2xl border border-slate-100 p-3">
+          <div className="min-w-[260px] rounded-2xl border border-slate-100 p-3 p-2 -m-2">
             <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Sub-Folder / Subject</p>
             {examSubfolders.map((item) => (
-              <button key={item.id} onMouseEnter={() => { setSelectedSubfolder(item.id); setSelectedNode(""); }} onClick={() => { setSelectedSubfolder(item.id); setSelectedNode(""); }} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedSubfolder === item.id ? "bg-violet-50 text-violet-700" : "hover:bg-slate-50"}`}>
+              <button key={item.id} onMouseEnter={() => hoverSelect("subfolder", item.id)} onClick={() => pin("subfolder", item.id)} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedSubfolder === item.id ? "ring-2 ring-indigo-500 bg-indigo-50/80 text-indigo-900" : "hover:bg-slate-50"}`}>
                 <span className="size-9 rounded-xl bg-violet-100"/><span className="flex-1 text-sm font-bold">{item.name}</span><ChevronRight className="size-4"/>
               </button>
             ))}
             {rootNodes.map((node) => (
-              <button key={node.id} onMouseEnter={() => { setSelectedNode(node.id); setSelectedSubfolder(""); }} onClick={() => { setSelectedNode(node.id); setSelectedSubfolder(""); }} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedNode === node.id ? "bg-emerald-50 text-emerald-700" : "hover:bg-slate-50"}`}>
+              <button key={node.id} onMouseEnter={() => hoverSelect("node", node.id)} onClick={() => pin("node", node.id)} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedNode === node.id ? "ring-2 ring-indigo-500 bg-indigo-50/80 text-indigo-900" : "hover:bg-slate-50"}`}>
                 <img src={node.photo_url || node.icon_url} alt="" className="size-9 rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"/><span className="flex-1 text-sm font-bold">{node.name}</span><ChevronRight className="size-4"/>
               </button>
             ))}
           </div>
-          <div className="min-w-[320px] rounded-2xl bg-slate-950 p-3 text-white">
-            <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-sky-300">{selectedNodeData ? selectedNodeData.name : selectedSubfolder ? "Selected Sub-Folder" : "Active Tests"}</p>
+          <div className="min-w-[320px] rounded-2xl border border-slate-200 bg-white p-3 p-2 -m-2 text-slate-900">
+            <div className="mb-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3">
+              {selectedExamData?.logo_url ? <img src={selectedExamData.logo_url} alt="" className="size-10 rounded-full object-cover"/> : <span className="size-10 rounded-full bg-sky-100"/>}
+              <div className="min-w-0 flex-1"><p className="truncate text-xs font-black uppercase tracking-wider text-sky-700">{selectedExamData?.name || "Exam"}</p><p className="truncate text-sm font-bold">{selectedSubfolderData?.name || selectedNodeData?.name || "All Tests"}</p></div>
+              <span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-black text-indigo-700">{filteredBranchTests.length} tests</span>
+            </div>
+            <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-sky-700">{selectedNodeData ? selectedNodeData.name : selectedSubfolder ? "Selected Sub-Folder" : "Active Tests"}</p>
             {selectedNodeChildren.map((node) => (
-              <button key={node.id} onMouseEnter={() => setSelectedNode(node.id)} onClick={() => setSelectedNode(node.id)} className="group flex w-full items-center gap-3 rounded-xl border border-white/10 p-3 text-left hover:bg-white/10">
+              <button key={node.id} onMouseEnter={() => hoverSelect("node", node.id)} onClick={() => pin("node", node.id)} className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
                 <img src={node.photo_url || node.icon_url} alt="" className="size-9 rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"/><span className="flex-1 text-sm font-bold">{node.name}</span><ChevronRight className="size-4"/>
               </button>
             ))}
-            {branchTests.slice(0, 8).map((test) => (
-              <article key={test.id} className="mt-2 rounded-xl border border-white/10 bg-white/5 p-3">
-                <b className="block text-sm">{test.title}</b><span className="mt-1 block text-xs text-slate-300">{test.question_count} Qs · {test.duration_mins} mins · {test.question_count * test.marks_per_q} marks</span>
-                <Link to={`/test-series/${test.id}`} className="mt-3 block rounded-full bg-sky-500 px-3 py-2 text-center text-xs font-bold text-white">Start Now</Link>
+            <div className="mt-3 flex gap-2">{["All","Free","Pro","Attempted"].map((filter) => <button key={filter} onClick={() => setTestFilter(filter)} className={`rounded-full px-3 py-1 text-xs font-bold ${testFilter === filter ? "bg-indigo-600 text-white" : "bg-slate-100"}`}>{filter}</button>)}</div>
+            {filteredBranchTests.slice(0, 8).map((test) => (
+              <article key={test.id} className="mt-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                <div className="flex flex-wrap gap-1"><span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-black text-rose-700">LIVE</span><span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-700">FREE</span><span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-black text-violet-700">EN | HI</span></div>
+                <b className="mt-2 block text-sm">{test.title}</b><span className="mt-1 block text-xs text-slate-500">{test.exam_category} · {test.difficulty}</span>
+                <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-600"><span><Layers className="mr-1 inline size-3"/> {test.question_count} Questions</span><span><Star className="mr-1 inline size-3"/> {test.question_count * test.marks_per_q} Marks</span><span><Clock className="mr-1 inline size-3"/> {test.duration_mins} mins</span><span>{attempts.data?.filter((attempt) => attempt.test_id === test.id).length ?? 0} attempts</span></div>
+                <Link to={`/test-series/${test.id}`} className="mt-3 block rounded-full bg-indigo-600 px-3 py-2 text-center text-xs font-bold text-white">{latestAttempt.has(test.id) ? "View Analysis" : "Start Test →"}</Link>
               </article>
             ))}
-            {!selectedNodeChildren.length && !branchTests.length && <p className="p-5 text-sm text-slate-400">Hover/click a category, exam, sub-folder or subject branch.</p>}
+            {!selectedNodeChildren.length && !filteredBranchTests.length && <p className="p-5 text-sm text-slate-400">Hover/click a category, exam, sub-folder or subject branch.</p>}
           </div>
         </div>
       </section>

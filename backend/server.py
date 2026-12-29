@@ -940,11 +940,11 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         for name, stat in difficulty_stats.items()
     ]
     radar = [
-        {"axis": "Accuracy", "value": float(attempt.get("accuracy", 0))},
         {"axis": "Speed", "value": round(100 * min(1, average_q_time / max(1, max_time / max(1, total_questions))), 1)},
-        {"axis": "Consistency", "value": round(100 - min(100, sum(abs(x["rolling_accuracy"] - float(attempt.get("accuracy", 0))) for x in stamina) / max(1, len(stamina))), 1)},
+        {"axis": "Accuracy", "value": float(attempt.get("accuracy", 0))},
+        {"axis": "Question Selection", "value": round(attempted * 100 / max(1, total_questions), 1)},
         {"axis": "Stamina", "value": round(sum(x["rolling_accuracy"] for x in stamina[-max(1, len(stamina)//3):]) / max(1, len(stamina[-max(1, len(stamina)//3):])), 1)},
-        {"axis": "Difficulty", "value": round(sum(x["correct_pct"] for x in difficulty_mastery) / max(1, len(difficulty_mastery)), 1)},
+        {"axis": "Cutoff Margin", "value": round(100 * min(1, max(0, score - cutoffs["UR"]) / max(1, cutoffs["UR"])), 1)},
     ]
     no_negative_score = score + wrong * float(test.get("negative", 0.66))
     what_if = {
