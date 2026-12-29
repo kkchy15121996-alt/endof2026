@@ -69,6 +69,29 @@ export default function TestTake() {
   const [zoom, setZoom] = useState(100);
   const [paused, setPaused] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(true);
+  const [sectionSeconds, setSectionSeconds] = useState<number | null>(null);
+  const [activeSection, setActiveSection] = useState("PART-A");
+  const [sectionCompleted, setSectionCompleted] = useState<Set<string>>(new Set());
+  const [fullscreenLock, setFullscreenLock] = useState(false);
+  const [fontSize, setFontSize] = useState(16);
+  const [paperOpen, setPaperOpen] = useState(false);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const deterministicSeed = (value: string) => {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i++) hash = (hash ^ value.charCodeAt(i)) * 16777619;
+    return Math.abs(hash >>> 0);
+  };
+  const seededShuffle = <T,>(items: T[], seed: string): T[] => {
+    const out = [...items];
+    let random = deterministicSeed(seed);
+    for (let i = out.length - 1; i > 0; i--) {
+      random = (random * 1664525 + 1013904223) >>> 0;
+      const j = random % (i + 1);
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
   const submittedRef = useRef(false);
   const questionStartedAt = useRef(Date.now());
   const questionTimes = useRef<Record<string, number>>({});
@@ -80,7 +103,30 @@ export default function TestTake() {
     retry: false,
   });
 
-  const questions: QuestionPublic[] = detail.data?.questions ?? [];
+  const originalQuestions: QuestionPublic[] = detail.data?.questions ?? [];
+  const questions: QuestionPublic[] = useMemo(() => {
+    const rules = detail.data?.test;
+    if (!rules) return originalQuestions;
+    let out = rules.shuffle_questions ? seededShuffle(originalQuestions, `${testId}-${meUser?.id || "guest"}`) : [...originalQuestions];
+    if (rules.shuffle_options) out = out.map((question) => ({ ...question, options: seededShuffle(question.options, `${testId}-${question.id}`) }));
+    if (rules.shuffle_sections) {
+      const sections = seededShuffle(rules.sections?.length ? rules.sections : ["PART-A","PART-B","PART-C","PART-D"], `${testId}-sections`);
+      out = out.map((question, index) => ({ ...question, section: sections[index % sections.length] } as QuestionPublic));
+    }
+    return out;
+  }, [detail.data, originalQuestions, testId, meUser?.id]);
+  const answerKeyMap = useMemo(() => {
+    const map: Record<string, Record<string, string>> = {};
+    for (const question of questions) {
+      const shuffled = question.options;
+      map[question.id] = {};
+      shuffled.forEach((option, index) => { map[question.id]["ABCD"[index]] = option.key; });
+    }
+    return map;
+  }, [questions, detail.data?.test.shuffle_options, testId]);
+  const originalSections = detail.data?.test.sections?.length ? detail.data.test.sections : ["PART-A","PART-B","PART-C","PART-D"];
+  const sections = useMemo(() => detail.data?.test.shuffle_sections ? seededShuffle(originalSections, `${testId}-sections`) : originalSections, [detail.data?.test.shuffle_sections, originalSections, testId]);
+  const sectionDuration = detail.data?.test.section_durations?.[activeSection] ?? Math.round((detail.data?.test.duration_mins ?? 60) / sections.length);
   const q = questions[current];
   const ui = site?.test_ui_config;
   const sameTestAverageSeconds = attempts.data
@@ -98,6 +144,7 @@ export default function TestTake() {
         answers,
         time_taken_seconds: Math.max(0, (detail.data?.test.duration_mins ?? 0) * 60 - (secondsLeft ?? 0)),
         question_time_seconds: questionTimes.current,
+        answer_key_map: answerKeyMap,
       });
     },
     onSuccess: (res) => {
@@ -120,6 +167,62 @@ export default function TestTake() {
       setSecondsLeft(detail.data.test.duration_mins * 60);
     }
   }, [detail.data, secondsLeft, result, attemptId]);
+
+  useEffect(() => {
+    if (!detail.data || !detail.data.test.sectional_timer_enabled) return;
+    if (sectionSeconds === null) setSectionSeconds(sectionDuration * 60);
+  }, [detail.data, sectionDuration, sectionSeconds]);
+
+  useEffect(() => {
+    if (sections.length && !sections.includes(activeSection)) setActiveSection(sections[0]);
+  }, [sections, activeSection]);
+
+  useEffect(() => {
+    if (!detail.data?.test.sectional_timer_enabled || sectionSeconds === null || result || paused) return;
+    if (sectionSeconds <= 0) {
+      setSectionCompleted((items) => new Set(items).add(activeSection));
+      const index = sections.indexOf(activeSection);
+      if (index < sections.length - 1) {
+        setActiveSection(sections[index + 1]);
+        setSectionSeconds((detail.data.test.section_durations?.[sections[index + 1]] ?? Math.round(detail.data.test.duration_mins / sections.length)) * 60);
+      } else submit.mutate();
+      return;
+    }
+    const id = window.setInterval(() => setSectionSeconds((value) => value === null ? value : value - 1), 1000);
+    return () => window.clearInterval(id);
+  }, [sectionSeconds, activeSection, detail.data, paused, result]);
+
+  useEffect(() => {
+    const onFullscreen = () => setFullscreenLock(Boolean(detail.data?.test.enforce_fullscreen && !document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => document.removeEventListener("fullscreenchange", onFullscreen);
+  }, [detail.data?.test.enforce_fullscreen]);
+
+  const enterFullscreen = async () => {
+    try {
+      await document.documentElement.requestFullscreen();
+      setFullscreenLock(false);
+    } catch {
+      setFullscreenLock(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!detail.data?.test.enforce_fullscreen || attemptId || cbtStage !== 3) return;
+    void enterFullscreen();
+  }, [detail.data?.test.enforce_fullscreen, attemptId, cbtStage]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      const key = event.key.toUpperCase();
+      const map: Record<string, string> = { "1": "A", "2": "B", "3": "C", "4": "D", A: "A", B: "B", C: "C", D: "D" };
+      if (map[key] && q) setAnswers((items) => ({ ...items, [q.id]: map[key] }));
+      if (event.key === "Enter") setCurrent((index) => Math.min(questions.length - 1, index + 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [q, questions.length]);
 
   useEffect(() => {
     if (!previousAttempt.data) return;
@@ -287,7 +390,7 @@ export default function TestTake() {
 
   if (!attemptId && cbtStage === 1) {
     return (
-      <div className="mx-auto max-w-5xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" data-testid="cbt-instructions-stage-1">
+      <div className="mx-auto max-w-5xl border border-slate-300 bg-white p-6 font-sans" data-testid="cbt-instructions-stage-1">
         <div className="mb-5 grid gap-3 rounded-xl bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
           <span><b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"}</span><span><b>Roll:</b> KG2026XXXX</span><span><b>System:</b> C001</span><span><b>Exam:</b> {detail.data.test.title}</span><span><b>Photo:</b> Candidate Avatar</span>
         </div>
@@ -321,7 +424,7 @@ export default function TestTake() {
 
   if (!attemptId && cbtStage === 2) {
     return (
-      <div className="mx-auto max-w-5xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm" data-testid="cbt-instructions-stage-2">
+      <div className="mx-auto max-w-5xl border border-slate-300 bg-white p-6 font-sans" data-testid="cbt-instructions-stage-2">
         <div className="mb-5 grid gap-3 rounded-xl bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
           <span><b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"}</span><span><b>Roll:</b> KG2026XXXX</span><span><b>System:</b> C001</span><span><b>Exam:</b> {detail.data.test.title}</span><span><b>Photo:</b> Candidate Avatar</span>
         </div>
@@ -382,11 +485,13 @@ export default function TestTake() {
   };
 
   return (
-    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12" data-testid="test-take-page">
-      <div className="lg:col-span-12 grid gap-3 rounded-xl bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
+    <div className="fixed inset-0 z-[100] grid h-screen w-screen overflow-hidden bg-white font-sans text-[16px]" data-testid="test-take-page" style={{ fontFamily: "Arial, Helvetica, sans-serif" }}>
+      {fullscreenLock && <div className="fixed inset-0 z-[200] grid place-items-center bg-slate-950 text-white"><div className="text-center"><h2 className="text-2xl font-bold">Resume Fullscreen Exam Mode</h2><button onClick={() => void enterFullscreen()} className="mt-5 rounded-none border border-sky-400 bg-sky-700 px-6 py-3 font-bold">Resume Fullscreen</button></div></div>}
+      <div className="absolute right-3 top-3 z-[120] flex gap-2"><button onClick={() => setFontSize((value) => Math.max(14, value - 1))} className="border border-slate-400 bg-white px-3 py-2 font-bold">A-</button><button onClick={() => setFontSize((value) => Math.min(22, value + 1))} className="border border-slate-400 bg-white px-3 py-2 font-bold">A+</button></div>
+      <div className="lg:col-span-12 grid gap-3 border-b border-slate-400 bg-sky-950 p-3 text-xs text-white sm:grid-cols-5">
         <span><b>Candidate:</b> {meUser?.name || "KapaGlobal Candidate"}</span><span><b>Roll:</b> KG2026XXXX</span><span><b>System:</b> C001</span><span><b>Exam:</b> {detail.data.test.title}</span><span><b>Photo:</b> Candidate Avatar</span>
       </div>
-      <div className="lg:col-span-8">
+      <div className="lg:col-span-8" style={{ fontSize }}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">{detail.data.test.subject}</p>
@@ -412,16 +517,17 @@ export default function TestTake() {
           </span>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs font-bold">
-            <span className="rounded-lg bg-slate-900 px-3 py-2 text-white">SYMBOLS</span>
-            <span className="rounded-lg border bg-white px-3 py-2">INSTRUCTIONS</span>
-            <span className="rounded-lg border bg-white px-3 py-2">OVERALL TEST SUMMARY</span>
-            {(detail.data.test.sections?.length ? detail.data.test.sections : ["PART-A","PART-B","PART-C","PART-D"]).map((section) => <button key={section} className="rounded-lg border bg-white px-3 py-2 text-sky-700">{section}</button>)}
+          <div className="mt-4 flex flex-wrap items-center gap-2 border border-slate-300 bg-slate-50 p-2 text-xs font-bold">
+            <button onClick={() => setPaperOpen(true)} className="rounded-none bg-slate-900 px-3 py-2 text-white">QUESTION PAPER</button>
+            <button onClick={() => setInstructionsOpen(true)} className="rounded-none border bg-white px-3 py-2">INSTRUCTIONS</button>
+            {detail.data.test.enable_onscreen_calculator && <button onClick={() => setCalculatorOpen((open) => !open)} className="rounded-none border bg-white px-3 py-2">CALCULATOR</button>}
+            <span className="rounded-none border bg-white px-3 py-2">OVERALL TEST SUMMARY</span>
+            {sections.map((section) => <button key={section} disabled={!detail.data.test.sectional_switching_allowed && section !== activeSection && !sectionCompleted.has(section)} onClick={() => { setActiveSection(section); if (detail.data.test.sectional_timer_enabled) setSectionSeconds((detail.data.test.section_durations?.[section] ?? Math.round(detail.data.test.duration_mins / sections.length)) * 60); }} className={`rounded-none border px-3 py-2 ${activeSection === section ? "bg-sky-700 text-white" : "bg-white text-sky-700"} ${!detail.data.test.sectional_switching_allowed && section !== activeSection && !sectionCompleted.has(section) ? "opacity-50" : ""}`}>{section} ({Math.ceil(questions.length / sections.length)}){detail.data.test.sectional_timer_enabled && section === activeSection && <span className={`ml-2 font-mono ${sectionSeconds !== null && sectionSeconds < 60 ? "text-rose-400" : ""}`}>Section Time Left: {String(Math.floor((sectionSeconds ?? 0)/60)).padStart(2,"0")}:{String((sectionSeconds ?? 0)%60).padStart(2,"0")}</span>}</button>)}
           </div>
         </div>
 
         {q && (
-          <div className="mt-6 rounded-2xl border p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] sm:p-8" style={{ ...plateStyle, fontSize: `${zoom}%` }} data-testid="test-question-card">
+          <div className="mt-6 border border-slate-300 p-6" style={{ ...plateStyle, fontSize }} data-testid="test-question-card">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-full bg-slate-900 px-2.5 py-1 font-mono font-bold text-white" data-testid="test-question-counter">
                 {copy("question_label")} {current + 1} of {questions.length}
@@ -455,7 +561,7 @@ export default function TestTake() {
                     data-testid={`test-option-${o.key.toLowerCase()}`}
                     onClick={() => setAnswers((a) => ({ ...a, [q.id]: o.key }))}
                     aria-pressed={picked}
-                    className="flex items-center gap-3 rounded-xl border px-4 py-3 text-left text-[15px] transition-all duration-150 hover:shadow-sm"
+                    className="flex items-center gap-3 border-b border-slate-300 px-4 py-3 text-left transition-colors hover:bg-sky-50"
                     style={{
                       borderColor: picked ? "#0284C7" : plateStyle.borderColor,
                       backgroundColor: picked ? "#E0F2FE" : plateStyle.backgroundColor,
@@ -467,16 +573,16 @@ export default function TestTake() {
                     )}>
                       {o.key}
                     </span>
-                    <span className="text-slate-800">{lang==="hi"?(q.options_hi?.find((x)=>x.key===o.key)?.text||o.text):(q.options_en?.find((x)=>x.key===o.key)?.text||o.text)}</span>
+                    <span className="text-slate-800">({o.key}) {lang==="hi"?(q.options_hi?.find((x)=>x.key===o.key)?.text||o.text):(q.options_en?.find((x)=>x.key===o.key)?.text||o.text)}</span>
                   </button>
                 );
               })}
             </div>
-            <div className="mt-6 flex flex-wrap gap-3 border-t border-slate-100 pt-5">
+            <div className="fixed inset-x-0 bottom-0 z-[130] flex flex-wrap gap-2 border-t border-slate-400 bg-slate-100 p-2">
               <Button
                 data-testid="test-previous-button"
                 variant="outline"
-                className="rounded-full"
+                className="rounded-none"
                 onClick={() => setCurrent((index) => Math.max(0, index - 1))}
                 disabled={current === 0}
               >
@@ -484,7 +590,7 @@ export default function TestTake() {
               </Button>
               <Button
                 data-testid="test-save-next-button"
-                className="rounded-full bg-sky-600 hover:bg-sky-700"
+                className="rounded-none bg-emerald-600 hover:bg-emerald-700"
                 onClick={() => setCurrent((i) => Math.min(questions.length - 1, i + 1))}
                 disabled={current === questions.length - 1}
               >
@@ -493,7 +599,7 @@ export default function TestTake() {
               <Button
                 data-testid="test-clear-button"
                 variant="outline"
-                className="rounded-full"
+                className="rounded-none"
                 onClick={() => setAnswers((a) => {
                   const copy = { ...a };
                   delete copy[q.id];
@@ -505,18 +611,19 @@ export default function TestTake() {
               <Button
                 data-testid="test-mark-button"
                 variant="outline"
-                className={cn("rounded-full border-violet-300 text-violet-700", marked.has(q.id) && "bg-violet-50")}
+                className={cn("rounded-none border-violet-300 text-violet-700", marked.has(q.id) && "bg-violet-50")}
                 onClick={markAndNext}
               >
-                <Flag className="size-4" /> {copy("mark_review_next")}
+                <Flag className="size-4" /> SAVE & MARK FOR REVIEW
               </Button>
-              <Button type="button" variant="outline" className="rounded-full" onClick={() => setConfirmOpen(true)}>Submit Section</Button>
+              <Button type="button" variant="outline" className="rounded-none border-violet-300 text-violet-700" onClick={markAndNext}>MARK FOR REVIEW & NEXT</Button>
+              <Button type="button" variant="outline" className="rounded-none" onClick={() => setConfirmOpen(true)}>Submit Section</Button>
               <Button
                 data-testid="test-submit-button"
-                className="ml-auto rounded-full bg-emerald-600 hover:bg-emerald-700"
+                className="ml-auto rounded-none bg-emerald-600 hover:bg-emerald-700"
                 onClick={() => setConfirmOpen(true)}
               >
-                {copy("submit_test")}
+                SUBMIT
               </Button>
             </div>
           </div>
@@ -524,7 +631,7 @@ export default function TestTake() {
       </div>
 
       {/* Palette */}
-      <aside className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] lg:sticky lg:top-24 lg:col-span-4" data-testid="test-palette-panel">
+      <aside className="border-l border-slate-300 bg-white p-4 lg:sticky lg:top-0 lg:col-span-4" data-testid="test-palette-panel">
         <div className="mb-3 flex items-center gap-3 rounded-xl bg-sky-50 p-3"><div className="flex size-10 items-center justify-center rounded-full bg-sky-600 font-bold text-white">{(meUser?.name || "K").slice(0,1).toUpperCase()}</div><div><b className="block text-sm">{meUser?.name || "Candidate"}</b><span className="text-xs text-slate-500">KG2026XXXX · C001</span></div></div>
         <button onClick={() => setPaletteOpen((open) => !open)} className="mb-3 w-full rounded-lg border px-3 py-2 text-sm font-bold">{paletteOpen ? "Collapse Palette" : "Expand Palette"}</button>
         {paletteOpen && <>
@@ -596,6 +703,9 @@ export default function TestTake() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Dialog open={paperOpen} onOpenChange={setPaperOpen}><DialogContent className="max-h-[85vh] overflow-y-auto rounded-none"><DialogHeader><DialogTitle>Question Paper</DialogTitle></DialogHeader><div className="space-y-3">{questions.map((item,index)=><p key={item.id} className="border-b pb-2 text-sm"><b>Q{index+1}.</b> {item.question_text}</p>)}</div></DialogContent></Dialog>
+      <Dialog open={instructionsOpen} onOpenChange={setInstructionsOpen}><DialogContent className="rounded-none"><DialogHeader><DialogTitle>Instructions</DialogTitle></DialogHeader><ul className="list-disc space-y-2 pl-5 text-sm"><li>Use A/B/C/D or 1/2/3/4 to select an option.</li><li>Press Enter to save and move to the next question.</li><li>Mark for review before final submission.</li><li>Negative marking applies as shown.</li></ul></DialogContent></Dialog>
+      {calculatorOpen && <div className="fixed bottom-20 right-6 z-[180] border border-slate-400 bg-white p-4 shadow-xl"><p className="font-bold">On-screen Calculator</p><input type="text" placeholder="0" className="mt-3 h-10 w-48 border border-slate-400 px-3 font-mono"/></div>}
     </div>
   );
 }

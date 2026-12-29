@@ -220,6 +220,7 @@ class TestAnalyticsSubmit(BaseModel):
     answers: dict[str, str]
     time_taken_seconds: int = Field(default=0, ge=0, le=36000)
     question_time_seconds: dict[str, int] = Field(default_factory=dict)
+    answer_key_map: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class ExamSliderIn(BaseModel):
@@ -307,6 +308,14 @@ class IngestBase(BaseModel):
     source_url: str = ""
     pyq_source: str = ""
     content_provenance: str = "original_practice"
+    sectional_timer_enabled: bool = False
+    section_durations: dict[str, int] = {}
+    sectional_switching_allowed: bool = True
+    shuffle_sections: bool = False
+    shuffle_questions: bool = False
+    shuffle_options: bool = False
+    enable_onscreen_calculator: bool = False
+    enforce_fullscreen: bool = True
 
 
 class AiIngest(IngestBase):
@@ -750,6 +759,14 @@ async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str
         source_url=body.source_url,
         pyq_source=body.pyq_source,
         content_provenance=body.content_provenance,
+        sectional_timer_enabled=body.sectional_timer_enabled,
+        section_durations=body.section_durations,
+        sectional_switching_allowed=body.sectional_switching_allowed,
+        shuffle_sections=body.shuffle_sections,
+        shuffle_questions=body.shuffle_questions,
+        shuffle_options=body.shuffle_options,
+        enable_onscreen_calculator=body.enable_onscreen_calculator,
+        enforce_fullscreen=body.enforce_fullscreen,
     )
     await db.tests.insert_one(test.model_dump())
     return test.model_dump()
@@ -1100,7 +1117,7 @@ async def get_test_attempt_analytics(attempt_id: str, user: dict = Depends(_requ
 async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, user: dict = Depends(_require_user)):
     from routers.tests import submit_test
     from models.content import TestSubmit
-    old_result = await submit_test(test_id, TestSubmit(answers=body.answers, time_taken_seconds=body.time_taken_seconds), user)
+    old_result = await submit_test(test_id, TestSubmit(answers=body.answers, time_taken_seconds=body.time_taken_seconds, answer_key_map=body.answer_key_map), user)
     if body.question_time_seconds:
         await db.test_attempts.update_one(
             {"id": old_result.id, "test_id": test_id, "user_id": user["id"]},
@@ -1131,6 +1148,7 @@ async def update_public_site_settings(
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         return _public_site_settings_response(doc, await _apk_download_count())
 
+
     set_values = dict(updates)
     if "brand_name" in updates:
         set_values["brand_header_config.title_text"] = updates["brand_name"]
@@ -1153,6 +1171,19 @@ async def update_public_site_settings(
     )
     doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
     return _public_site_settings_response(doc, await _apk_download_count())
+
+
+@app.put("/api/admin/tests/{test_id}")
+async def update_admin_test_engine(test_id: str, body: dict, admin: dict = Depends(_require_exam_admin)):
+    from models.content import TestSeries
+    existing = await db.tests.find_one({"id": test_id})
+    if not existing:
+        raise HTTPException(404, "test not found")
+    merged = {**existing, **body}
+    merged.pop("_id", None)
+    test = TestSeries(**merged)
+    await db.tests.update_one({"id": test_id}, {"$set": test.model_dump()}, upsert=False)
+    return test.model_dump()
 
 
 @app.get("/api/app/download")

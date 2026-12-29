@@ -88,6 +88,14 @@ const TEST_FIELDS: Field[] = [
   { key: "marks_per_q", label: "Marks per question", type: "number" },
   { key: "negative", label: "Negative per wrong", type: "number" },
   { key: "question_ids", label: "Question ids (one per line — copy from Questions tab)", type: "ids" },
+  { key: "sectional_timer_enabled", label: "Sectional timer enabled", type: "bool" },
+  { key: "section_durations", label: "Section durations JSON (PART-A:20)", type: "text" },
+  { key: "sectional_switching_allowed", label: "Free section switching", type: "bool" },
+  { key: "shuffle_sections", label: "Shuffle sections", type: "bool" },
+  { key: "shuffle_questions", label: "Shuffle questions", type: "bool" },
+  { key: "shuffle_options", label: "Shuffle options", type: "bool" },
+  { key: "enable_onscreen_calculator", label: "On-screen calculator", type: "bool" },
+  { key: "enforce_fullscreen", label: "Enforce fullscreen", type: "bool" },
 ];
 const MAINS_FIELDS: Field[] = [
   { key: "date", label: "Date (YYYY-MM-DD)", type: "text", required: true },
@@ -498,7 +506,7 @@ function ExamCatalogManager() {
   const [kind, setKind] = useState("sliders");
   const [jsonText, setJsonText] = useState("{}");
   const [ingestTab, setIngestTab] = useState("ai");
-  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", node_id: "", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 }, source_url: "", pyq_source: "", content_provenance: "original_practice" });
+  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", node_id: "", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 }, source_url: "", pyq_source: "", content_provenance: "original_practice", sectional_timer_enabled: false, section_durations: { "PART-A": 20, "PART-B": 20, "PART-C": 20, "PART-D": 20 }, sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true });
   const [ai, setAi] = useState({ topic: "SSC CGL General Intelligence", subject: "Mixed", difficulty: "Moderate", count: 25 });
   const [bulk, setBulk] = useState({ format: "json", payload: '[{"question_en":"Sample?","question_hi":"उदाहरण?","options_en":[{"key":"A","text":"One"},{"key":"B","text":"Two"},{"key":"C","text":"Three"},{"key":"D","text":"Four"}],"options_hi":[{"key":"A","text":"एक"},{"key":"B","text":"दो"},{"key":"C","text":"तीन"},{"key":"D","text":"चार"}],"answer_key":"A","explanation":"Sample","chapter":"General"}]' });
   const [apiUrl, setApiUrl] = useState("");
@@ -591,6 +599,52 @@ function TestCutoffEditor() {
       {testId && <div className="grid gap-3 sm:grid-cols-5">{(["UR","OBC","EWS","SC","ST"] as const).map((category) => <label key={category} className="text-xs font-semibold">{category}<Input type="number" value={cutoffs[category]} onChange={(e) => setCutoffs({ ...cutoffs, [category]: Number(e.target.value) })}/></label>)}</div>}
       {testId && <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Cutoffs"}</Button>}
       <p className="text-xs text-slate-500">Leave a category at 0 to use the smart percentage default.</p>
+    </section>
+  );
+}
+
+function ExamEngineRulesEditor() {
+  const qc = useQueryClient();
+  const tests = useQuery({ queryKey: ["admin", "engine-tests"], queryFn: () => apiGet<Record<string, unknown>[]>("/admin/content/tests") });
+  const [testId, setTestId] = useState("");
+  const [rules, setRules] = useState({ sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true });
+  const selected = (tests.data ?? []).find((test) => test.id === testId);
+  useEffect(() => {
+    if (!selected) return;
+    setRules({
+      sectional_timer_enabled: Boolean(selected.sectional_timer_enabled),
+      section_durations: JSON.stringify(selected.section_durations || { "PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20 }),
+      sectional_switching_allowed: selected.sectional_switching_allowed !== false,
+      shuffle_sections: Boolean(selected.shuffle_sections),
+      shuffle_questions: Boolean(selected.shuffle_questions),
+      shuffle_options: Boolean(selected.shuffle_options),
+      enable_onscreen_calculator: Boolean(selected.enable_onscreen_calculator),
+      enforce_fullscreen: selected.enforce_fullscreen !== false,
+    });
+  }, [selected]);
+  const save = useMutation({
+    mutationFn: () => apiPut(`/admin/tests/${testId}`, {
+      sectional_timer_enabled: rules.sectional_timer_enabled,
+      section_durations: JSON.parse(rules.section_durations),
+      sectional_switching_allowed: rules.sectional_switching_allowed,
+      shuffle_sections: rules.shuffle_sections,
+      shuffle_questions: rules.shuffle_questions,
+      shuffle_options: rules.shuffle_options,
+      enable_onscreen_calculator: rules.enable_onscreen_calculator,
+      enforce_fullscreen: rules.enforce_fullscreen,
+    }),
+    onSuccess: () => { toast.success("Exam engine rules saved"); void qc.invalidateQueries({ queryKey: ["admin", "engine-tests"] }); },
+  });
+  const toggle = (key: keyof typeof rules) => setRules({ ...rules, [key]: !rules[key] });
+  return (
+    <section className={card + " space-y-4"} data-testid="exam-engine-rules">
+      <h2 className="font-heading text-xl">Exam Engine & Timer Rules</h2>
+      <select value={testId} onChange={(e) => setTestId(e.target.value)} className="h-10 w-full rounded-lg border px-3 text-sm"><option value="">Select test</option>{(tests.data ?? []).map((test) => <option key={String(test.id)} value={String(test.id)}>{String(test.title)}</option>)}</select>
+      {testId && <>
+        <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
+        <Textarea value={rules.section_durations} onChange={(e)=>setRules({...rules,section_durations:e.target.value})} placeholder='{"PART-A":20,"PART-B":20}'/>
+        <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Engine Rules"}</Button>
+      </>}
     </section>
   );
 }
@@ -1379,7 +1433,7 @@ export default function Admin() {
         <TabsContent value="pdf" className="mt-6"><AdminActionGate module="pdf-converter" action="can_create"><PdfImporter /></AdminActionGate></TabsContent>
         <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>
         <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
-        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><TestEngineStudio /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
+        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><TestEngineStudio /><ExamEngineRulesEditor /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}
           preview={(r) => (r.url ? <MediaView item={{ kind: String(r.kind) === "article" ? "pdf" : String(r.kind), url: String(r.url), caption: "" }} /> : <span className="text-xs text-slate-400">Preview appears after you add a file or link</span>)} /></TabsContent>

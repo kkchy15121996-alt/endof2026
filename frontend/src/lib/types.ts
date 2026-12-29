@@ -119,6 +119,14 @@ export interface TestSeriesOut {
   subfolder_id?: string;
   node_id?: string;
   sections?: string[];
+  sectional_timer_enabled?: boolean;
+  section_durations?: Record<string, number>;
+  sectional_switching_allowed?: boolean;
+  shuffle_sections?: boolean;
+  shuffle_questions?: boolean;
+  shuffle_options?: boolean;
+  enable_onscreen_calculator?: boolean;
+  enforce_fullscreen?: boolean;
   source_url?: string;
   pyq_source?: string;
 }

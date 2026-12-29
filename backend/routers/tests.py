@@ -48,6 +48,14 @@ def _out(doc: dict) -> TestSeriesOut:
         subfolder_id=doc.get("subfolder_id", ""),
         node_id=doc.get("node_id", ""),
         sections=doc.get("sections", []),
+        sectional_timer_enabled=doc.get("sectional_timer_enabled", False),
+        section_durations=doc.get("section_durations", {}),
+        sectional_switching_allowed=doc.get("sectional_switching_allowed", True),
+        shuffle_sections=doc.get("shuffle_sections", False),
+        shuffle_questions=doc.get("shuffle_questions", False),
+        shuffle_options=doc.get("shuffle_options", False),
+        enable_onscreen_calculator=doc.get("enable_onscreen_calculator", False),
+        enforce_fullscreen=doc.get("enforce_fullscreen", True),
         source_url=doc.get("source_url", ""),
         pyq_source=doc.get("pyq_source", ""),
     )
@@ -188,10 +196,11 @@ async def submit_test(test_id: str, input: TestSubmit, user: dict = Depends(requ
             continue
         subject_stats = subjects.setdefault(q.get("subject", "Other"), [0, 0])
         selected = (input.answers.get(qid) or "").strip().upper() or None
+        original_selected = input.answer_key_map.get(qid, {}).get(selected or "", selected or "")
         if selected is None:
             unattempted += 1
             is_correct = False
-        elif selected == q["answer_key"]:
+        elif original_selected == q["answer_key"]:
             correct += 1
             subject_stats[0] += 1
             subject_stats[1] += 1

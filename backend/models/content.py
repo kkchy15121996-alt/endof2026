@@ -186,7 +186,26 @@ class TestSeries(BaseModel):
     subfolder_id: str = ""
     node_id: str = ""
     sections: list[str] = []
+    sectional_timer_enabled: bool = False
+    section_durations: dict[str, int] = {}
+    sectional_switching_allowed: bool = True
+    shuffle_sections: bool = False
+    shuffle_questions: bool = False
+    shuffle_options: bool = False
+    enable_onscreen_calculator: bool = False
+    enforce_fullscreen: bool = True
     created_at: datetime = Field(default_factory=_now)
+
+    @field_validator("section_durations", mode="before")
+    @classmethod
+    def parse_section_durations(cls, value: object) -> object:
+        if isinstance(value, str):
+            import json
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return {}
+        return value
 
 
 class TestSeriesOut(BaseModel):
@@ -212,6 +231,14 @@ class TestSeriesOut(BaseModel):
     subfolder_id: str = ""
     node_id: str = ""
     sections: list[str] = []
+    sectional_timer_enabled: bool = False
+    section_durations: dict[str, int] = {}
+    sectional_switching_allowed: bool = True
+    shuffle_sections: bool = False
+    shuffle_questions: bool = False
+    shuffle_options: bool = False
+    enable_onscreen_calculator: bool = False
+    enforce_fullscreen: bool = True
     source_url: str = ""
     pyq_source: str = ""
 
@@ -224,6 +251,7 @@ class TestDetail(BaseModel):
 class TestSubmit(BaseModel):
     answers: dict[str, str]  # question_id -> selected key (unanswered omitted)
     time_taken_seconds: int = Field(default=0, ge=0, le=36000)
+    answer_key_map: dict[str, dict[str, str]] = {}
 
 
 class ReviewItem(BaseModel):
