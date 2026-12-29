@@ -12,6 +12,7 @@ import type { CurrentAffair, SectionCount } from "@/lib/types";
 import { PageLoader } from "@/components/AppShell";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { usePublicSiteSettings } from "@/hooks/useSite";
 
 export const SECTION_COLOR: Record<string, string> = {
   National: "#E11D48", International: "#0284C7", Economy: "#059669", "Polity & Governance": "#7C3AED",
@@ -108,6 +109,7 @@ function Drop({ label, active, items, testid }: { label: string; active: boolean
 
 export default function CurrentAffairs() {
   const lang = useLang();
+  const { data: publicSettings } = usePublicSiteSettings();
   const [section, setSection] = useState<string | null>(null);
   const [gs, setGs] = useState<string | null>(null);
   const [priority, setPriority] = useState<string | null>(null);
@@ -162,14 +164,15 @@ export default function CurrentAffairs() {
   return (
     <div className="-mt-8 space-y-6" data-testid="current-affairs-page">
       {/* Breaking ticker */}
-      {breaking.data && breaking.data.length > 0 && (
+      {(publicSettings?.news_desk_ticker_text || breaking.data?.length) && (
         <div className="-mx-4 flex items-stretch overflow-hidden bg-slate-950 text-white sm:-mx-8" data-testid="ca-breaking-ticker">
           <span className="z-10 flex shrink-0 items-center gap-1.5 bg-rose-600 px-4 py-2 text-xs font-black uppercase tracking-widest">
             <span className="size-2 animate-pulse rounded-full bg-white" /> {lang === "hi" ? "ब्रेकिंग" : "Breaking"}
           </span>
           <div className="relative flex-1 overflow-hidden py-2">
             <div className="flex w-max animate-[ticker_40s_linear_infinite] gap-10 whitespace-nowrap text-sm hover:[animation-play-state:paused]">
-              {[...breaking.data, ...breaking.data].map((b, i) => (
+              {publicSettings?.news_desk_ticker_text&&<Link to="/current-affairs" className="text-amber-300">▸ {publicSettings.news_desk_ticker_text}</Link>}
+              {[...(breaking.data ?? []), ...(breaking.data ?? [])].map((b, i) => (
                 <Link key={i} to={`/current-affairs/${b.id}`} className="hover:text-amber-300">▸ {b.title}</Link>
               ))}
             </div>
@@ -184,9 +187,10 @@ export default function CurrentAffairs() {
             {today} <LiveDot label={lang === "hi" ? "लाइव" : "LIVE"} />
             <span className="normal-case tracking-normal text-slate-400" data-testid="ca-updated-ago">{list.isFetching ? "updating…" : `updated ${ago < 60 ? `${ago}s` : `${Math.round(ago / 60)}m`} ago`}</span>
           </p>
-          <h1 className="font-heading text-5xl font-bold tracking-tight text-slate-900">{lang === "hi" ? "कलाम न्यूज़ डेस्क" : "Kalam News Desk"}</h1>
-          <p className="text-sm text-slate-500">{lang === "hi" ? "UPSC के नज़रिए से आज की हर ज़रूरी ख़बर" : "Every story that matters — read through the UPSC lens."}</p>
+          <h1 className="font-heading text-5xl font-bold tracking-tight text-slate-900">{publicSettings?.news_desk_title?.trim() || (lang === "hi" ? "कपा न्यूज़ डेस्क" : "Kapa News Desk")}</h1>
+          <p className="text-sm text-slate-500">{publicSettings?.news_desk_subtitle?.trim() || (lang === "hi" ? "UPSC के नज़रिए से आज की हर ज़रूरी ख़बर" : "Every story that matters — read through the UPSC lens.")}</p>
         </div>
+        {publicSettings?.news_desk_hero_image_url&&<img src={publicSettings.news_desk_hero_image_url} alt="" className="h-20 w-40 rounded-xl border object-cover"/>}
         <div className="relative">
           <Search className="absolute left-3 top-2.5 size-4 text-slate-400" />
           <input data-testid="ca-search-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={lang === "hi" ? "ख़बरें खोजें…" : "Search news…"}

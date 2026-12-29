@@ -16,6 +16,10 @@ export interface PublicSiteSettings {
   android_apk_url: string;
   play_store_url: string;
   motivational_quotes?: string[];
+  news_desk_title?: string;
+  news_desk_subtitle?: string;
+  news_desk_hero_image_url?: string;
+  news_desk_ticker_text?: string;
   ui_studio?: {
     preset: string;
     primary_accent: string;

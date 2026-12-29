@@ -1331,6 +1331,10 @@ function BrandFooterAppSyncStudio() {
       android_apk_url: string;
       play_store_url: string;
       motivational_quotes: string[];
+      news_desk_title: string;
+      news_desk_subtitle: string;
+      news_desk_hero_image_url: string;
+      news_desk_ticker_text: string;
       apk_download_count: number;
     }>("/site-settings"),
   });
@@ -1343,6 +1347,10 @@ function BrandFooterAppSyncStudio() {
     android_apk_url: string;
     play_store_url: string;
     motivational_quotes: string[];
+    news_desk_title: string;
+    news_desk_subtitle: string;
+    news_desk_hero_image_url: string;
+    news_desk_ticker_text: string;
     apk_download_count: number;
   } | null>(null);
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
@@ -1372,6 +1380,10 @@ function BrandFooterAppSyncStudio() {
         <label className="space-y-1 text-sm font-semibold">Android APK URL<Input value={draft.android_apk_url} onChange={(e)=>set("android_apk_url",e.target.value)} /></label>
         <label className="space-y-1 text-sm font-semibold md:col-span-2">Play Store URL<Input value={draft.play_store_url} onChange={(e)=>set("play_store_url",e.target.value)} /></label>
         <label className="space-y-1 text-sm font-semibold md:col-span-2">Motivational quotes JSON<Textarea value={JSON.stringify(draft.motivational_quotes ?? [], null, 2)} onChange={(e)=>{try{set("motivational_quotes", JSON.parse(e.target.value));}catch{}}} /></label>
+        <label className="space-y-1 text-sm font-semibold md:col-span-2">News Desk title<Input value={draft.news_desk_title} onChange={(e)=>set("news_desk_title",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold md:col-span-2">News Desk subtitle<Input value={draft.news_desk_subtitle} onChange={(e)=>set("news_desk_subtitle",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold md:col-span-2">News Desk hero image URL<Input value={draft.news_desk_hero_image_url} onChange={(e)=>set("news_desk_hero_image_url",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold md:col-span-2">News Desk custom ticker text<Input value={draft.news_desk_ticker_text} onChange={(e)=>set("news_desk_ticker_text",e.target.value)} /></label>
       </div>
       <Button disabled={save.isPending} onClick={()=>save.mutate(draft)}>{save.isPending ? "Saving…" : "Save & Sync Web + Android"}</Button>
     </div>

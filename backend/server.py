@@ -239,6 +239,10 @@ class PublicSiteSettingsUpdate(BaseModel):
     allow_pause_test_default: bool | None = None
     allow_early_submit_default: bool | None = None
     ui_studio: dict | None = None
+    news_desk_title: str | None = None
+    news_desk_subtitle: str | None = None
+    news_desk_hero_image_url: str | None = None
+    news_desk_ticker_text: str | None = None
 
 
 class TestAnalyticsSubmit(BaseModel):
@@ -453,6 +457,10 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
         "default_ambient_music_url": "",
         "lighting_default": "Day",
     },
+    "news_desk_title": "Kapa News Desk",
+    "news_desk_subtitle": "Every story that matters — read through the UPSC lens.",
+    "news_desk_hero_image_url": "",
+    "news_desk_ticker_text": "",
 }
 
 

@@ -63,7 +63,7 @@ export default function App() {
     <>
     <PageActivityTracker />
     <Routes>
-      <Route path="/" element={<Landing />} />
+      <Route path="/" element={<AppShell><CurrentAffairs /></AppShell>} />
       <Route path="/login" element={<Login />} />
       <Route
         path="/dashboard"
