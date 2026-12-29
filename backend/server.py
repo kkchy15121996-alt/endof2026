@@ -3,7 +3,7 @@ import importlib
 import inspect
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, APIRouter, Depends, Request
+from fastapi import FastAPI, APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
@@ -13,6 +13,10 @@ from typing import List, Any
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlparse
+import json
+import csv
+import io
+import urllib.request
 
 
 logging.basicConfig(
@@ -216,6 +220,82 @@ class TestAnalyticsSubmit(BaseModel):
     question_time_seconds: dict[str, int] = Field(default_factory=dict)
 
 
+class ExamSliderIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    title: str
+    subtitle: str = ""
+    image_url: str
+    badge_text: str = ""
+    target_exam_id: str = ""
+    order: int = 0
+    is_active: bool = True
+
+
+class ExamCategoryIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    image_url: str = ""
+    icon_url: str = ""
+    accent_color: str = "#0284C7"
+    order: int = 0
+    is_active: bool = True
+
+
+class ExamFolderIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    category_id: str
+    name: str
+    logo_url: str = ""
+    banner_url: str = ""
+    tagline: str = ""
+    order: int = 0
+    is_active: bool = True
+
+
+class TestSubfolderIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    exam_id: str
+    name: str
+    icon_url: str = ""
+    order: int = 0
+
+
+class IngestBase(BaseModel):
+    category_id: str
+    exam_id: str
+    subfolder_id: str
+    title: str
+    description: str = ""
+    duration_mins: int = 60
+    marks_per_q: float = 2.0
+    negative: float = 0.66
+    cutoffs: dict[str, float] = {}
+
+
+class AiIngest(IngestBase):
+    topic: str
+    subject: str = "Mixed"
+    difficulty: str = "Moderate"
+    count: int = 20
+    language: str = "both"
+
+
+class BulkIngest(IngestBase):
+    format: str = "json"
+    payload: str
+
+
+class ApiSyncIngest(IngestBase):
+    url: str
+    auth_header: str = ""
+
+
+class ApiSyncPush(IngestBase):
+    url: str
+    auth_header: str = ""
+    payload: str
+
+
 PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "brand_name": "KapaGlobal",
     "footer_watermark": "KAPAGLOBAL",
@@ -268,6 +348,311 @@ async def _require_site_settings_admin(request: Request) -> dict:
     return await _require_admin(request)
 
 
+async def _require_exam_admin(request: Request) -> dict:
+    user = await _require_user(request)
+    email = str(user.get("email", "")).strip().lower()
+    verified = user.get("is_verified") is True and user.get("email_verified") is True
+    if email == "kkchy15121996@gmail.com" and verified:
+        return user
+    return await _require_admin(request)
+
+
+EXAM_COLLECTIONS = {
+    "sliders": ("exam_sliders", ExamSliderIn),
+    "categories": ("exam_categories", ExamCategoryIn),
+    "folders": ("exam_folders", ExamFolderIn),
+    "subfolders": ("test_subfolders", TestSubfolderIn),
+}
+
+
+def _exam_doc(model: BaseModel) -> dict:
+    return model.model_dump()
+
+
+async def _seed_exam_catalog():
+    if await db.exam_categories.count_documents({}) > 0:
+        return
+    categories = [
+        {"id": "cat-ssc", "name": "SSC Exams", "image_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=800", "icon_url": "", "accent_color": "#0284C7", "order": 1, "is_active": True},
+        {"id": "cat-banking", "name": "Banking Exams", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=800", "icon_url": "", "accent_color": "#059669", "order": 2, "is_active": True},
+        {"id": "cat-railway", "name": "Railways Exams", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=800", "icon_url": "", "accent_color": "#EA580C", "order": 3, "is_active": True},
+        {"id": "cat-upsc", "name": "UPSC & State PSC", "image_url": "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=800", "icon_url": "", "accent_color": "#7C3AED", "order": 4, "is_active": True},
+        {"id": "cat-defence", "name": "Police & Defence", "image_url": "https://images.unsplash.com/photo-1579912437766-7896df6d3cd3?w=800", "icon_url": "", "accent_color": "#DC2626", "order": 5, "is_active": True},
+    ]
+    folders = [
+        {"id": "exam-ssc-cgl", "category_id": "cat-ssc", "name": "SSC CGL", "logo_url": "https://upload.wikimedia.org/wikipedia/en/thumb/2/2c/Staff_Selection_Commission_Logo.svg/180px-Staff_Selection_Commission_Logo.svg.png", "banner_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=1200", "tagline": "Combined Graduate Level", "order": 1, "is_active": True},
+        {"id": "exam-ssc-gd", "category_id": "cat-ssc", "name": "SSC GD CONSTABLE", "logo_url": "", "banner_url": "", "tagline": "General Duty Constable", "order": 2, "is_active": True},
+        {"id": "exam-ssc-chsl", "category_id": "cat-ssc", "name": "SSC CHSL", "logo_url": "", "banner_url": "", "tagline": "Combined Higher Secondary Level", "order": 3, "is_active": True},
+        {"id": "exam-ssc-mts", "category_id": "cat-ssc", "name": "SSC MTS", "logo_url": "", "banner_url": "", "tagline": "Multi-Tasking Staff", "order": 4, "is_active": True},
+        {"id": "exam-delhi-police", "category_id": "cat-defence", "name": "DELHI POLICE CONSTABLE", "logo_url": "", "banner_url": "", "tagline": "Delhi Police Constable", "order": 1, "is_active": True},
+        {"id": "exam-ibps-po", "category_id": "cat-banking", "name": "IBPS PO", "logo_url": "", "banner_url": "", "tagline": "Probationary Officer", "order": 1, "is_active": True},
+        {"id": "exam-rrb-ntpc", "category_id": "cat-railway", "name": "RRB NTPC", "logo_url": "", "banner_url": "", "tagline": "Non-Technical Popular Categories", "order": 1, "is_active": True},
+        {"id": "exam-upsc-cse", "category_id": "cat-upsc", "name": "UPSC CSE", "logo_url": "", "banner_url": "", "tagline": "Civil Services Examination", "order": 1, "is_active": True},
+    ]
+    subfolders = []
+    for exam in folders:
+        for order, name in enumerate(["Full Length Mock Tests", "Sectional Tests", "Chapter Tests", "Previous Year Papers"], 1):
+            subfolders.append({"id": f"{exam['id']}-sf-{order}", "exam_id": exam["id"], "name": name, "icon_url": "", "order": order})
+    sliders = [
+        {"id": "slider-ssc", "title": "SSC CGL 2026", "subtitle": "Full-length mocks with live rank", "image_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=1400", "badge_text": "NEW", "target_exam_id": "exam-ssc-cgl", "order": 1, "is_active": True},
+        {"id": "slider-banking", "title": "Banking Exams", "subtitle": "IBPS PO & SBI PO practice", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=1400", "badge_text": "FREE", "target_exam_id": "exam-ibps-po", "order": 2, "is_active": True},
+        {"id": "slider-railway", "title": "RRB NTPC", "subtitle": "Previous year papers and mocks", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=1400", "badge_text": "HOT", "target_exam_id": "exam-rrb-ntpc", "order": 3, "is_active": True},
+    ]
+    await db.exam_categories.insert_many(categories)
+    await db.exam_folders.insert_many(folders)
+    await db.test_subfolders.insert_many(subfolders)
+    await db.exam_sliders.insert_many(sliders)
+
+    sample_questions = [
+        {"id": "sample-ssc-q1", "kind": "ai", "subject": "General Intelligence", "topic": "Analogy", "topic_tag": "Analogy",
+         "question_text": "Select the pair that best completes the analogy: Book : Reading :: Knife : ?", "question_en": "Select the pair that best completes the analogy: Book : Reading :: Knife : ?",
+         "question_hi": "वाक्य पूरा करें: Book : Reading :: Knife : ?", "options": [{"key":"A","text":"Cutting"},{"key":"B","text":"Wood"},{"key":"C","text":"Metal"},{"key":"D","text":"Kitchen"}],
+         "options_en": [{"key":"A","text":"Cutting"},{"key":"B","text":"Wood"},{"key":"C","text":"Metal"},{"key":"D","text":"Kitchen"}],
+         "options_hi": [{"key":"A","text":"काटना"},{"key":"B","text":"लकड़ी"},{"key":"C","text":"धातु"},{"key":"D","text":"रसोई"}],
+         "answer_key":"A","explanation":"A knife is used for cutting, as a book is used for reading.","difficulty":"easy","chapter":"Analogy","created_at":datetime.now(timezone.utc)},
+        {"id": "sample-ssc-q2", "kind": "ai", "subject": "General Awareness", "topic": "Constitution", "topic_tag": "Constitution",
+         "question_text": "Which Article of the Constitution deals with equality before law?", "question_en": "Which Article of the Constitution deals with equality before law?",
+         "question_hi": "संविधान का कौन-सा अनुच्छेद कानून के समक्ष समानता से संबंधित है?", "options": [{"key":"A","text":"Article 14"},{"key":"B","text":"Article 19"},{"key":"C","text":"Article 21"},{"key":"D","text":"Article 32"}],
+         "options_en": [{"key":"A","text":"Article 14"},{"key":"B","text":"Article 19"},{"key":"C","text":"Article 21"},{"key":"D","text":"Article 32"}],
+         "options_hi": [{"key":"A","text":"अनुच्छेद 14"},{"key":"B","text":"अनुच्छेद 19"},{"key":"C","text":"अनुच्छेद 21"},{"key":"D","text":"अनुच्छेद 32"}],
+         "answer_key":"A","explanation":"Article 14 guarantees equality before law and equal protection of laws.","difficulty":"moderate","chapter":"Constitution","created_at":datetime.now(timezone.utc)},
+    ]
+    await db.questions.insert_many(sample_questions)
+    sample_test = {
+        "id": "sample-ssc-cgl-full", "title": "SSC CGL Full Length Sample", "description": "Bilingual sample mock with live analytics",
+        "subject": "Mixed", "subjects": ["General Intelligence", "General Awareness"], "kind": "full",
+        "exam_category": "SSC CGL", "difficulty": "medium", "duration_mins": 60,
+        "marks_per_q": 2.0, "negative": 0.5, "question_ids": ["sample-ssc-q1", "sample-ssc-q2"],
+        "category_id": "cat-ssc", "exam_id": "exam-ssc-cgl", "subfolder_id": "exam-ssc-cgl-sf-1",
+        "sections": ["PART-A", "PART-B", "PART-C", "PART-D"], "cutoffs": {"UR": 2.0, "OBC": 1.5, "EWS": 1.8, "SC": 1.0, "ST": 0.8},
+        "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
+    }
+    await db.tests.insert_one(sample_test)
+
+    sample2_questions = [
+        {"id": "sample-banking-q1", "kind": "ai", "subject": "Quantitative Aptitude", "topic": "Percentage", "topic_tag": "Percentage",
+         "question_text": "A shopkeeper gives 20% discount on a ₹500 item. What is the selling price?", "question_en": "A shopkeeper gives 20% discount on a ₹500 item. What is the selling price?",
+         "question_hi": "एक दुकानदार ₹500 की वस्तु पर 20% छूट देता है। विक्रय मूल्य क्या है?", "options": [{"key":"A","text":"₹400"},{"key":"B","text":"₹420"},{"key":"C","text":"₹450"},{"key":"D","text":"₹480"}],
+         "options_en": [{"key":"A","text":"₹400"},{"key":"B","text":"₹420"},{"key":"C","text":"₹450"},{"key":"D","text":"₹480"}],
+         "options_hi": [{"key":"A","text":"₹400"},{"key":"B","text":"₹420"},{"key":"C","text":"₹450"},{"key":"D","text":"₹480"}],
+         "answer_key":"A","explanation":"20% of 500 is 100, so the selling price is 400.","difficulty":"easy","chapter":"Percentage","created_at":datetime.now(timezone.utc)},
+        {"id": "sample-banking-q2", "kind": "ai", "subject": "Reasoning", "topic": "Series", "topic_tag": "Series",
+         "question_text": "Find the next term: 2, 6, 12, 20, ?", "question_en": "Find the next term: 2, 6, 12, 20, ?",
+         "question_hi": "अगला पद ज्ञात करें: 2, 6, 12, 20, ?", "options": [{"key":"A","text":"28"},{"key":"B","text":"30"},{"key":"C","text":"32"},{"key":"D","text":"36"}],
+         "options_en": [{"key":"A","text":"28"},{"key":"B","text":"30"},{"key":"C","text":"32"},{"key":"D","text":"36"}],
+         "options_hi": [{"key":"A","text":"28"},{"key":"B","text":"30"},{"key":"C","text":"32"},{"key":"D","text":"36"}],
+         "answer_key":"B","explanation":"The differences are 4, 6, 8, so the next difference is 10 and 20 + 10 = 30.","difficulty":"moderate","chapter":"Series","created_at":datetime.now(timezone.utc)},
+    ]
+    await db.questions.insert_many(sample2_questions)
+    sample2_test = {
+        "id": "sample-ibps-po-full", "title": "IBPS PO Full Length Sample", "description": "Bilingual banking sample mock",
+        "subject": "Mixed", "subjects": ["Quantitative Aptitude", "Reasoning"], "kind": "full",
+        "exam_category": "IBPS PO", "difficulty": "medium", "duration_mins": 60,
+        "marks_per_q": 1.0, "negative": 0.25, "question_ids": ["sample-banking-q1", "sample-banking-q2"],
+        "category_id": "cat-banking", "exam_id": "exam-ibps-po", "subfolder_id": "exam-ibps-po-sf-1",
+        "sections": ["PART-A", "PART-B", "PART-C", "PART-D"], "cutoffs": {"UR": 1.0, "OBC": 0.8, "EWS": 0.9, "SC": 0.6, "ST": 0.5},
+        "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
+    }
+    await db.tests.insert_one(sample2_test)
+
+
+@app.get("/api/exams/catalog")
+async def public_exam_catalog():
+    from fastapi.responses import JSONResponse
+    await _seed_exam_catalog()
+    sliders = await db.exam_sliders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(50)
+    categories = await db.exam_categories.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(100)
+    folders = await db.exam_folders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(200)
+    subfolders = await db.test_subfolders.find({}, {"_id": 0}).sort("order", 1).to_list(500)
+    tests = await db.tests.find({"exam_id": {"$exists": True}}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    for test in tests:
+        test["question_count"] = len(test.get("question_ids", []))
+    return JSONResponse({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "tests": tests}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/admin/exams/{kind}")
+async def admin_exam_list(kind: str, admin: dict = Depends(_require_exam_admin)):
+    if kind not in EXAM_COLLECTIONS:
+        raise HTTPException(404, "unknown exam catalog collection")
+    collection, _ = EXAM_COLLECTIONS[kind]
+    return await db[collection].find({}, {"_id": 0}).sort("order", 1).to_list(500)
+
+
+@app.post("/api/admin/exams/{kind}")
+async def admin_exam_create(kind: str, body: dict, admin: dict = Depends(_require_exam_admin)):
+    if kind not in EXAM_COLLECTIONS:
+        raise HTTPException(404, "unknown exam catalog collection")
+    collection, model = EXAM_COLLECTIONS[kind]
+    doc = model(**body).model_dump()
+    await db[collection].insert_one(doc)
+    return doc
+
+
+@app.put("/api/admin/exams/{kind}/{item_id}")
+async def admin_exam_update(kind: str, item_id: str, body: dict, admin: dict = Depends(_require_exam_admin)):
+    if kind not in EXAM_COLLECTIONS:
+        raise HTTPException(404, "unknown exam catalog collection")
+    collection, model = EXAM_COLLECTIONS[kind]
+    doc = model(id=item_id, **body).model_dump()
+    await db[collection].update_one({"id": item_id}, {"$set": doc}, upsert=True)
+    return doc
+
+
+@app.delete("/api/admin/exams/{kind}/{item_id}")
+async def admin_exam_delete(kind: str, item_id: str, admin: dict = Depends(_require_exam_admin)):
+    if kind not in EXAM_COLLECTIONS:
+        raise HTTPException(404, "unknown exam catalog collection")
+    collection, _ = EXAM_COLLECTIONS[kind]
+    result = await db[collection].delete_one({"id": item_id})
+    if not result.deleted_count:
+        raise HTTPException(404, "item not found")
+    return {"ok": True}
+
+
+async def _llm_bilingual_mcqs(topic: str, count: int, subject: str, difficulty: str) -> list[dict]:
+    prompt = (
+        f"Generate {count} authentic exam-standard bilingual MCQs on {topic}. "
+        f"Subject: {subject}. Difficulty: {difficulty}. "
+        "Return JSON array. Each item: question_en, question_hi, options_en [{key,text}], "
+        "options_hi [{key,text}], answer_key, explanation, chapter, difficulty, passage_en, passage_hi, passage_group."
+    )
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if gemini_key:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}"
+        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        data = json.loads(urllib.request.urlopen(req, timeout=90).read().decode())
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(text)
+    if openai_key:
+        url = "https://api.openai.com/v1/chat/completions"
+        body = json.dumps({"model": "gpt-4o-mini", "messages": [{"role": "user", "content": prompt}], "response_format": {"type": "json_object"}}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"}, method="POST")
+        data = json.loads(urllib.request.urlopen(req, timeout=90).read().decode())
+        text = data["choices"][0]["message"]["content"]
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, list) else parsed.get("questions", [])
+    from lib.ai import generate_test_questions
+    raw = await generate_test_questions(topic, "SSC/CBT", subject, difficulty.lower(), count)
+    return [{
+        "question_en": item.get("question_text", ""), "question_hi": item.get("question_text", ""),
+        "options_en": item.get("options", []), "options_hi": item.get("options", []),
+        "answer_key": item.get("answer_key", "A"), "explanation": item.get("explanation", ""),
+        "chapter": item.get("topic", ""), "difficulty": item.get("difficulty", difficulty),
+        "passage_en": "", "passage_hi": "", "passage_group": "",
+    } for item in raw]
+
+
+async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str) -> dict:
+    from models.content import Question, TestSeries
+    qdocs = []
+    for item in items:
+        opts_en = item.get("options_en") or item.get("options") or []
+        opts_hi = item.get("options_hi") or opts_en
+        answer = str(item.get("answer_key", "A")).strip().upper()
+        if len(opts_en) != 4 or answer not in {"A", "B", "C", "D"}:
+            continue
+        question = Question(
+            kind="ai", subject=item.get("subject", "Mixed"),
+            topic=item.get("chapter") or item.get("topic") or "",
+            topic_tag=item.get("chapter") or item.get("topic") or "",
+            question_text=item.get("question_en") or item.get("question_text", ""),
+            question_en=item.get("question_en") or item.get("question_text", ""),
+            question_hi=item.get("question_hi") or item.get("question_en") or item.get("question_text", ""),
+            options=opts_en, options_en=opts_en, options_hi=opts_hi,
+            answer_key=answer, explanation=item.get("explanation", ""),
+            heavy_explanation=item.get("explanation", ""),
+            difficulty=str(item.get("difficulty", "Moderate")).lower(),
+            passage_en=item.get("passage_en", ""), passage_hi=item.get("passage_hi", ""),
+            passage_group=item.get("passage_group", ""), chapter=item.get("chapter", ""),
+            created_by=admin_id,
+        )
+        qdocs.append(question)
+    if not qdocs:
+        raise HTTPException(422, "no valid MCQs to ingest")
+    await db.questions.insert_many([q.model_dump() for q in qdocs])
+    test = TestSeries(
+        title=body.title, description=body.description or f"{len(qdocs)} bilingual MCQs",
+        subject="Mixed", subjects=["Mixed"], kind="full", exam_category="SSC CGL",
+        difficulty="medium", duration_mins=body.duration_mins,
+        marks_per_q=body.marks_per_q, negative=body.negative,
+        question_ids=[q.id for q in qdocs], category_id=body.category_id,
+        exam_id=body.exam_id, subfolder_id=body.subfolder_id,
+        cutoffs=body.cutoffs, sections=["PART-A", "PART-B", "PART-C", "PART-D"],
+        content_provenance="original_practice",
+    )
+    await db.tests.insert_one(test.model_dump())
+    return test.model_dump()
+
+
+@app.post("/api/admin/tests/ingest/ai")
+async def ingest_ai(body: AiIngest, admin: dict = Depends(_require_exam_admin)):
+    items = await _llm_bilingual_mcqs(body.topic, body.count, body.subject, body.difficulty)
+    return await _save_ingested_test(body, items, admin["id"])
+
+
+@app.post("/api/admin/tests/ingest/pdf")
+async def ingest_pdf(
+    file: UploadFile = File(...),
+    category_id: str = Form(...), exam_id: str = Form(...), subfolder_id: str = Form(...),
+    title: str = Form(...), duration_mins: int = Form(60), marks_per_q: float = Form(2.0),
+    negative: float = Form(0.66), admin: dict = Depends(_require_exam_admin),
+):
+    import tempfile
+    from pypdf import PdfReader
+    from lib.ai import extract_questions_from_file
+    suffix = ".pdf"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp:
+        temp.write(await file.read())
+        path = temp.name
+    try:
+        reader = PdfReader(path)
+        text = "\n".join((page.extract_text() or "") for page in reader.pages)
+        items = await extract_questions_from_file(path, "application/pdf")
+    finally:
+        os.unlink(path)
+    body = IngestBase(category_id=category_id, exam_id=exam_id, subfolder_id=subfolder_id, title=title,
+                      duration_mins=duration_mins, marks_per_q=marks_per_q, negative=negative)
+    return await _save_ingested_test(body, items, admin["id"])
+
+
+@app.post("/api/admin/tests/ingest/bulk")
+async def ingest_bulk(body: BulkIngest, admin: dict = Depends(_require_exam_admin)):
+    if body.format.lower() == "csv":
+        reader = csv.DictReader(io.StringIO(body.payload))
+        items = list(reader)
+    else:
+        parsed = json.loads(body.payload)
+        items = parsed if isinstance(parsed, list) else parsed.get("questions", [])
+    return await _save_ingested_test(body, items, admin["id"])
+
+
+@app.post("/api/admin/tests/ingest/api-sync")
+async def ingest_api_sync(body: ApiSyncIngest, admin: dict = Depends(_require_exam_admin)):
+    headers = {"Accept": "application/json"}
+    if body.auth_header:
+        key, _, value = body.auth_header.partition(":")
+        headers[key.strip()] = value.strip()
+    req = urllib.request.Request(body.url, headers=headers)
+    parsed = json.loads(urllib.request.urlopen(req, timeout=60).read().decode())
+    items = parsed if isinstance(parsed, list) else parsed.get("questions", parsed.get("data", []))
+    return await _save_ingested_test(body, items, admin["id"])
+
+
+@app.post("/api/admin/tests/ingest/api-sync/push")
+async def ingest_api_sync_push(body: ApiSyncPush, admin: dict = Depends(_require_exam_admin)):
+    payload = json.loads(body.payload)
+    headers = {"Content-Type": "application/json"}
+    if body.auth_header:
+        key, _, value = body.auth_header.partition(":")
+        headers[key.strip()] = value.strip()
+    req = urllib.request.Request(body.url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    urllib.request.urlopen(req, timeout=60).read()
+    items = payload if isinstance(payload, list) else payload.get("questions", payload.get("data", []))
+    return await _save_ingested_test(body, items, admin["id"])
+
+
 def _smart_cutoffs(max_score: float) -> dict[str, float]:
     return {
         "UR": round(max_score * 0.52, 2),
@@ -309,6 +694,10 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
     time_traps: list[dict[str, Any]] = []
     silly_mistakes: list[dict[str, Any]] = []
     quadrant: list[dict[str, Any]] = []
+    difficulty_stats: dict[str, dict[str, int]] = {}
+    pace: list[dict[str, Any]] = []
+    stamina: list[dict[str, Any]] = []
+    rolling_correct = 0
     for index, qid in enumerate(test.get("question_ids", []), 1):
         q = qmap.get(qid)
         item = review_by_id.get(qid) or {}
@@ -316,6 +705,15 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
             continue
         status = _status_for_review(item)
         spent = int(question_times.get(qid, 0))
+        difficulty = str(q.get("difficulty") or "moderate").lower()
+        dstat = difficulty_stats.setdefault(difficulty, {"attempted": 0, "correct": 0})
+        if status != "skipped":
+            dstat["attempted"] += 1
+        if status == "correct":
+            dstat["correct"] += 1
+            rolling_correct += 1
+        pace.append({"q_no": index, "you_seconds": spent, "topper_seconds": max(10, int(average_q_time * 0.75))})
+        stamina.append({"q_no": index, "rolling_accuracy": round(rolling_correct * 100 / max(1, index), 1)})
         subject = str(q.get("subject") or "Other")
         section = sections.setdefault(subject, {
             "name": subject, "score": 0.0, "max_score": 0.0, "attempted": 0,
@@ -365,6 +763,24 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         section["time_seconds"] = int(section["time_seconds"])
         section["allocated_seconds"] = int(section["allocated_seconds"])
         sectional_summary.append(section)
+
+    difficulty_mastery = [
+        {"difficulty": name.title(), "correct_pct": round(stat["correct"] * 100 / max(1, stat["attempted"]), 1), "attempted": stat["attempted"]}
+        for name, stat in difficulty_stats.items()
+    ]
+    radar = [
+        {"axis": "Accuracy", "value": float(attempt.get("accuracy", 0))},
+        {"axis": "Speed", "value": round(100 * min(1, average_q_time / max(1, max_time / max(1, total_questions))), 1)},
+        {"axis": "Consistency", "value": round(100 - min(100, sum(abs(x["rolling_accuracy"] - float(attempt.get("accuracy", 0))) for x in stamina) / max(1, len(stamina))), 1)},
+        {"axis": "Stamina", "value": round(sum(x["rolling_accuracy"] for x in stamina[-max(1, len(stamina)//3):]) / max(1, len(stamina[-max(1, len(stamina)//3):])), 1)},
+        {"axis": "Difficulty", "value": round(sum(x["correct_pct"] for x in difficulty_mastery) / max(1, len(difficulty_mastery)), 1)},
+    ]
+    no_negative_score = score + wrong * float(test.get("negative", 0.66))
+    what_if = {
+        "score": round(no_negative_score, 2),
+        "score_gain": round(no_negative_score - score, 2),
+        "rank": max(1, rank - min(wrong, rank - 1)),
+    }
 
     weak_chapters, strong_chapters, uncategorized_chapters = [], [], []
     for chapter, stat in chapter_stats.items():
@@ -467,6 +883,11 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         "time_trap_questions": time_traps,
         "silly_mistakes": silly_mistakes,
         "accuracy_vs_speed_quadrant": quadrant,
+        "difficulty_mastery": difficulty_mastery,
+        "readiness_radar": radar,
+        "what_if": what_if,
+        "question_pace": pace,
+        "stamina_curve": stamina,
         "ai_study_plan": [
             "Revisit weak chapters and solve 10 fresh questions from each.",
             "Practice long-duration questions with a 90-second timer.",
@@ -582,6 +1003,19 @@ async def download_android_app():
 @app.post("/api/app/download-hit")
 async def record_android_app_download_hit():
     return {"apk_download_count": await _increment_apk_downloads()}
+
+
+@app.post("/api/revision/mistakes")
+async def save_revision_mistakes(body: dict, user: dict = Depends(_require_user)):
+    question_ids = body.get("question_ids", [])
+    if not isinstance(question_ids, list):
+        raise HTTPException(422, "question_ids must be an array")
+    await db.revision_mistakes.update_one(
+        {"user_id": user["id"]},
+        {"$addToSet": {"question_ids": {"$each": [str(q) for q in question_ids]}}},
+        upsert=True,
+    )
+    return {"ok": True, "saved": len(question_ids)}
 
 # Add your routes to the router instead of directly to app
 @api_router.get("/")

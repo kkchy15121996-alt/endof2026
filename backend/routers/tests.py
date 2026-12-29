@@ -43,6 +43,10 @@ def _out(doc: dict) -> TestSeriesOut:
         marks_per_q=doc.get("marks_per_q", 2.0), negative=doc.get("negative", 0.66),
         question_count=len(doc.get("question_ids", [])),
         course_id=doc.get("course_id", ""),
+        category_id=doc.get("category_id", ""),
+        exam_id=doc.get("exam_id", ""),
+        subfolder_id=doc.get("subfolder_id", ""),
+        sections=doc.get("sections", []),
     )
 
 

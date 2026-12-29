@@ -4,7 +4,7 @@ import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-import { ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
+import { API_BASE, ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload, getAuthHeaders } from "@/lib/api";
 import type { AdminOverview, BrandHeaderConfig, MediaFile, PdfDraft, PdfDraftQuestion, SiteSettings, TestSeriesOut, TestUiConfig } from "@/lib/types";
 import { useMe } from "@/hooks/useMe";
 import { PaymentStatus } from "@/components/PaymentStatus";
@@ -491,6 +491,73 @@ function normalizeBulkQuestions(rows: unknown[], defaultSubject = "General"): Bu
       kind: String(item.kind ?? "pyq"),
     };
   });
+}
+
+function ExamCatalogManager() {
+  const qc = useQueryClient();
+  const [kind, setKind] = useState("sliders");
+  const [jsonText, setJsonText] = useState("{}");
+  const [ingestTab, setIngestTab] = useState("ai");
+  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 } });
+  const [ai, setAi] = useState({ topic: "SSC CGL General Intelligence", subject: "Mixed", difficulty: "Moderate", count: 20 });
+  const [bulk, setBulk] = useState({ format: "json", payload: '[{"question_en":"Sample?","question_hi":"उदाहरण?","options_en":[{"key":"A","text":"One"},{"key":"B","text":"Two"},{"key":"C","text":"Three"},{"key":"D","text":"Four"}],"options_hi":[{"key":"A","text":"एक"},{"key":"B","text":"दो"},{"key":"C","text":"तीन"},{"key":"D","text":"चार"}],"answer_key":"A","explanation":"Sample","chapter":"General"}]' });
+  const [apiUrl, setApiUrl] = useState("");
+  const [apiPushPayload, setApiPushPayload] = useState('{"questions":[]}');
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const list = useQuery({ queryKey: ["admin", "exam-catalog", kind], queryFn: () => apiGet<Record<string, unknown>[]>(`/admin/exams/${kind}`) });
+  const save = useMutation({
+    mutationFn: async () => {
+      const body = JSON.parse(jsonText) as Record<string, unknown>;
+      return body.id ? apiPut(`/admin/exams/${kind}/${String(body.id)}`, body) : apiPost(`/admin/exams/${kind}`, body);
+    },
+    onSuccess: () => { toast.success("Exam catalog item saved"); void qc.invalidateQueries({ queryKey: ["admin", "exam-catalog", kind] }); },
+  });
+  const remove = useMutation({ mutationFn: (id: string) => apiDelete(`/admin/exams/${kind}/${id}`), onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "exam-catalog", kind] }) });
+  const aiIngest = useMutation({ mutationFn: () => apiPost("/admin/tests/ingest/ai", { ...base, ...ai }), onSuccess: () => toast.success("AI bilingual test generated") });
+  const bulkIngest = useMutation({ mutationFn: () => apiPost("/admin/tests/ingest/bulk", { ...base, ...bulk }), onSuccess: () => toast.success("Bulk test imported") });
+  const apiIngest = useMutation({ mutationFn: () => apiPost("/admin/tests/ingest/api-sync", { ...base, url: apiUrl }), onSuccess: () => toast.success("External feed synced") });
+  const apiPush = useMutation({ mutationFn: () => apiPost("/admin/tests/ingest/api-sync/push", { ...base, url: apiUrl, payload: apiPushPayload }), onSuccess: () => toast.success("External feed pushed and imported") });
+  const pdfIngest = useMutation({
+    mutationFn: async () => {
+      if (!pdfFile) throw new Error("Choose a PDF");
+      const form = new FormData();
+      form.append("file", pdfFile);
+      form.append("category_id", base.category_id); form.append("exam_id", base.exam_id); form.append("subfolder_id", base.subfolder_id);
+      form.append("title", base.title); form.append("duration_mins", String(base.duration_mins)); form.append("marks_per_q", String(base.marks_per_q)); form.append("negative", String(base.negative));
+      const response = await fetch(`${API_BASE}/admin/tests/ingest/pdf`, { method: "POST", headers: await getAuthHeaders(), body: form, credentials: "include" });
+      if (!response.ok) throw new Error(`PDF ingest failed (${response.status})`);
+      return response.json();
+    },
+    onSuccess: () => toast.success("PDF test extracted"),
+  });
+  const downloadTemplate = () => {
+    const blob = new Blob([bulk.payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "kapaglobal-test-template.json"; anchor.click(); URL.revokeObjectURL(url);
+  };
+  return (
+    <section className={card + " space-y-5"} data-testid="exam-catalog-manager">
+      <h2 className="font-heading text-2xl">Exam Catalog, Sliders & 4-Way Test Engine</h2>
+      <div className="flex flex-wrap gap-2">{["sliders","categories","folders","subfolders"].map((item)=><button key={item} onClick={()=>setKind(item)} className={`rounded-full px-4 py-2 text-xs font-bold ${kind===item?"bg-sky-600 text-white":"bg-slate-100"}`}>{item}</button>)}</div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div><h3 className="font-heading text-lg">CRUD JSON Editor</h3><Textarea className="mt-2 min-h-48 font-mono text-xs" value={jsonText} onChange={(e)=>setJsonText(e.target.value)} /><div className="mt-2 flex gap-2"><Button onClick={()=>save.mutate()}>{save.isPending?"Saving":"Save Item"}</Button><Button variant="outline" onClick={()=>setJsonText("{\"id\":\"\",\"name\":\"\",\"order\":1,\"is_active\":true}")}>New Item</Button></div></div>
+        <div><h3 className="font-heading text-lg">Existing Items</h3><div className="mt-2 max-h-64 space-y-2 overflow-y-auto">{(list.data ?? []).map((item)=><div key={String(item.id)} className="flex items-center gap-2 rounded-xl border p-3"><button className="flex-1 text-left text-sm" onClick={()=>setJsonText(JSON.stringify(item,null,2))}>{String(item.name || item.title || item.id)}</button><button onClick={()=>remove.mutate(String(item.id))} className="text-rose-600"><Trash2 className="size-4"/></button></div>)}</div></div>
+      </div>
+      <div className="border-t pt-5">
+        <h3 className="font-heading text-xl">4-Way Test Importer</h3>
+        <div className="mt-3 flex flex-wrap gap-2">{["ai","pdf","bulk","api"].map((tab)=><button key={tab} onClick={()=>setIngestTab(tab)} className={`rounded-full px-4 py-2 text-xs font-bold ${ingestTab===tab?"bg-violet-600 text-white":"bg-slate-100"}`}>{tab==="ai"?"AI":tab==="pdf"?"PDF":tab==="bulk"?"Bulk JSON/CSV":"API Sync"}</button>)}</div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Input placeholder="Category ID" value={base.category_id} onChange={(e)=>setBase({...base,category_id:e.target.value})}/>
+          <Input placeholder="Exam ID" value={base.exam_id} onChange={(e)=>setBase({...base,exam_id:e.target.value})}/>
+          <Input placeholder="Sub-folder ID" value={base.subfolder_id} onChange={(e)=>setBase({...base,subfolder_id:e.target.value})}/>
+          <Input placeholder="Test title" value={base.title} onChange={(e)=>setBase({...base,title:e.target.value})}/>
+        </div>
+        {ingestTab==="ai" && <div className="mt-4 space-y-3"><Input placeholder="Topic" value={ai.topic} onChange={(e)=>setAi({...ai,topic:e.target.value})}/><div className="grid gap-3 sm:grid-cols-3"><Input placeholder="Subject" value={ai.subject} onChange={(e)=>setAi({...ai,subject:e.target.value})}/><Input placeholder="Difficulty" value={ai.difficulty} onChange={(e)=>setAi({...ai,difficulty:e.target.value})}/><Input type="number" placeholder="Count" value={ai.count} onChange={(e)=>setAi({...ai,count:Number(e.target.value)})}/></div><Button onClick={()=>aiIngest.mutate()}>{aiIngest.isPending?"Generating":"Generate Bilingual Test"}</Button></div>}
+        {ingestTab==="pdf" && <div className="mt-4 space-y-3"><input type="file" accept=".pdf,application/pdf" onChange={(e)=>setPdfFile(e.target.files?.[0] || null)}/><Button onClick={()=>pdfIngest.mutate()}>{pdfIngest.isPending?"Extracting":"Extract PDF to Test"}</Button></div>}
+        {ingestTab==="bulk" && <div className="mt-4 space-y-3"><select value={bulk.format} onChange={(e)=>setBulk({...bulk,format:e.target.value})} className="h-10 rounded-lg border px-3"><option>json</option><option>csv</option></select><Textarea className="min-h-44 font-mono text-xs" value={bulk.payload} onChange={(e)=>setBulk({...bulk,payload:e.target.value})}/><div className="flex gap-2"><Button onClick={()=>bulkIngest.mutate()}>Import Bulk Test</Button><Button variant="outline" onClick={downloadTemplate}>Download Sample JSON</Button></div></div>}
+        {ingestTab==="api" && <div className="mt-4 space-y-3"><Input placeholder="External JSON feed URL" value={apiUrl} onChange={(e)=>setApiUrl(e.target.value)}/><Textarea className="min-h-32 font-mono text-xs" value={apiPushPayload} onChange={(e)=>setApiPushPayload(e.target.value)} placeholder="Push JSON payload"/><div className="flex gap-2"><Button onClick={()=>apiIngest.mutate()}>{apiIngest.isPending?"Syncing":"Pull External API"}</Button><Button variant="outline" onClick={()=>apiPush.mutate()}>{apiPush.isPending?"Pushing":"Push JSON Feed"}</Button></div></div>}
+      </div>
+    </section>
+  );
 }
 
 function TestCutoffEditor() {
@@ -1306,7 +1373,7 @@ export default function Admin() {
         <TabsContent value="pdf" className="mt-6"><AdminActionGate module="pdf-converter" action="can_create"><PdfImporter /></AdminActionGate></TabsContent>
         <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>
         <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
-        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><TestEngineStudio /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
+        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><TestEngineStudio /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}
           preview={(r) => (r.url ? <MediaView item={{ kind: String(r.kind) === "article" ? "pdf" : String(r.kind), url: String(r.url), caption: "" }} /> : <span className="text-xs text-slate-400">Preview appears after you add a file or link</span>)} /></TabsContent>

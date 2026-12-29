@@ -85,6 +85,14 @@ class Question(BaseModel):
     difficulty: str = "medium"
     ca_id: str | None = None
     image_url: str | None = None
+    question_en: str | None = None
+    question_hi: str | None = None
+    options_en: list[Option] = []
+    options_hi: list[Option] = []
+    passage_en: str = ""
+    passage_hi: str = ""
+    passage_group: str = ""
+    chapter: str = ""
     created_by: str | None = None
     created_at: datetime = Field(default_factory=_now)
 
@@ -120,6 +128,14 @@ class QuestionPublic(BaseModel):
     difficulty: str = "medium"
     ca_id: str | None = None
     image_url: str | None = None
+    question_en: str | None = None
+    question_hi: str | None = None
+    options_en: list[Option] = []
+    options_hi: list[Option] = []
+    passage_en: str = ""
+    passage_hi: str = ""
+    passage_group: str = ""
+    chapter: str = ""
 
 
 class AttemptCreate(BaseModel):
@@ -163,6 +179,10 @@ class TestSeries(BaseModel):
     owner_id: str | None = None  # set for a student's personal revision test (hidden from catalog)
     course_id: str = ""  # set → only buyers of that course can open it
     cutoffs: dict[str, float] = {}
+    category_id: str = ""
+    exam_id: str = ""
+    subfolder_id: str = ""
+    sections: list[str] = []
     created_at: datetime = Field(default_factory=_now)
 
 

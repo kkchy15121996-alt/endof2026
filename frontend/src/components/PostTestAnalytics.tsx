@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, BrainCircuit, ChevronRight, Share2, Timer, Trophy } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { ChapterAnalytics, TestResult } from "@/lib/types";
+import { apiPost } from "@/lib/api";
 
 const categories = ["UR", "OBC", "EWS", "SC", "ST"] as const;
 type Category = typeof categories[number];
@@ -45,6 +46,10 @@ export default function PostTestAnalytics({ result }: { result: TestResult }) {
     const text = `I scored ${overall.score}/${overall.max_score} on ${result.test_title} — Rank #${overall.rank}, ${overall.percentile}% percentile.`;
     if (navigator.share) await navigator.share({ title: "KapaGlobal Scorecard", text });
     else await navigator.clipboard.writeText(text);
+  };
+  const saveMistakes = async () => {
+    const wrongIds = result.review.filter((item) => item.selected && !item.correct).map((item) => item.question.id);
+    await apiPost("/revision/mistakes", { question_ids: wrongIds });
   };
   const reattemptWrong = () => {
     const wrongIds = result.review.filter((item) => item.selected && !item.correct).map((item) => item.question.id);
@@ -145,6 +150,18 @@ export default function PostTestAnalytics({ result }: { result: TestResult }) {
         </div>
         <Button onClick={() => setPlanOpen(true)} className="mt-4 rounded-full"><Trophy className="size-4"/>AI Study Action Plan</Button>
       </section>
+
+      <section className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">5-Axis Exam Readiness Radar</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><RadarChart data={analytics.readiness_radar}><PolarGrid/><PolarAngleAxis dataKey="axis"/><Radar dataKey="value" stroke="#0284C7" fill="#38BDF8" fillOpacity={0.35}/><Tooltip/></RadarChart></ResponsiveContainer></div></div>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">Difficulty Mastery</h2><div className="mt-4 grid gap-3">{analytics.difficulty_mastery.map((item)=><div key={item.difficulty} className="rounded-2xl bg-slate-50 p-4"><div className="flex justify-between text-sm"><b>{item.difficulty}</b><span>{item.correct_pct}%</span></div><div className="mt-2 h-2 rounded-full bg-slate-200"><div className="h-full rounded-full bg-violet-500" style={{width:`${item.correct_pct}%`}}/></div></div>)}</div></div>
+      </section>
+
+      <section className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-3xl border border-sky-200 bg-sky-50 p-5"><h2 className="font-heading text-xl">What-If Potential Score</h2><p className="mt-3 text-sm">Without negative marking, your potential score is <b>{analytics.what_if.score}</b>, a gain of <b>{analytics.what_if.score_gain}</b> marks. Estimated rank: <b>#{analytics.what_if.rank}</b>.</p></div>
+        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">Stamina Curve</h2><div className="h-52"><ResponsiveContainer width="100%" height="100%"><LineChart data={analytics.stamina_curve}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="q_no"/><YAxis/><Tooltip/><Line type="monotone" dataKey="rolling_accuracy" stroke="#059669"/></LineChart></ResponsiveContainer></div></div>
+      </section>
+      <section className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">Question-by-Question Time vs Topper Pace</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={analytics.question_pace}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="q_no"/><YAxis/><Tooltip/><Line type="monotone" dataKey="you_seconds" stroke="#0284C7" name="You"/><Line type="monotone" dataKey="topper_seconds" stroke="#F59E0B" name="Topper"/></LineChart></ResponsiveContainer></div></section>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>void saveMistakes()} className="rounded-full">Save Mistakes to Revision Deck</Button></div>
 
       <section id="result-solutions" className="rounded-3xl border border-slate-200 bg-white p-5">
         <h2 className="font-heading text-xl">Solutions</h2>

@@ -4,7 +4,7 @@ import { useSite } from "@/hooks/useSite";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-import { Clock, Layers, Lock, Play, Star, Trophy } from "lucide-react";
+import { ChevronRight, Clock, Layers, Lock, Play, Search, Star, Trophy } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import type { TestAnalyticsOut, TestAttemptOut, TestSeriesOut } from "@/lib/types";
 import { testCopy } from "@/lib/testUi";
@@ -27,6 +27,11 @@ const KINDS: [string, string][] = [
 ];
 const DIFFICULTIES: [string, string][] = [["easy", "difficulty_easy"], ["medium", "difficulty_medium"], ["hard", "difficulty_hard"]];
 
+interface ExamSlider { id: string; title: string; subtitle: string; image_url: string; badge_text: string; target_exam_id: string; order: number; is_active: boolean }
+interface ExamCategory { id: string; name: string; image_url: string; icon_url: string; accent_color: string; order: number; is_active: boolean }
+interface ExamFolder { id: string; category_id: string; name: string; logo_url: string; banner_url: string; tagline: string; order: number; is_active: boolean }
+interface ExamSubfolder { id: string; exam_id: string; name: string; icon_url: string; order: number }
+
 function FilterSelect({ label, value, onChange, children }: {
   label: string; value: string; onChange: (value: string) => void; children: React.ReactNode;
 }) {
@@ -48,6 +53,14 @@ function formatDuration(seconds: number, minuteLabel: string): string {
 
 export default function TestSeries() {
   const tests = useQuery({ queryKey: ["tests"], queryFn: () => apiGet<TestSeriesOut[]>("/tests") });
+  const catalog = useQuery({
+    queryKey: ["exams", "catalog"],
+    queryFn: () => apiGet<{ sliders: ExamSlider[]; categories: ExamCategory[]; folders: ExamFolder[]; subfolders: ExamSubfolder[]; tests: TestSeriesOut[] }>("/exams/catalog"),
+  });
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [selectedExam, setSelectedExam] = useState("");
+  const [selectedSubfolder, setSelectedSubfolder] = useState("");
+  const [catalogSearch, setCatalogSearch] = useState("");
   const { data: meUser } = useMe();
   const site = useSite().data;
   const copy = (key: string) => testCopy(site?.test_ui_config, key);
@@ -93,11 +106,65 @@ export default function TestSeries() {
     (category === "all" || test.exam_category === category)
     && (kind === "all" || test.kind === kind)
     && (subject === "all" || test.subject === subject || test.subjects?.includes(subject))
-    && (difficulty === "all" || String(test.difficulty ?? "medium").toLowerCase() === difficulty),
-  ), [tests.data, category, kind, subject, difficulty]);
+    && (difficulty === "all" || String(test.difficulty ?? "medium").toLowerCase() === difficulty)
+    && (!selectedExam || test.exam_id === selectedExam)
+    && (!selectedSubfolder || test.subfolder_id === selectedSubfolder),
+  ), [tests.data, category, kind, subject, difficulty, selectedExam, selectedSubfolder]);
+  const selectedExamData = (catalog.data?.folders ?? []).find((exam) => exam.id === selectedExam);
+  const categoryFolders = (catalog.data?.folders ?? []).filter((exam) => exam.category_id === selectedCategory);
+  const visibleFolders = categoryFolders.filter((exam) => `${exam.name} ${exam.tagline}`.toLowerCase().includes(catalogSearch.toLowerCase()));
+  const examSubfolders = (catalog.data?.subfolders ?? []).filter((item) => item.exam_id === selectedExam);
 
   return (
     <div className="space-y-8" data-testid="test-series-page">
+      <section className="overflow-hidden rounded-3xl bg-slate-950 text-white" data-testid="exam-slider">
+        <div className="flex snap-x overflow-x-auto">{(catalog.data?.sliders ?? []).map((slide) => (
+          <article key={slide.id} className="relative min-w-full snap-start">
+            <img src={slide.image_url} alt={slide.title} className="h-56 w-full object-cover opacity-70 sm:h-72"/>
+            <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/70 to-transparent"/>
+            <div className="absolute inset-y-0 left-0 flex max-w-xl flex-col justify-center p-6 sm:p-10">
+              {slide.badge_text && <span className="w-fit rounded-full bg-amber-400 px-3 py-1 text-xs font-black text-slate-950">{slide.badge_text}</span>}
+              <h2 className="mt-3 font-heading text-3xl font-bold sm:text-5xl">{slide.title}</h2>
+              <p className="mt-2 text-sm text-sky-100">{slide.subtitle}</p>
+              <button onClick={() => { setSelectedExam(slide.target_exam_id); setSelectedCategory((catalog.data?.folders ?? []).find((x) => x.id === slide.target_exam_id)?.category_id || ""); }} className="mt-5 w-fit rounded-full bg-sky-500 px-5 py-2 text-sm font-bold">Explore Exam</button>
+            </div>
+          </article>
+        ))}</div>
+      </section>
+
+      <section className="rounded-3xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="font-heading text-2xl">Choose Your Exam</h2>
+          <label className="flex items-center gap-2 rounded-full border px-4 py-2 text-sm"><Search className="size-4"/><input value={catalogSearch} onChange={(e)=>setCatalogSearch(e.target.value)} placeholder="Search exam..." className="w-full outline-none"/></label>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {(catalog.data?.categories ?? []).map((item) => (
+            <button key={item.id} onClick={()=>{setSelectedCategory(item.id);setSelectedExam("");setSelectedSubfolder("");}} className={`overflow-hidden rounded-2xl border text-left ${selectedCategory===item.id?"border-sky-500 ring-2 ring-sky-100":"border-slate-200"}`}>
+              <img src={item.image_url || "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=500"} alt="" className="h-24 w-full object-cover"/>
+              <div className="p-3"><b className="text-sm">{item.name}</b></div>
+            </button>
+          ))}
+        </div>
+        {selectedCategory && <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{visibleFolders.map((exam)=>(
+          <button key={exam.id} onClick={()=>{setSelectedExam(exam.id);setSelectedSubfolder("");}} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left hover:border-sky-400">
+            {exam.logo_url ? <img src={exam.logo_url} alt="" className="size-10 rounded-xl object-contain"/> : <span className="flex size-10 items-center justify-center rounded-xl bg-sky-100 font-bold text-sky-700">{exam.name.slice(0,2)}</span>}
+            <span className="min-w-0 flex-1"><b className="block text-sm">{exam.name}</b><span className="block truncate text-xs text-slate-500">{exam.tagline}</span></span><ChevronRight className="size-4"/>
+          </button>
+        ))}</div>}
+      </section>
+
+      {selectedExamData && <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
+        <div className="relative h-48">
+          <img src={selectedExamData.banner_url || selectedExamData.logo_url || "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=1200"} alt="" className="h-full w-full object-cover"/>
+          <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 to-slate-950/20"/>
+          <button onClick={()=>setSelectedExam("")} className="absolute left-4 top-4 rounded-full bg-white/90 px-3 py-1 text-sm font-bold text-slate-900">&lt; Exams</button>
+          <div className="absolute bottom-5 left-5 flex items-center gap-3 text-white">{selectedExamData.logo_url && <img src={selectedExamData.logo_url} alt="" className="size-16 rounded-2xl bg-white object-contain p-1"/>}<div><h2 className="font-heading text-3xl font-bold">{selectedExamData.name}</h2><p>{selectedExamData.tagline}</p></div></div>
+        </div>
+        <div className="flex gap-2 overflow-x-auto p-4">
+          <button onClick={()=>setSelectedSubfolder("")} className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold ${!selectedSubfolder?"bg-sky-600 text-white":"bg-slate-100"}`}>All</button>
+          {examSubfolders.map((item)=><button key={item.id} onClick={()=>setSelectedSubfolder(item.id)} className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold ${selectedSubfolder===item.id?"bg-sky-600 text-white":"bg-slate-100"}`}>{item.name}</button>)}
+        </div>
+      </section>}
       <header>
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">{copy("catalog_eyebrow")}</p>
         <h1 className="mt-2 font-heading text-4xl tracking-tight text-slate-900">{copy("catalog_title")}</h1>

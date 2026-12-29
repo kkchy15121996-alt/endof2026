@@ -58,6 +58,14 @@ export interface QuestionPublic {
   difficulty: string;
   ca_id: string | null;
   image_url: string | null;
+  question_en: string | null;
+  question_hi: string | null;
+  options_en: Option[];
+  options_hi: Option[];
+  passage_en: string;
+  passage_hi: string;
+  passage_group: string;
+  chapter: string;
 }
 
 export interface Question extends QuestionPublic {
@@ -106,6 +114,10 @@ export interface TestSeriesOut {
   question_count: number;
   course_id: string;
   locked: boolean;
+  category_id?: string;
+  exam_id?: string;
+  subfolder_id?: string;
+  sections?: string[];
 }
 
 export interface TestDetail {
@@ -155,6 +167,11 @@ export interface TestAttemptAnalytics {
   silly_mistakes: DiagnosticQuestion[];
   accuracy_vs_speed_quadrant: { q_no: number; question_id: string; speed: string; accuracy: string; time_spent: number }[];
   ai_study_plan: string[];
+  difficulty_mastery: { difficulty: string; correct_pct: number; attempted: number }[];
+  readiness_radar: { axis: string; value: number }[];
+  what_if: { score: number; score_gain: number; rank: number };
+  question_pace: { q_no: number; you_seconds: number; topper_seconds: number }[];
+  stamina_curve: { q_no: number; rolling_accuracy: number }[];
 }
 export interface ChapterAnalytics { name: string; correct: number; attempted: number; total: number; correct_pct: number; question_bubbles: QuestionBubble[] }
 export interface QuestionBubble { q_no: number; question_id: string; status: "correct" | "wrong" | "skipped"; time_spent: number }
