@@ -1,13 +1,12 @@
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
-import asyncio
 import os
-import smtplib
-from email.message import EmailMessage
 
 import httpx
 from fastapi import HTTPException
+
+from emailer import send_email
 
 
 OTP_TTL_MINUTES = 5
@@ -20,12 +19,14 @@ async def get_auth_config(db):
         "port": os.getenv("SMTP_PORT", "587").strip(),
         "user": os.getenv("SMTP_USER", "").strip(),
         "pass": os.getenv("SMTP_PASS", ""),
-        "from_email": os.getenv("FROM_EMAIL", "").strip(),
-        "from_name": os.getenv("FROM_NAME", "KapaNation").strip(),
+        "from_email": (os.getenv("EMAIL_FROM") or os.getenv("FROM_EMAIL", "")).strip(),
+        "from_name": os.getenv("FROM_NAME", "KapaGlobal").strip(),
     }
     smtp_env = {key: value for key, value in smtp_env.items() if value}
     smtp = {**(stored.get("smtp") or {}), **smtp_env}
-    smtp_ready = all(smtp.get(key) for key in ("host", "user", "pass"))
+    smtp_ready = bool(os.getenv("BREVO_API_KEY")) or all(
+        smtp.get(key) for key in ("user", "pass")
+    )
     defaults = {
         "google_enabled": True,
         "email_password": True,
@@ -44,7 +45,10 @@ async def get_auth_config(db):
     }
     defaults.update(stored)
     defaults["smtp"] = smtp
-    if os.getenv("APP_ENV", "").lower() == "production":
+    if (
+        os.getenv("APP_ENV", "").lower() == "production"
+        or os.getenv("BREVO_API_KEY", "").strip()
+    ):
         defaults["mode"] = "live"
     else:
         defaults["mode"] = stored.get("mode") or ("live" if smtp_ready else "testing")
@@ -103,28 +107,19 @@ async def send_otp(db, channel: str, target: str, config: dict):
     # Live delivery uses explicit provider configuration; never claim success when a provider call fails.
     if channel == "email":
         smtp = config.get("smtp", {})
-        if not smtp.get("host") or not smtp.get("user") or not smtp.get("pass"):
-            raise HTTPException(503, "Live SMTP settings are incomplete")
-
-        def send_mail():
-            message = EmailMessage()
-            message["Subject"] = "Your verification OTP"
-            message["From"] = f"{smtp.get('from_name', 'Account') } <{smtp.get('from_email', smtp['user'])}>"
-            message["To"] = target
-            message.set_content(f"Your verification OTP is {otp}. It expires in {OTP_TTL_MINUTES} minutes.")
-            message.add_alternative(
-                f"<div><p>Your verification OTP is <strong>{otp}</strong>.</p><p>Expires in {OTP_TTL_MINUTES} minutes.</p></div>",
-                subtype="html",
-            )
-            with smtplib.SMTP(str(smtp["host"]), int(smtp.get("port", 587)), timeout=15) as server:
-                server.starttls()
-                server.login(str(smtp["user"]), str(smtp["pass"]))
-                server.send_message(message)
-
-        try:
-            await asyncio.to_thread(send_mail)
-        except Exception as exc:
-            raise HTTPException(502, f"SMTP delivery failed: {exc}") from exc
+        text = f"Your verification OTP is {otp}. It expires in {OTP_TTL_MINUTES} minutes."
+        html = (
+            f"<div><p>Your verification OTP is <strong>{otp}</strong>.</p>"
+            f"<p>Expires in {OTP_TTL_MINUTES} minutes.</p></div>"
+        )
+        await send_email(
+            to=[target],
+            subject="Your verification OTP",
+            text=text,
+            html=html,
+            from_name=str(smtp.get("from_name", "KapaGlobal")),
+            smtp_config=smtp,
+        )
         return {"ok": True, "mode": "live", "expires_in": OTP_TTL_MINUTES * 60}
 
     if channel == "sms":
