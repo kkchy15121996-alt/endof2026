@@ -1,16 +1,24 @@
 import asyncio
-from contextlib import asynccontextmanager, suppress
+import importlib
+import inspect
+import logging
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
-import logging
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List
 import uuid
 from datetime import datetime, timezone
 
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -19,50 +27,119 @@ load_dotenv(ROOT_DIR / '.env')
 from lib.db import client, db, ensure_indexes
 
 
+async def _run_startup_action(action):
+    try:
+        result = action()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as exc:
+        logger.exception("Startup warning: %s", exc)
+
+
+async def _run_startup_function(module_name, function_name, *args):
+    try:
+        module = importlib.import_module(module_name)
+        function = getattr(module, function_name)
+        result = function(*args)
+        if inspect.isawaitable(result):
+            await result
+    except Exception as exc:
+        logger.exception("Startup warning: %s", exc)
+
+
+async def _run_background_task(awaitable):
+    try:
+        await awaitable
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("Startup warning: %s", exc)
+
+
+def _start_background_task(app, task_name, awaitable):
+    guarded_awaitable = _run_background_task(awaitable)
+    try:
+        task = asyncio.create_task(guarded_awaitable, name=task_name)
+    except Exception as exc:
+        guarded_awaitable.close()
+        if inspect.iscoroutine(awaitable):
+            awaitable.close()
+        logger.exception("Startup warning: %s", exc)
+        return None
+    app.state.startup_tasks.append(task)
+    return task
+
+
 async def _sarkari_sync_loop(db, runner):
     while True:
         await asyncio.sleep(120)
         try:
             await runner(db)
-        except Exception:
-            pass
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Startup warning: %s", exc)
+
+
+async def _sarkari_result_sync_loop():
+    from routers.sarkari_result import refresh_sarkari_result
+
+    while True:
+        try:
+            await refresh_sarkari_result()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Startup warning: %s", exc)
+        await asyncio.sleep(60)
 
 
 # Startup runs before the yield, shutdown after it. Add your own setup/teardown here.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.index_task = asyncio.create_task(ensure_indexes())  # background: a big index build must not block boot
-    from routers.notifications import ensure_defaults as _defaults
-    from lib.notif import sync_loop as _sync
-    await _defaults()
-    from lib.auth import seed_admin as _seed_admin
-    await _seed_admin()  # owner's admin account, created only if missing
-    from lib.orders import seed_store_samples as _seed_store
-    await _seed_store()  # sample delivery products, once
-    from exam_rules import ensure_exam_rule_catalog
-    await ensure_exam_rule_catalog()
-    app.state.sync_task = asyncio.create_task(_sync())  # exam-notification source sync (every 30 min by default)
-    from routers.sarkari_result import start_sync as _start_sarkari_result_sync
-    app.state.sarkari_result_sync_task = _start_sarkari_result_sync()
-    # --- LIFESPAN_SEEDS_AND_SYNCS ---
-    if "_auto_seed_all" in globals():
-        await _auto_seed_all()
-    if "_g_loop" in globals():
-        await _g_loop()
-    from sarkari_sync import run_sarkari_sync as _run_sarkari_sync
+    app.state.startup_tasks = []
+    app.state.index_task = _start_background_task(
+        app, "database indexes", ensure_indexes()
+    )
+    await _run_startup_function("routers.notifications", "ensure_defaults")
+    await _run_startup_function("lib.auth", "seed_admin")
+    await _run_startup_function("lib.orders", "seed_store_samples")
+    await _run_startup_function("exam_rules", "ensure_exam_rule_catalog")
+    await _run_startup_action(_auto_seed_all)
 
-    await _run_sarkari_sync(db)
-    app.state.sarkari_sync_task = asyncio.create_task(_sarkari_sync_loop(db, _run_sarkari_sync))
+    async def start_notification_sync():
+        from lib.notif import sync_loop
+
+        app.state.sync_task = _start_background_task(
+            app, "notification sync", sync_loop()
+        )
+
+    await _run_startup_action(start_notification_sync)
+    app.state.sarkari_result_sync_task = _start_background_task(
+        app, "SarkariResult sync", _sarkari_result_sync_loop()
+    )
+
+    async def start_sarkari_sync():
+        from sarkari_sync import run_sarkari_sync
+
+        await _run_startup_action(lambda: run_sarkari_sync(db))
+        app.state.sarkari_sync_task = _start_background_task(
+            app, "Sarkari sync", _sarkari_sync_loop(db, run_sarkari_sync)
+        )
+
+    await _run_startup_action(start_sarkari_sync)
+    app.state.guardian_sync_task = _start_background_task(
+        app, "Guardian sync", _guardian_sync_loop()
+    )
     yield
-    from routers.sarkari_result import stop_sync as _stop_sarkari_result_sync
-    await _stop_sarkari_result_sync()
-    if getattr(app.state, "sarkari_sync_task", None):
-        app.state.sarkari_sync_task.cancel()
-    app.state.sync_task.cancel()
-    app.state.index_task.cancel()  # stop a build still running before its client closes
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
-    client.close()
+    for task in app.state.startup_tasks:
+        if not task.done():
+            task.cancel()
+    await asyncio.gather(*app.state.startup_tasks, return_exceptions=True)
+    try:
+        client.close()
+    except Exception as exc:
+        logger.exception("Startup warning: %s", exc)
 
 
 # Create the main app without a prefix
@@ -76,7 +153,6 @@ from fastapi.responses import FileResponse as _FileResponse
 from lib.auth import require_admin as _require_admin
 
 _UPLOAD_DIR = _Path(__file__).resolve().parent / "uploads"
-_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 @app.post("/api/admin/media/upload")
 @app.post("/api/admin/upload")
@@ -85,6 +161,7 @@ async def _local_upload_handler(file: _UploadFile = _File(...), kind: str = _For
     ext = _Path(file.filename or "file.bin").suffix
     fname = f"{_uuid.uuid4().hex}{ext}"
     dest = _UPLOAD_DIR / fname
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("wb") as buf:
         _shutil.copyfileobj(file.file, buf)
     url = f"/api/files/{fname}"
@@ -193,14 +270,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("startup")
 async def _auto_seed_all():
     import importlib, inspect
     for mod_name in ("seed", "seed_v5", "seed_v6", "seed_pyq_bank"):
@@ -211,31 +280,30 @@ async def _auto_seed_all():
                 res = fn()
                 if inspect.isawaitable(res):
                     await res
-        except Exception as e:
-            print(f"Seed {mod_name} skipped:", e)
+        except Exception as exc:
+            logger.exception("Startup warning: %s", exc)
 
 # --- GUARDIAN_SYNC ---
-import asyncio as _ga
-from guardian_sync import run_guardian_sync as _rgs
 
 @app.api_route("/api/admin/sync-guardian", methods=["GET", "POST"])
 async def _sync_g(admin: dict = _Depends(_require_admin)):
-    return {"ok": True, "synced": await _rgs(db)}
+    from guardian_sync import run_guardian_sync
 
-@app.on_event("startup")
-async def _g_loop():
-    async def _t():
-        while True:
-            try:
-                await _rgs(db)
-            except Exception:
-                pass
-            await _ga.sleep(900)
-    _ga.create_task(_t())
+    return {"ok": True, "synced": await run_guardian_sync(db)}
+
+async def _guardian_sync_loop():
+    from guardian_sync import run_guardian_sync
+
+    while True:
+        try:
+            await run_guardian_sync(db)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Startup warning: %s", exc)
+        await asyncio.sleep(900)
 
 # --- SARKARI_AUTO_SYNC ---
-import asyncio as _sa
-from sarkari_sync import run_sarkari_sync as _rss
 
 @app.api_route("/api/admin/sync-sarkari", methods=["GET", "POST"])
 async def _sync_sr(admin: dict = _Depends(_require_admin)):
@@ -261,4 +329,6 @@ async def _sync_sr(admin: dict = _Depends(_require_admin)):
         }})
     if ids:
         await db.board_posts.delete_many({"id": {"$in": ids}})
-    return {"ok": True, "cleaned": len(ids), "synced": await _rss(db)}
+    from sarkari_sync import run_sarkari_sync
+
+    return {"ok": True, "cleaned": len(ids), "synced": await run_sarkari_sync(db)}
