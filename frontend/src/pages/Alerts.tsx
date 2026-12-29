@@ -1,15 +1,22 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { BellRing, Check, Mail, ShieldCheck, Smartphone, Star } from "lucide-react";
-import { apiPost, apiPut } from "@/lib/api";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
 import type { AlertPrefs } from "@/lib/types";
 import { errDetail } from "@/lib/checkout";
 import { useMe } from "@/hooks/useMe";
 import { useAlertFeed, useAlertPrefs } from "@/hooks/useAccess";
 import { PageLoader } from "@/components/AppShell";
 import { Input } from "@/components/ui/input";
+
+interface OfficialAlert {
+  id: string; title: string; conducting_body: string; alert_type: string;
+  release_date: string; apply_start_date: string; apply_last_date: string; exam_date: string;
+  official_notice_url: string; source_portal_url: string; matched_exam_id: string;
+  is_verified: boolean; synced_at: string;
+}
 
 function useSavePrefs() {
   const qc = useQueryClient();
@@ -72,6 +79,29 @@ export default function Alerts() {
   const { data: prefs, isLoading } = useAlertPrefs();
   const { data: feed } = useAlertFeed();
   const save = useSavePrefs();
+  const official = useQuery({ queryKey: ["official-alerts"], queryFn: () => apiGet<OfficialAlert[]>("/official-alerts") });
+  const [bodyFilter, setBodyFilter] = useState("All");
+  const filtered = (official.data ?? []).filter((alert) =>
+    bodyFilter === "All"
+    || (bodyFilter === "Railways" && alert.conducting_body === "RRB")
+    || (bodyFilter === "Banking" && alert.conducting_body === "IBPS")
+    || alert.conducting_body === bodyFilter,
+  );
+  const pinCountdown = (alert: OfficialAlert) => {
+    const key = "kapaglobal-target-exams";
+    let targets: { exam_id:string; exam_name:string; exam_date:string; target_date:string; category_target:string }[] = [];
+    try { targets = JSON.parse(localStorage.getItem(key) || "[]"); } catch { targets = []; }
+    const next = [...targets.filter((t) => t.exam_id !== alert.matched_exam_id), {
+      exam_id: alert.matched_exam_id,
+      exam_name: alert.title,
+      exam_date: alert.exam_date,
+      target_date: alert.exam_date,
+      category_target: "UR",
+    }];
+    localStorage.setItem(key, JSON.stringify(next));
+    void apiPut("/user/target-exams", { target_exams: next }).catch(() => undefined);
+    toast.success("Exam countdown pinned");
+  };
   if (isLoading || !prefs) return <PageLoader label="Loading your alerts" />;
   const toggle = (e: string) => save.mutate({ exams: prefs.exams.includes(e) ? prefs.exams.filter((x) => x !== e) : [...prefs.exams, e], email_alerts: prefs.email_alerts });
   return (
@@ -96,6 +126,20 @@ export default function Alerts() {
         </label>
       </div>
       <PhoneVerify prefs={prefs} />
+      <section className="rounded-2xl border border-sky-200 bg-sky-50/50 p-6" data-testid="official-alerts-feed">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-[0.18em] text-sky-700">Live Official Exam & Job Alerts</p><h2 className="mt-1 font-heading text-2xl font-bold">Auto-Synced from Government Portals</h2></div><span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-700">Verified sources only</span></div>
+        <div className="mt-4 flex flex-wrap gap-2">{["All","SSC","NTA","UPSC","Railways","Banking","CBSE"].map((body)=><button key={body} onClick={()=>setBodyFilter(body)} className={`rounded-full px-3 py-1 text-xs font-bold ${bodyFilter===body?"bg-sky-600 text-white":"bg-white border"}`}>{body}</button>)}</div>
+        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+          {filtered.map((alert)=><article key={alert.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-emerald-100 px-2 py-1 text-[10px] font-black text-emerald-800">Official: {alert.conducting_body}</span><span className="rounded-full bg-sky-100 px-2 py-1 text-[10px] font-black text-sky-800">{alert.alert_type}</span><span className="text-[10px] text-slate-500">Synced {new Date(alert.synced_at).toLocaleString("en-IN")}</span></div>
+            <h3 className="mt-3 font-heading text-lg font-bold">{alert.title}</h3>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><span className="rounded-lg bg-slate-50 p-2"><b>Notification:</b><br/>{alert.release_date || "—"}</span><span className="rounded-lg bg-slate-50 p-2"><b>Apply Start:</b><br/>{alert.apply_start_date || "—"}</span><span className="rounded-lg bg-slate-50 p-2"><b>Last Date:</b><br/>{alert.apply_last_date || "—"}</span><span className="rounded-lg bg-slate-50 p-2"><b>Exam Date:</b><br/>{alert.exam_date || "—"}</span></div>
+            {alert.matched_exam_id && alert.exam_date && <button onClick={()=>pinCountdown(alert)} className="mt-3 rounded-full bg-indigo-600 px-4 py-2 text-xs font-bold text-white">Pin Exam Countdown</button>}
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs"><span>Official Notice Preview / Document Box</span><a href={alert.official_notice_url} target="_blank" rel="noreferrer" className="font-black text-sky-700 underline">View Original Official Notice / PDF on {alert.conducting_body} ↗</a></div>
+          </article>)}
+          {!filtered.length && <p className="col-span-full rounded-2xl border border-dashed p-8 text-center text-sm text-slate-500">No verified official alerts have synced yet. The 5-minute engine is checking whitelisted government portals.</p>}
+        </div>
+      </section>
       <div className="rounded-2xl border border-slate-200 bg-white p-6" data-testid="alert-feed">
         <h2 className="font-heading text-xl font-bold">Latest for you {feed?.unread ? <span className="ml-2 rounded-full bg-rose-600 px-2 py-0.5 text-xs text-white">{feed.unread} new</span> : null}</h2>
         <ul className="mt-3 divide-y">

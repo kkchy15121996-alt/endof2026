@@ -12,6 +12,7 @@ interface TargetExam { exam_id: string; exam_name: string; exam_date: string; ta
 interface ExamSetting { exam_id: string; exam_name: string; exam_date: string; default_cohort_size: number }
 interface Catalog { folders: { id: string; name: string; logo_url: string }[]; settings: ExamSetting[] }
 interface Mission { id: string; title: string; detail: string; action: string; href: string }
+interface OfficialAlert { id:string; title:string; conducting_body:string; synced_at:string }
 
 const quotes = [
   "The exam does not reward the busiest aspirant. It rewards the most precise one.",
@@ -50,6 +51,7 @@ export default function Dashboard() {
   const targets = useQuery({ queryKey: ["user", "target-exams"], queryFn: () => apiGet<{ target_exams: TargetExam[] }>("/user/target-exams") });
   const missions = useQuery({ queryKey: ["user", "daily-missions"], queryFn: () => apiGet<{ missions: Mission[] }>("/user/daily-missions") });
   const attempts = useQuery({ queryKey: ["tests", "my-attempts"], queryFn: () => apiGet<TestAttemptOut[]>("/tests/my-attempts") });
+  const officialAlerts = useQuery({ queryKey: ["official-alerts", "ticker"], queryFn: () => apiGet<OfficialAlert[]>("/official-alerts") });
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [pinnedTargets, setPinnedTargets] = useState<TargetExam[]>(() => {
     try { return JSON.parse(window.localStorage.getItem("kapaglobal-target-exams") || "[]") as TargetExam[]; } catch { return []; }
@@ -109,6 +111,7 @@ export default function Dashboard() {
         </div>
         <div className="mt-4 flex flex-wrap gap-3 text-xs"><span className="rounded-full bg-emerald-500/20 px-3 py-2 font-bold text-emerald-300"><span className="mr-2 inline-block size-2 animate-pulse rounded-full bg-emerald-400"/>1,284 aspirants practicing now</span><span className="rounded-full bg-rose-500/20 px-3 py-2 font-bold text-rose-200">Streak risk: complete 15 mins today to protect your rank</span></div>
       </motion.section>
+      {officialAlerts.data?.length ? <div className="overflow-hidden rounded-xl bg-emerald-950 px-3 py-2 text-xs font-bold text-emerald-100"><div className="flex w-max animate-[ticker_35s_linear_infinite] gap-10">{officialAlerts.data.slice(0,8).map((alert)=><span key={alert.id}><span className="mr-2 text-emerald-400">● LIVE OFFICIAL {alert.conducting_body}</span>{alert.title}</span>)}</div></div> : null}
 
       <section className="rounded-3xl border border-slate-200 bg-white p-5">
         <div className="flex items-center justify-between"><h2 className="font-heading text-xl">Pinned Target Exams</h2><button onClick={() => setSelectorOpen((open) => !open)} className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white">+ Pin Target Exams</button></div>

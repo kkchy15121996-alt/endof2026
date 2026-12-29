@@ -31,6 +31,7 @@ interface ExamSlider { id: string; title: string; subtitle: string; image_url: s
 interface ExamCategory { id: string; name: string; image_url: string; icon_url: string; accent_color: string; order: number; is_active: boolean }
 interface ExamFolder { id: string; category_id: string; name: string; logo_url: string; banner_url: string; tagline: string; order: number; is_active: boolean }
 interface ExamSubfolder { id: string; exam_id: string; name: string; icon_url: string; order: number }
+interface OfficialAlert { id:string; title:string; conducting_body:string; matched_exam_id:string }
 interface ExamNode { id: string; parent_id: string; name: string; node_type: string; photo_url: string; icon_url: string; banner_url: string; order: number; is_active: boolean }
 
 function FilterSelect({ label, value, onChange, children }: {
@@ -60,6 +61,7 @@ export default function TestSeries() {
     queryKey: ["exams", "catalog"],
     queryFn: () => apiGet<{ sliders: ExamSlider[]; categories: ExamCategory[]; folders: ExamFolder[]; subfolders: ExamSubfolder[]; nodes: ExamNode[]; tests: TestSeriesOut[] }>("/exams/catalog"),
   });
+  const officialAlerts = useQuery({ queryKey:["official-alerts","exam-hub"], queryFn:()=>apiGet<OfficialAlert[]>("/official-alerts") });
   const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedExam, setSelectedExam] = useState("");
   const [selectedSubfolder, setSelectedSubfolder] = useState("");
@@ -206,6 +208,7 @@ export default function TestSeries() {
 
   return (
     <div className="space-y-8" data-testid="test-series-page">
+      {officialAlerts.data?.some((alert)=>alert.matched_exam_id===selectedExam) && <div className="rounded-xl bg-emerald-950 px-3 py-2 text-xs font-bold text-emerald-100">● LIVE OFFICIAL {officialAlerts.data.find((alert)=>alert.matched_exam_id===selectedExam)?.conducting_body} — {officialAlerts.data.find((alert)=>alert.matched_exam_id===selectedExam)?.title}</div>}
       <section className="rounded-3xl border border-slate-200 bg-white p-3 shadow-sm" data-testid="exam-folder-tree">
         <div className="grid gap-3 overflow-x-auto lg:grid-cols-[240px_280px_280px_minmax(320px,1fr)]">
           <div className="min-w-[220px] rounded-2xl bg-slate-50 p-3 p-2 -m-2">

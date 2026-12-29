@@ -18,6 +18,12 @@ import json
 import csv
 import io
 import urllib.request
+import hashlib
+import re
+import html
+from html.parser import HTMLParser
+from urllib.parse import urljoin
+import httpx
 import re
 
 
@@ -101,6 +107,17 @@ async def _sarkari_result_sync_loop():
         await asyncio.sleep(60)
 
 
+async def _official_alert_sync_loop():
+    while True:
+        try:
+            await sync_official_alerts()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Official alert sync warning: %s", exc)
+        await asyncio.sleep(300)
+
+
 # Startup runs before the yield, shutdown after it. Add your own setup/teardown here.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -124,6 +141,9 @@ async def lifespan(app: FastAPI):
     await _run_startup_action(start_notification_sync)
     app.state.sarkari_result_sync_task = _start_background_task(
         app, "SarkariResult sync", _sarkari_result_sync_loop()
+    )
+    app.state.official_alert_sync_task = _start_background_task(
+        app, "official alert sync", _official_alert_sync_loop()
     )
 
     async def start_sarkari_sync():
@@ -296,6 +316,28 @@ class TargetExamsIn(BaseModel):
     target_exams: list[TargetExamItem]
 
 
+class OfficialSourceIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    conducting_body: str
+    portal_url: str
+    official_domain: str
+    is_active: bool = True
+
+
+class OfficialAlertIn(BaseModel):
+    title: str
+    conducting_body: str
+    alert_type: str
+    release_date: str = ""
+    apply_start_date: str = ""
+    apply_last_date: str = ""
+    exam_date: str = ""
+    official_notice_url: str
+    source_portal_url: str
+    matched_category_id: str = ""
+    matched_exam_id: str = ""
+
+
 class ReelIn(BaseModel):
     title: str
     summary: str
@@ -441,6 +483,158 @@ async def _require_super_admin(request: Request) -> dict:
     if email == "kkchy15121996@gmail.com" and verified:
         return user
     raise HTTPException(status_code=403, detail="super admin access only")
+
+
+def _official_host_allowed(host: str, explicit_domain: str = "") -> bool:
+    host = (host or "").lower().strip(".")
+    explicit_domain = (explicit_domain or "").lower().strip(".")
+    if explicit_domain and (host == explicit_domain or host.endswith("." + explicit_domain)):
+        return True
+    return (
+        host == "ibps.in"
+        or host.endswith(".ibps.in")
+        or host.endswith(".gov.in")
+        or host.endswith(".nic.in")
+        or host.endswith(".ac.in")
+    )
+
+
+def _valid_official_url(value: str, explicit_domain: str = "") -> bool:
+    try:
+        parsed = urlparse((value or "").strip())
+        return parsed.scheme.lower() == "https" and bool(parsed.netloc) and _official_host_allowed(parsed.hostname or "", explicit_domain)
+    except (TypeError, ValueError):
+        return False
+
+
+def _clean_html_text(value: str) -> str:
+    value = html.unescape(re.sub(r"<[^>]+>", " ", value or ""))
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _classify_alert(title: str) -> str:
+    low = title.lower()
+    if "answer key" in low or "answer-key" in low: return "Answer Key"
+    if "admit card" in low or "hall ticket" in low: return "Admit Card"
+    if "result" in low or "scorecard" in low: return "Result"
+    if "exam date" in low or "exam schedule" in low or "date sheet" in low: return "Exam Date"
+    return "Notification"
+
+
+def _body_from_title(title: str) -> str:
+    low = title.lower()
+    if "ssc" in low: return "SSC"
+    if "nta" in low or "jee main" in low or "neet" in low or "cuet" in low: return "NTA"
+    if "upsc" in low: return "UPSC"
+    if "rrb" in low or "railway" in low: return "RRB"
+    if "ibps" in low or "sbi" in low or "bank" in low: return "IBPS"
+    if "cbse" in low: return "CBSE"
+    return ""
+
+
+def _iso_date(value: str) -> str:
+    match = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})", value)
+    if match:
+        day, month, year = match.groups()
+        year = "20" + year if len(year) == 2 else year
+        try:
+            return datetime(int(year), int(month), int(day)).date().isoformat()
+        except ValueError:
+            return ""
+    months = {"jan":1,"feb":2,"mar":3,"apr":4,"may":5,"jun":6,"jul":7,"aug":8,"sep":9,"oct":10,"nov":11,"dec":12}
+    match = re.search(r"(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})", value, re.I)
+    if match:
+        day, month, year = match.groups()
+        try:
+            return datetime(int(year), months[month[:3].lower()], int(day)).date().isoformat()
+        except ValueError:
+            return ""
+    return ""
+
+
+async def _seed_official_sources():
+    sources = [
+        {"id":"src-ssc","conducting_body":"SSC","portal_url":"https://ssc.gov.in","official_domain":"ssc.gov.in","is_active":True},
+        {"id":"src-nta","conducting_body":"NTA","portal_url":"https://www.nta.ac.in","official_domain":"nta.ac.in","is_active":True},
+        {"id":"src-upsc","conducting_body":"UPSC","portal_url":"https://upsc.gov.in","official_domain":"upsc.gov.in","is_active":True},
+        {"id":"src-ibps","conducting_body":"IBPS","portal_url":"https://www.ibps.in","official_domain":"ibps.in","is_active":True},
+        {"id":"src-rrb","conducting_body":"RRB","portal_url":"https://www.rrbcdg.gov.in","official_domain":"rrbcdg.gov.in","is_active":True},
+        {"id":"src-cbse","conducting_body":"CBSE","portal_url":"https://www.cbse.gov.in","official_domain":"cbse.gov.in","is_active":True},
+        {"id":"src-pib","conducting_body":"PIB","portal_url":"https://pib.gov.in","official_domain":"pib.gov.in","is_active":True},
+    ]
+    for source in sources:
+        await db.official_sources.update_one({"id": source["id"]}, {"$setOnInsert": source}, upsert=True)
+
+
+async def sync_official_alerts() -> dict:
+    await _seed_official_sources()
+    sources = await db.official_sources.find({"is_active": True}, {"_id":0}).to_list(100)
+    created = 0
+    checked = 0
+    async with httpx.AsyncClient(follow_redirects=True, timeout=12.0, headers={"User-Agent":"KapaGlobal Official Alert Sync/1.0"}) as client:
+        for source in sources:
+            portal = str(source.get("portal_url", ""))
+            if not _valid_official_url(portal, str(source.get("official_domain",""))):
+                continue
+            checked += 1
+            try:
+                response = await client.get(portal)
+                response.raise_for_status()
+                html_text = response.text
+            except Exception as exc:
+                logger.warning("Official portal fetch failed %s: %s", portal, exc)
+                continue
+            links = re.findall(r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html_text, re.I | re.S)
+            for href, label_html in links:
+                title = _clean_html_text(label_html)
+                if len(title) < 8:
+                    continue
+                notice_url = urljoin(portal, html.unescape(href))
+                if not _valid_official_url(notice_url, str(source.get("official_domain",""))):
+                    continue
+                body = _body_from_title(title)
+                conducting_body = str(source.get("conducting_body","")).upper()
+                if conducting_body == "PIB":
+                    body = body or "PIB"
+                if body and body != conducting_body and conducting_body != "PIB":
+                    continue
+                if not body and conducting_body != "PIB":
+                    continue
+                alert_type = _classify_alert(title)
+                dates = [_iso_date(token) for token in re.findall(r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}", title, re.I)]
+                dates = [d for d in dates if d]
+                exam_date = dates[0] if alert_type == "Exam Date" and dates else ""
+                apply_start = dates[0] if alert_type == "Notification" and len(dates) > 1 else ""
+                apply_last = dates[-1] if alert_type == "Notification" and dates else ""
+                hash_value = hashlib.sha256(f"{title}|{notice_url}".encode()).hexdigest()
+                if await db.exam_alerts.find_one({"content_hash": hash_value}, {"_id":1}):
+                    continue
+                matched_exam_id = ""
+                matched_category_id = ""
+                folders = await db.exam_folders.find({"is_active": True}, {"id":1,"name":1,"category_id":1,"_id":0}).to_list(300)
+                for folder in folders:
+                    if folder["name"].lower() in title.lower():
+                        matched_exam_id = folder["id"]
+                        matched_category_id = folder.get("category_id","")
+                        break
+                alert = {
+                    "id": str(uuid.uuid4()), "title": title, "conducting_body": conducting_body,
+                    "matched_category_id": matched_category_id, "matched_exam_id": matched_exam_id,
+                    "alert_type": alert_type, "release_date": datetime.now(timezone.utc).date().isoformat(),
+                    "apply_start_date": apply_start, "apply_last_date": apply_last, "exam_date": exam_date,
+                    "official_notice_url": notice_url, "source_portal_url": portal,
+                    "content_hash": hash_value, "is_verified": True,
+                    "synced_at": datetime.now(timezone.utc),
+                }
+                await db.exam_alerts.insert_one(alert)
+                created += 1
+                if exam_date and matched_exam_id:
+                    await db.exam_settings.update_one(
+                        {"exam_id": matched_exam_id},
+                        {"$set": {"exam_id": matched_exam_id, "exam_name": next((f["name"] for f in folders if f["id"] == matched_exam_id), matched_exam_id), "exam_date": exam_date, "official_notice_url": notice_url}},
+                        upsert=True,
+                    )
+    return {"checked_sources": checked, "created": created, "synced_at": datetime.now(timezone.utc).isoformat()}
 
 
 async def _require_exam_admin(request: Request) -> dict:
@@ -1315,6 +1509,70 @@ async def get_daily_missions(user: dict = Depends(_require_user)):
         {"id": "speed-drill", "title": "Attempt 1 sectional speed drill", "detail": "Beat your average pace by 10% in a 15-minute sprint", "action": "Launch Speed Drill", "href": "/test-series"},
     ]
     return {"missions": missions, "wrong_question_ids": [q for q in wrong_ids if q][:5]}
+
+
+@app.get("/api/official-alerts")
+async def get_official_alerts(body: str | None = None):
+    query = {}
+    if body:
+        query["conducting_body"] = body.upper()
+    alerts = await db.exam_alerts.find(query, {"_id":0}).sort("synced_at",-1).to_list(200)
+    return JSONResponse(jsonable_encoder(alerts), headers={"Cache-Control":"no-store"})
+
+
+@app.get("/api/admin/official-sources")
+async def admin_official_sources(admin: dict = Depends(_require_super_admin)):
+    await _seed_official_sources()
+    return await db.official_sources.find({}, {"_id":0}).sort("conducting_body",1).to_list(100)
+
+
+@app.post("/api/admin/official-sources")
+async def admin_source_create(body: OfficialSourceIn, admin: dict = Depends(_require_super_admin)):
+    if not _valid_official_url(body.portal_url, body.official_domain):
+        raise HTTPException(422,"portal_url must be an official government domain")
+    doc = body.model_dump()
+    await db.official_sources.update_one({"id": doc["id"]}, {"$set":doc}, upsert=True)
+    return doc
+
+
+@app.put("/api/admin/official-sources/{source_id}")
+async def admin_source_update(source_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    existing = await db.official_sources.find_one({"id":source_id}) or {}
+    merged = {**existing, **body, "id":source_id}
+    if not _valid_official_url(merged.get("portal_url",""), merged.get("official_domain","")):
+        raise HTTPException(422,"portal_url must be an official government domain")
+    await db.official_sources.update_one({"id":source_id},{"$set":merged},upsert=True)
+    return merged
+
+
+@app.delete("/api/admin/official-sources/{source_id}")
+async def admin_source_delete(source_id: str, admin: dict = Depends(_require_super_admin)):
+    await db.official_sources.delete_one({"id":source_id})
+    return {"ok":True}
+
+
+@app.post("/api/admin/alerts/sync-now")
+async def admin_alert_sync_now(admin: dict = Depends(_require_super_admin)):
+    return await sync_official_alerts()
+
+
+@app.post("/api/admin/official-alerts")
+async def admin_alert_create(body: OfficialAlertIn, admin: dict = Depends(_require_super_admin)):
+    if not _valid_official_url(body.official_notice_url) or not _valid_official_url(body.source_portal_url):
+        raise HTTPException(422,"official notice and portal URLs must be government domains")
+    hash_value = hashlib.sha256(f"{body.title}|{body.official_notice_url}".encode()).hexdigest()
+    doc = {**body.model_dump(),"id":str(uuid.uuid4()),"content_hash":hash_value,"is_verified":True,"synced_at":datetime.now(timezone.utc)}
+    await db.exam_alerts.update_one({"content_hash":hash_value},{"$setOnInsert":doc},upsert=True)
+    return doc
+
+
+@app.post("/api/cron/sync-official-alerts")
+async def cron_alert_sync(request: Request):
+    token = os.getenv("OFFICIAL_ALERT_CRON_TOKEN","").strip()
+    supplied = request.headers.get("x-cron-token","") or request.headers.get("authorization","").removeprefix("Bearer ").strip()
+    if not token or supplied != token:
+        raise HTTPException(401,"invalid cron token")
+    return await sync_official_alerts()
 
 
 def _youtube_id(url: str) -> str:
