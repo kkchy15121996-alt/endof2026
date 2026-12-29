@@ -7,6 +7,27 @@ export function useSite() {
   return useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site"), staleTime: 60_000, retry: false });
 }
 
+export interface PublicSiteSettings {
+  brand_name: string;
+  footer_watermark: string;
+  tagline: string;
+  logo_url: string;
+  support_email: string;
+  android_apk_url: string;
+  play_store_url: string;
+}
+
+export function usePublicSiteSettings() {
+  return useQuery({
+    queryKey: ["site-settings"],
+    queryFn: () => apiGet<PublicSiteSettings>("/site-settings"),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+}
+
 // Admin theme → whole site: the app's Tailwind classes use the sky (primary) and emerald (accent)
 // palettes, so re-pointing those CSS variables re-themes every page without touching components.
 const SHADES: [string, number][] = [["50", 8], ["100", 16], ["200", 30], ["300", 50], ["400", 75], ["500", 90]];
@@ -20,6 +41,7 @@ function palette(root: HTMLElement, name: string, hex: string) {
 
 export function ThemeApplier() {
   const { data } = useSite();
+  const { data: publicSettings } = usePublicSiteSettings();
   useEffect(() => {
     if (!data) return;
     const root = document.documentElement;
@@ -27,8 +49,9 @@ export function ThemeApplier() {
     if (/^#[0-9a-f]{6}$/i.test(data.accent_color)) palette(root, "emerald", data.accent_color);
     if (data.heading_font) root.style.setProperty("--font-heading", `'${data.heading_font}', serif`);
     const header = data.brand_header_config;
-    const brandName = header?.title_text?.trim() || data.brand_name;
-    document.title = `${brandName} — Your AI Mentor for Government Exams`;
+    const brandName = publicSettings?.brand_name?.trim() || header?.title_text?.trim() || data.brand_name;
+    const titleSuffix = publicSettings?.tagline?.trim() || "Your AI Mentor for Government Exams";
+    document.title = `${brandName} — ${titleSuffix}`;
     const xmlEscapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
     const monogram = (header?.monogram?.trim() || brandName.slice(0, 1) || "K").slice(0, 2)
       .replace(/[&<>"']/g, (character) => xmlEscapes[character] || "");
@@ -50,6 +73,6 @@ export function ThemeApplier() {
         link.removeAttribute("type");
       }
     }
-  }, [data]);
+  }, [data, publicSettings]);
   return null;
 }

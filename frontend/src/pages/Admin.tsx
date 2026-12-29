@@ -1085,6 +1085,60 @@ function FooterStudio() {
   );
 }
 
+function BrandFooterAppSyncStudio() {
+  const qc = useQueryClient();
+  const { data, isLoading } = useQuery({
+    queryKey: ["site-settings"],
+    queryFn: () => apiGet<{
+      brand_name: string;
+      footer_watermark: string;
+      tagline: string;
+      logo_url: string;
+      support_email: string;
+      android_apk_url: string;
+      play_store_url: string;
+    }>("/site-settings"),
+  });
+  const [draft, setDraft] = useState<{
+    brand_name: string;
+    footer_watermark: string;
+    tagline: string;
+    logo_url: string;
+    support_email: string;
+    android_apk_url: string;
+    play_store_url: string;
+  } | null>(null);
+  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  const save = useMutation({
+    mutationFn: (body: NonNullable<typeof draft>) => apiPut("/admin/site-settings", body),
+    onSuccess: () => {
+      toast.success("Brand, footer and app settings synced");
+      void qc.invalidateQueries({ queryKey: ["site-settings"] });
+      void qc.invalidateQueries({ queryKey: ["site"] });
+    },
+  });
+  if (isLoading || !draft) return <PageLoader />;
+  const set = (key: keyof typeof draft, value: string) => setDraft({ ...draft, [key]: value });
+  return (
+    <div className="space-y-5" data-testid="brand-footer-app-sync">
+      <div>
+        <h2 className="font-heading text-2xl font-bold">Brand, Footer & App Sync</h2>
+        <p className="mt-1 text-sm text-slate-500">These values update the live web site and the Android app's remote web experience immediately.</p>
+      </div>
+      <div className={card + " grid gap-4 md:grid-cols-2"}>
+        <label className="space-y-1 text-sm font-semibold">Brand name<Input value={draft.brand_name} onChange={(e)=>set("brand_name",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold">Footer watermark<Input value={draft.footer_watermark} onChange={(e)=>set("footer_watermark",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold">Tagline<Input value={draft.tagline} onChange={(e)=>set("tagline",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold">Logo URL<Input value={draft.logo_url} onChange={(e)=>set("logo_url",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold">Support email<Input value={draft.support_email} onChange={(e)=>set("support_email",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold">Android APK URL<Input value={draft.android_apk_url} onChange={(e)=>set("android_apk_url",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold md:col-span-2">Play Store URL<Input value={draft.play_store_url} onChange={(e)=>set("play_store_url",e.target.value)} /></label>
+      </div>
+      <Button disabled={save.isPending} onClick={()=>save.mutate(draft)}>{save.isPending ? "Saving…" : "Save & Sync Web + Android"}</Button>
+    </div>
+  );
+}
+
 function AuthKeysStudio() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["auth-config"], queryFn: () => apiGet<Record<string, unknown>>("/admin/auth-config") });
@@ -1176,7 +1230,7 @@ export default function Admin() {
     { id: "command", title: "Command & 360° Analytics", items: [["overview", "Overview", "overview"], ["radar", "Live World & India Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business, Revenue & Exam Analytics", "analytics"]] },
     { id: "content", title: "Content & Exams", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Official Exam Eligibility Rules", "exam-notifications"], ["questions", "Questions", "tests"], ["tests", "Test Series", "tests"], ["mains", "Mains PYQ", "mains-material"], ["materials", "Study Material", "mains-material"], ["pdf", "PDF → Test Converter", "pdf-converter"]] },
     { id: "commerce", title: "Billing, GST & Commerce", items: [["gst", "GST & Invoice Settings", "gst"], ["orders", "Orders & Invoices", "orders"], ["shipping", "Shipping & Delivery", "shipping"], ["courses", "Courses", "courses"], ["store", "Store (Books & Notes)", "store"]] },
-    { id: "theme", title: "UI, 3D Theme & Sliders", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
+    { id: "theme", title: "UI, 3D Theme & Sliders", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
     { id: "security", title: "Team Roles, Keys & Security", items: [["roles", "Role-Based Access & Staff Managers", "roles"], ["auth-keys", "Auth, OTP & Messaging Keys", "keys"], ["payments", "Payment Gateway Keys", "keys"], ["account", "Admin Password", "account"]] },
   ];
   const canView = (module: string) => me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
@@ -1210,6 +1264,7 @@ export default function Admin() {
         <TabsContent value="gst" className="mt-6"><GstInvoiceStudio /></TabsContent>
         <TabsContent value="roles" className="mt-6"><StaffRolesManager /></TabsContent>
         <TabsContent value="theme-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><ThemeStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="brand-footer-app" className="mt-6"><AdminActionGate module="theme" action="can_edit"><BrandFooterAppSyncStudio /></AdminActionGate></TabsContent>
         <TabsContent value="brand-header" className="mt-6"><AdminActionGate module="theme" action="can_edit"><BrandHeaderStudio /></AdminActionGate></TabsContent>
         <TabsContent value="login-slider" className="mt-6"><AdminActionGate module="theme" action="can_edit"><LoginSliderStudio /></AdminActionGate></TabsContent>
         <TabsContent value="footer-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><FooterStudio /></AdminActionGate></TabsContent>

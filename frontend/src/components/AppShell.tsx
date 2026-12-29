@@ -10,12 +10,13 @@ import {
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { useSite } from "@/hooks/useSite";
+import { usePublicSiteSettings, useSite } from "@/hooks/useSite";
 import { useAlertFeed } from "@/hooks/useAccess";
 import { apiGet, apiPost } from "@/lib/api";
 import type { Board, BrandHeaderConfig, NavItem, SiteSettings } from "@/lib/types";
 import { endSession } from "@/lib/session";
 import { setLang, t, useLang } from "@/lib/lang";
+import { InstallAppButton } from "@/components/InstallAppButton";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -97,11 +98,12 @@ function BrandSpotlightText({ text, color, glow, effect, testid }: {
 
 export function Logo({ light = false, preview }: { light?: boolean; preview?: Pick<SiteSettings, "brand_name" | "brand_tag" | "logo_url" | "brand_header_config"> }) {
   const { data: site } = useSite();
+  const { data: publicSettings } = usePublicSiteSettings();
   const settings = preview ?? site;
   const header = settings?.brand_header_config;
-  const name = header?.title_text.trim() || settings?.brand_name || "KalamRobot";
-  const tagline = header?.punchline_text.trim() || settings?.brand_tag || "";
-  const image = header?.logo_image_url.trim() || settings?.logo_url || "";
+  const name = publicSettings?.brand_name?.trim() || header?.title_text.trim() || settings?.brand_name || "KapaGlobal";
+  const tagline = publicSettings?.tagline?.trim() || header?.punchline_text.trim() || settings?.brand_tag || "";
+  const image = publicSettings?.logo_url?.trim() || header?.logo_image_url.trim() || settings?.logo_url || "";
   const monogram = header?.monogram.trim() || name.slice(0, 1).toUpperCase();
   const animation = header?.animation_style || "rotating-cube";
   const gradient1 = header?.logo_gradient_1 || "#0EA5E9";
@@ -353,12 +355,14 @@ export function SiteHeader() {
         <div className="flex shrink-0 items-center gap-2">
           <div className="hidden sm:block"><LangToggle /></div>
           <UserArea />
+          <div className="hidden 2xl:block"><InstallAppButton compact /></div>
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger data-testid="header-mobile-menu" className="rounded-full border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="size-5" /></SheetTrigger>
             <SheetContent side="right" className="w-80 overflow-y-auto p-5">
               <SheetTitle><Logo /></SheetTitle>
               <div className="mt-4 sm:hidden"><LangToggle /></div>
               <MobileNav onNavigate={() => setOpen(false)} />
+              <div className="mt-4"><InstallAppButton /></div>
             </SheetContent>
           </Sheet>
         </div>
@@ -370,6 +374,7 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const { data: site } = useSite();
+  const { data: publicSettings } = usePublicSiteSettings();
   const footer = site?.footer_config;
   const footerRef = useRef<HTMLElement>(null);
   const [spot, setSpot] = useState({ x: 50, y: 50 });
@@ -380,6 +385,11 @@ export function SiteFooter() {
   };
   if (!footer) return null;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
+  const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
+  const brandTitle = publicSettings?.brand_name?.trim() || footer.brand_title;
+  const subtitle = publicSettings?.tagline?.trim() || footer.subtitle;
+  const logoUrl = publicSettings?.logo_url?.trim() || footer.logo_url;
+  const supportEmail = publicSettings?.support_email?.trim() || footer.support_email;
   return (
     <footer ref={footerRef} onMouseMove={onMove} className="relative isolate overflow-hidden border-t border-white/10 pt-14" style={{ background: footer.background_color, color: footer.text_color }} data-testid="site-footer">
       <div className="pointer-events-none absolute inset-0 opacity-80" style={{ background: footer.spotlight_enabled ? `radial-gradient(circle 280px at ${spot.x}% ${spot.y}%, ${footer.glow_color_1}55, ${footer.glow_color_2}22 32%, transparent 68%)` : "none" }} />
@@ -405,7 +415,7 @@ export function SiteFooter() {
             textShadow: `8px 10px 0 ${footer.depth_color}55, 16px 20px 28px ${footer.depth_color}99`,
           }}
         >
-          {footer.watermark_text}
+          {watermarkText}
         </span>
         {footer.spotlight_enabled && (
           <span
@@ -422,18 +432,18 @@ export function SiteFooter() {
               transform: "translateZ(18px)",
             }}
           >
-            {footer.watermark_text}
+            {watermarkText}
           </span>
         )}
       </div>
       <div className="relative z-10 mx-auto grid max-w-7xl gap-10 px-4 pb-12 sm:px-8 md:grid-cols-[1.35fr_repeat(3,1fr)_1.15fr]">
         <div className="space-y-4">
-          {footer.logo_url ? <img src={footer.logo_url} alt={footer.brand_title} className="h-14 rounded-xl object-contain" /> : <div className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-violet-500 font-heading text-xl font-bold text-white">{footer.brand_title.slice(0,1)}</div>}
-          <h2 className="font-heading text-2xl font-bold">{footer.brand_title}</h2>
-          <p className="text-sm opacity-75">{footer.subtitle}</p>
+          {logoUrl ? <img src={logoUrl} alt={brandTitle} className="h-14 rounded-xl object-contain" /> : <div className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-violet-500 font-heading text-xl font-bold text-white">{brandTitle.slice(0,1)}</div>}
+          <h2 className="font-heading text-2xl font-bold">{brandTitle}</h2>
+          <p className="text-sm opacity-75">{subtitle}</p>
           {footer.address && <p className="text-xs opacity-65">{footer.address}</p>}
           {footer.phone && <a href={`tel:${footer.phone}`} className="block text-sm opacity-90">{footer.phone}</a>}
-          {footer.support_email && <a href={`mailto:${footer.support_email}`} className="block text-sm opacity-90">{footer.support_email}</a>}
+          {supportEmail && <a href={`mailto:${supportEmail}`} className="block text-sm opacity-90">{supportEmail}</a>}
         </div>
         {footer.columns.slice(0,4).map((column) => (
           <div key={column.id} className="space-y-3">
@@ -443,6 +453,7 @@ export function SiteFooter() {
         ))}
         <div className="space-y-4">
           <h3 className="text-xs font-black uppercase tracking-[0.18em] text-violet-300">Highlights</h3>
+          <InstallAppButton />
           <div className="flex flex-wrap gap-2">{footer.highlights.map((item,i)=><span key={i} className="rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs backdrop-blur">{item}</span>)}</div>
           <div className="grid grid-cols-5 gap-2">{footer.socials.map((social,i)=><a key={i} href={social.url || "#"} target="_blank" rel="noreferrer" title={social.label} className="flex aspect-square items-center justify-center rounded-xl border border-white/15 bg-white/5 text-white shadow-[0_12px_30px_-18px_rgba(56,189,248,.9)] transition-transform hover:-translate-y-1 hover:rotate-3"><SocialIcon social={social} /></a>)}</div>
         </div>

@@ -3,7 +3,7 @@ import importlib
 import inspect
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, Depends
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
@@ -197,6 +197,77 @@ class StatusCheck(BaseModel):
 
 class StatusCheckCreate(BaseModel):
     client_name: str
+
+
+class PublicSiteSettingsUpdate(BaseModel):
+    brand_name: str | None = None
+    footer_watermark: str | None = None
+    tagline: str | None = None
+    logo_url: str | None = None
+    support_email: str | None = None
+    android_apk_url: str | None = None
+    play_store_url: str | None = None
+
+
+PUBLIC_SITE_SETTINGS_DEFAULTS = {
+    "brand_name": "KapaGlobal",
+    "footer_watermark": "KAPAGLOBAL",
+    "tagline": "",
+    "logo_url": "",
+    "support_email": "citcbhiwadi@gmail.com",
+    "android_apk_url": "/downloads/kapaglobal.apk",
+    "play_store_url": "",
+}
+
+
+def _public_site_settings_response(values: dict) -> dict:
+    out = dict(PUBLIC_SITE_SETTINGS_DEFAULTS)
+    out.update({key: values[key] for key in PUBLIC_SITE_SETTINGS_DEFAULTS if key in values})
+    return out
+
+
+@app.get("/api/site-settings")
+async def get_public_site_settings():
+    from fastapi.responses import JSONResponse
+    doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+    return JSONResponse(
+        content=_public_site_settings_response(doc),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.put("/api/admin/site-settings")
+async def update_public_site_settings(
+    body: PublicSiteSettingsUpdate,
+    admin: dict = Depends(_require_admin),
+):
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+        return _public_site_settings_response(doc)
+
+    set_values = dict(updates)
+    if "brand_name" in updates:
+        set_values["brand_header_config.title_text"] = updates["brand_name"]
+        set_values["footer_config.brand_title"] = updates["brand_name"]
+    if "footer_watermark" in updates:
+        set_values["footer_config.watermark_text"] = updates["footer_watermark"]
+    if "tagline" in updates:
+        set_values["brand_tag"] = updates["tagline"]
+        set_values["footer_config.subtitle"] = updates["tagline"]
+    if "logo_url" in updates:
+        set_values["brand_header_config.logo_image_url"] = updates["logo_url"]
+        set_values["footer_config.logo_url"] = updates["logo_url"]
+    if "support_email" in updates:
+        set_values["footer_config.support_email"] = updates["support_email"]
+
+    await db.site_settings.update_one(
+        {"key": "main"},
+        {"$set": {**set_values, "key": "main"}},
+        upsert=True,
+    )
+    doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+    return _public_site_settings_response(doc)
 
 # Add your routes to the router instead of directly to app
 @api_router.get("/")
