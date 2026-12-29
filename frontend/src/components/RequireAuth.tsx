@@ -10,3 +10,13 @@ export default function RequireAuth({ children, redirectTo = "/login" }: { child
   if (isError || me === null) return <Navigate to={redirectTo} replace />;
   return <>{children}</>;
 }
+
+export function RequireAdmin({ children }: { children: React.ReactNode }) {
+  const { data: me, isLoading, isError } = useMe();
+  if (isLoading) return <PageLoader label="Checking your permissions" />;
+  if (isError || !me) return <Navigate to="/login" replace />;
+  if (me.role !== "admin" && me.role !== "manager" && !me.is_admin) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}

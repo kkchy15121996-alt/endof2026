@@ -1,7 +1,7 @@
 import { Routes, Route, useLocation } from "react-router-dom";
 import { useEffect } from "react";
 import AppShell from "@/components/AppShell";
-import RequireAuth from "@/components/RequireAuth";
+import RequireAuth, { RequireAdmin } from "@/components/RequireAuth";
 import Landing from "@/pages/Landing";
 import ResetPassword from "@/pages/ResetPassword";
 import Login from "@/pages/Login";
@@ -93,7 +93,7 @@ export default function App() {
       <Route path="/orders" element={<AppShell><RequireAuth><MyOrders /></RequireAuth></AppShell>} />
       <Route path="/orders/:orderId" element={<AppShell><RequireAuth><OrderTracking /></RequireAuth></AppShell>} />
       <Route path="/reset-password" element={<ResetPassword />} />
-      <Route path="/admin" element={<AppShell><Admin /></AppShell>} />
+      <Route path="/admin" element={<AppShell><RequireAdmin><Admin /></RequireAdmin></AppShell>} />
       <Route path="*" element={<AppShell><div /></AppShell>} />
     </Routes>
     </>

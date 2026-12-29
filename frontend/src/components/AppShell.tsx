@@ -231,7 +231,7 @@ function DesktopNav() {
       {me && authenticated.map((item) => (
         <NavLink key={item.to} to={item.to} className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{item.label}</NavLink>
       ))}
-      {me?.role === "admin" && <NavLink to="/admin" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Admin</NavLink>}
+      {(me?.role === "admin" || me?.role === "manager" || me?.is_admin) && <NavLink to="/admin" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Admin</NavLink>}
     </nav>
   );
 }
@@ -248,7 +248,7 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     { label: "AI Mentor", to: "/ai-mentor" },
     { label: "Study Material", to: "/study-material" },
     ...(me ? [{ label: "Dashboard", to: "/dashboard" }, { label: "Analytics", to: "/analytics" }, { label: "Exam Alerts", to: "/alerts" }] : []),
-    ...(me?.role === "admin" ? [{ label: "Admin", to: "/admin" }] : []),
+    ...(me?.role === "admin" || me?.role === "manager" || me?.is_admin ? [{ label: "Admin", to: "/admin" }] : []),
   ];
   return (
     <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
@@ -324,7 +324,7 @@ function UserArea() {
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link to="/alerts" data-testid="menu-alerts"><Bell className="size-4" /> Exam Alerts</Link>} />
           <DropdownMenuItem render={<Link to="/analytics"><BarChart3 className="size-4" /> Analytics</Link>} />
-          {me.role === "admin" && <DropdownMenuItem render={<Link to="/admin" data-testid="menu-admin"><Settings className="size-4" /> Admin panel</Link>} />}
+          {(me.role === "admin" || me.role === "manager" || me.is_admin) && <DropdownMenuItem render={<Link to="/admin" data-testid="menu-admin"><Settings className="size-4" /> Admin panel</Link>} />}
           <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change password</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem data-testid="header-logout-button" variant="destructive" onClick={() => void endSession("/")}><LogOut className="size-4" /> Log out</DropdownMenuItem>

@@ -9,6 +9,7 @@ export interface UserOut {
   streak_last: string | null;
   xp: number;
   role: "student" | "admin" | "manager";
+  is_admin?: boolean;
   created_at: string;
 }
 

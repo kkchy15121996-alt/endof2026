@@ -15,6 +15,7 @@ from lib.auth import (
     add_xp,
     create_session,
     current_user,
+    current_user_session,
     destroy_session,
     hash_password,
     require_user,
@@ -91,11 +92,19 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             "password_hash": "",
             "created_at": datetime.now(timezone.utc),
             "signup_source": {"email": "Email OTP", "sms": "Mobile OTP", "whatsapp": "WhatsApp OTP"}.get(channel, "OTP"),
+            "is_verified": True,
+            "email_verified": channel == "email",
             "streak_count": 0,
             "streak_last": None,
             "xp": 0,
         }
         await db.users.insert_one(doc)
+    else:
+        verified_fields = {"is_verified": True}
+        if channel == "email":
+            verified_fields["email_verified"] = True
+        await db.users.update_one({"id": doc["id"]}, {"$set": verified_fields})
+        doc.update(verified_fields)
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
@@ -108,6 +117,7 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
     if config.get("mode", "testing") == "testing":
         email = "test@gmail.com"
         name = "Google Test User"
+        email_verified = False
     else:
         if not config.get("google_client_id"):
             raise HTTPException(503, "Google Client ID is not configured")
@@ -123,17 +133,26 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
             raise HTTPException(401, "Google credential audience mismatch")
         email = str(claims.get("email", "")).lower()
         name = str(claims.get("name", "") or "Google User")
+        email_verified = str(claims.get("email_verified", "")).lower() == "true"
         if not email:
             raise HTTPException(401, "Google credential has no email")
     doc = await db.users.find_one({"email": email})
     if not doc:
-        doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "streak_count": 0, "streak_last": None, "xp": 0}
+        doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "is_verified": email_verified, "email_verified": email_verified, "streak_count": 0, "streak_last": None, "xp": 0}
         await db.users.insert_one(doc)
+    elif email_verified:
+        await db.users.update_one(
+            {"id": doc["id"]},
+            {"$set": {"is_verified": True, "email_verified": True}},
+        )
+        doc["is_verified"] = True
+        doc["email_verified"] = True
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
 
 def _out(doc: dict) -> UserOut:
+    role = role_of(doc)
     return UserOut(
         id=doc["id"],
         name=doc["name"],
@@ -141,7 +160,8 @@ def _out(doc: dict) -> UserOut:
         streak_count=doc.get("streak_count", 0),
         streak_last=doc.get("streak_last"),
         xp=doc.get("xp", 0),
-        role=role_of(doc),
+        role=role,
+        is_admin=role == "admin",
         created_at=doc.get("created_at") or datetime.now(timezone.utc),
     )
 
@@ -170,6 +190,8 @@ async def signup(input: UserCreate, request: Request, response: Response):
         "password_hash": hash_password(input.password),
         "created_at": datetime.now(timezone.utc),
         "signup_source": "Email",
+        "is_verified": False,
+        "email_verified": False,
         "streak_count": 0,
         "streak_last": None,
         "xp": 0,
@@ -288,6 +310,10 @@ async def reset_password(input: ResetPassword):
     return {"ok": True}
 
 
-@router.get("/me", response_model=UserOut | None)
-async def me(user: dict | None = Depends(current_user)):
-    return _out(user) if user else None  # 200 + null when signed out: public pages stay error-free
+@router.get("/me", response_model=AuthResponse | None)
+async def me(request: Request):
+    session = await current_user_session(request)
+    if not session:
+        return None  # 200 + null when signed out: public pages stay error-free
+    user, token = session
+    return AuthResponse(token=token, user=_out(user))

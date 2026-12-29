@@ -74,6 +74,96 @@ async def test_current_user_accepts_bearer_and_cookie_sessions(monkeypatch) -> N
     assert cookie_user == user
 
 
+def test_admin_role_requires_allowlisted_verified_email(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+
+    assert auth.role_of({
+        "email": "admin@example.com",
+        "is_verified": True,
+        "email_verified": True,
+    }) == "admin"
+    assert auth.role_of({
+        "email": "admin@example.com",
+        "is_verified": False,
+        "email_verified": False,
+    }) == "student"
+    assert auth.role_of({
+        "email": "other@example.com",
+        "is_verified": True,
+        "email_verified": True,
+    }) == "student"
+
+
+async def test_seed_admin_uses_configured_password_and_sets_verified_admin_fields(
+    monkeypatch,
+) -> None:
+    email = "admin@example.com"
+    password = "test-only-generated-secret"
+    monkeypatch.setenv("ADMIN_EMAILS", email)
+    monkeypatch.setenv("ADMIN_PASSWORD", password)
+    inserted_users = []
+    settings = {}
+
+    class Users:
+        async def find_one(self, _query):
+            return None
+
+        async def insert_one(self, document):
+            inserted_users.append(document)
+
+    class Settings:
+        async def find_one(self, query):
+            return settings.get(query["_id"])
+
+        async def update_one(self, query, update, upsert=False):
+            settings[query["_id"]] = update["$set"]
+
+    class Sessions:
+        async def delete_many(self, _query):
+            return None
+
+    monkeypatch.setattr(
+        auth,
+        "db",
+        SimpleNamespace(users=Users(), app_settings=Settings(), sessions=Sessions()),
+    )
+
+    await auth.seed_admin()
+
+    seeded = inserted_users[0]
+    assert seeded["role"] == "admin"
+    assert seeded["is_admin"] is True
+    assert seeded["is_verified"] is True
+    assert seeded["email_verified"] is True
+    assert auth.verify_password(password, seeded["password_hash"])
+    assert auth.role_of(seeded) == "admin"
+
+
+async def test_me_returns_the_valid_session_token_and_admin_fields(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+    doc = {
+        "id": "admin-1",
+        "name": "Admin",
+        "email": "admin@example.com",
+        "is_verified": True,
+        "email_verified": True,
+        "created_at": datetime.now(timezone.utc),
+    }
+
+    async def current_session(_request):
+        return doc, "valid-session-token"
+
+    monkeypatch.setattr(auth_routes, "current_user_session", current_session)
+
+    result = await auth_routes.me(_request([]))
+
+    assert result is not None
+    assert result.token == "valid-session-token"
+    assert result.user.email == "admin@example.com"
+    assert result.user.role == "admin"
+    assert result.user.is_admin is True
+
+
 async def test_auth_response_returns_user_and_session_token(monkeypatch) -> None:
     async def create_session(user_id: str) -> str:
         assert user_id == "user-1"

@@ -101,7 +101,7 @@ export default function Login() {
     onSuccess: (session) => {
       beginSession(session);
       toast.success("Signed in successfully");
-      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -110,7 +110,7 @@ export default function Login() {
     onSuccess: (session) => {
       beginSession(session);
       toast.success("Signed in with Google");
-      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -119,7 +119,7 @@ export default function Login() {
     onSuccess: (session) => {
       beginSession(session);
       toast.success(`Welcome back, ${session.user.name}!`);
-      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -129,7 +129,7 @@ export default function Login() {
     onSuccess: (session) => {
       beginSession(session);
       toast.success(`Welcome back, ${session.user.name}!`);
-      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -140,7 +140,7 @@ export default function Login() {
     onSuccess: (session) => {
       beginSession(session);
       toast.success(`Welcome to KalamRobot, ${session.user.name}! Day 1 of 365 starts now.`);
-      navigate(session.user.role === "admin" ? "/admin" : "/dashboard");
+      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
     },
     onError: (err) => toast.error(errorMessage(err)),
   });

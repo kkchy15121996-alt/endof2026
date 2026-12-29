@@ -68,8 +68,8 @@ def session_tokens_from_request(request: Request) -> list[str]:
     return tokens
 
 
-async def current_user(request: Request) -> dict | None:
-    """The logged-in user document, or None."""
+async def current_user_session(request: Request) -> tuple[dict, str] | None:
+    """Return the logged-in user and the matching valid session token, if any."""
     for token in session_tokens_from_request(request):
         session = await db.sessions.find_one({"token": token})
         if not session:
@@ -80,8 +80,14 @@ async def current_user(request: Request) -> dict | None:
             continue
         user = await db.users.find_one({"id": session["user_id"]})
         if user:
-            return user
+            return user, token
     return None
+
+
+async def current_user(request: Request) -> dict | None:
+    """The logged-in user document, or None."""
+    session = await current_user_session(request)
+    return session[0] if session else None
 
 
 async def require_user(request: Request) -> dict:
@@ -96,8 +102,12 @@ def admin_emails() -> set[str]:
 
 
 def role_of(user: dict) -> str:
-    # Role derives from the configured admin list at request time — never from client input.
-    if user.get("email", "").lower() in admin_emails():
+    # Admin status is tied to both the server allowlist and a verified email, never client input.
+    if (
+        user.get("email", "").lower() in admin_emails()
+        and user.get("is_verified") is True
+        and user.get("email_verified") is True
+    ):
         return "admin"
     return "manager" if user.get("staff_role_id") else "student"
 
@@ -181,22 +191,40 @@ async def seed_admin() -> None:
     import uuid
     password = os.environ.get("ADMIN_PASSWORD", "")
     if not password:
+        if admin_emails():
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "Admin bootstrap skipped: ADMIN_PASSWORD is not configured"
+            )
         return
     for email in admin_emails():
         fingerprint = hashlib.sha256(f"{email}:{password}".encode()).hexdigest()
         marker = await db.app_settings.find_one({"_id": f"admin_seed:{email}"})
         user = await db.users.find_one({"email": email})
-        if user and marker and marker.get("fingerprint") == fingerprint:
-            continue  # this ADMIN_PASSWORD was already applied; keep any in-app change
+        password_changed = not user or not marker or marker.get("fingerprint") != fingerprint
         if user:
-            await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(password)}})
-            await db.sessions.delete_many({"user_id": user["id"]})
+            fields = {
+                "role": "admin",
+                "is_admin": True,
+                "is_verified": True,
+                "email_verified": True,
+            }
+            if password_changed:
+                fields["password_hash"] = hash_password(password)
+                await db.sessions.delete_many({"user_id": user["id"]})
+            await db.users.update_one({"id": user["id"]}, {"$set": fields})
         else:
             await db.users.insert_one({
                 "id": str(uuid.uuid4()), "name": "Admin", "email": email,
                 "password_hash": hash_password(password), "created_at": utcnow(),
+                "role": "admin", "is_admin": True, "is_verified": True,
+                "email_verified": True,
                 "streak_count": 0, "streak_last": None, "xp": 0,
             })
-        await db.app_settings.update_one(
-            {"_id": f"admin_seed:{email}"}, {"$set": {"fingerprint": fingerprint}}, upsert=True
-        )
+        if password_changed:
+            await db.app_settings.update_one(
+                {"_id": f"admin_seed:{email}"},
+                {"$set": {"fingerprint": fingerprint}},
+                upsert=True,
+            )
