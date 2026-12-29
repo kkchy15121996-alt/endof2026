@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bot, Loader2, Send } from "lucide-react";
-import { ApiError, apiGet } from "@/lib/api";
+import { API_BASE, ApiError, apiGet } from "@/lib/api";
 import { useSite } from "@/hooks/useSite";
 import { useMe } from "@/hooks/useMe";
 import type { MentorMessage } from "@/lib/types";
@@ -84,11 +84,12 @@ export default function Mentor() {
     setStreaming(true);
     setPending({ user: message, reply: "" });
     try {
-      // SSE needs the raw stream body — the one place we read fetch directly; still relative /api.
-      const res = await fetch("/api/mentor/chat", {
+      // SSE needs the raw stream body while using the configured backend origin.
+      const res = await fetch(`${API_BASE}/mentor/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, lang }),
+        credentials: "include",
       });
       if (res.status === 401) {
         toast.error(`Sign in to chat with ${mentor}`);

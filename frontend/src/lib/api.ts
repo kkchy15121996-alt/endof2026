@@ -1,6 +1,16 @@
-// Typed fetch layer over the FastAPI backend. Base is the relative "/api" prefix so the
-// same code works in dev (Vite proxies /api → :8001) and behind a single origin in prod.
-const BASE = "/api";
+// Keep Vite's same-origin proxy locally, but never send a production client to its own host.
+export function resolveApiBase(hostname: string, configuredApiUrl?: string): string {
+  const normalizedHost = hostname.toLowerCase();
+  const isLocalhost =
+    normalizedHost === "localhost" || normalizedHost === "127.0.0.1";
+  const backendOrigin =
+    configuredApiUrl?.trim() ||
+    (isLocalhost ? "" : "https://endof2026.onrender.com");
+  return `${backendOrigin.replace(/\/+$/, "")}/api`;
+}
+
+const hostname = typeof window === "undefined" ? "" : window.location.hostname;
+export const API_BASE = resolveApiBase(hostname, import.meta.env.VITE_API_URL);
 
 // Fields are declared, not constructor parameter properties: tsconfig sets
 // erasableSyntaxOnly, which rejects `constructor(readonly status: number)`.
@@ -31,9 +41,10 @@ async function request<T>(method: string, path: string, body?: JsonBody): Promis
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const token = await getAuthToken?.();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
+    credentials: "include",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
@@ -60,7 +71,11 @@ export const apiDelete = <T>(path: string) => request<T>("DELETE", path);
 export async function apiUpload<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${BASE}${path}`, { method: "POST", body: form });
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    body: form,
+    credentials: "include",
+  });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
   return (await res.json()) as T;
 }

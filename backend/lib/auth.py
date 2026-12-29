@@ -44,9 +44,10 @@ async def create_session(user_id: str) -> str:
 
 
 def set_session_cookie(response: Response, token: str) -> None:
-    # httpOnly cookie on our own origin — rides same-origin /api fetches, never stored in JS.
+    cross_site = os.getenv("APP_ENV", "").lower() == "production"
     response.set_cookie(
-        COOKIE_NAME, token, httponly=True, samesite="lax",
+        COOKIE_NAME, token, httponly=True,
+        samesite="none" if cross_site else "lax", secure=cross_site,
         max_age=SESSION_DAYS * 86400, path="/",
     )
 
