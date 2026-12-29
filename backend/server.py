@@ -259,6 +259,8 @@ app.add_middleware(
             "https://kaapanation.in",
             "https://www.kaapanation.in",
             "https://www.kapanation.in",
+            "https://kapaglobal.in",
+            "https://www.kapaglobal.in",
             "http://localhost:3000",
             "http://localhost:3001",
             *os.environ.get("CORS_ORIGINS", "").split(","),
