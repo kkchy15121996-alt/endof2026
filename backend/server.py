@@ -3,7 +3,7 @@ import importlib
 import inspect
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, APIRouter, Depends
+from fastapi import FastAPI, APIRouter, Depends, Request
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from typing import List
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 
 logging.basicConfig(
@@ -150,7 +151,7 @@ import uuid as _uuid, shutil as _shutil
 from pathlib import Path as _Path
 from fastapi import UploadFile as _UploadFile, File as _File, Form as _Form, Depends as _Depends
 from fastapi.responses import FileResponse as _FileResponse
-from lib.auth import require_admin as _require_admin
+from lib.auth import require_admin as _require_admin, require_user as _require_user
 
 _UPLOAD_DIR = _Path(__file__).resolve().parent / "uploads"
 
@@ -220,10 +221,45 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
 }
 
 
-def _public_site_settings_response(values: dict) -> dict:
+def _public_site_settings_response(values: dict, download_count: int = 0) -> dict:
     out = dict(PUBLIC_SITE_SETTINGS_DEFAULTS)
     out.update({key: values[key] for key in PUBLIC_SITE_SETTINGS_DEFAULTS if key in values})
+    out["apk_download_count"] = download_count
     return out
+
+
+def _valid_https_url(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = urlparse(value.strip())
+        return parsed.scheme.lower() == "https" and bool(parsed.netloc)
+    except (TypeError, ValueError):
+        return False
+
+
+async def _apk_download_count() -> int:
+    doc = await db.apk_downloads.find_one({"key": "main"}, {"count": 1}) or {}
+    return int(doc.get("count", 0))
+
+
+async def _increment_apk_downloads() -> int:
+    result = await db.apk_downloads.find_one_and_update(
+        {"key": "main"},
+        {"$inc": {"count": 1}},
+        upsert=True,
+        return_document=True,
+    )
+    return int(result.get("count", 0)) if result else 1
+
+
+async def _require_site_settings_admin(request: Request) -> dict:
+    user = await _require_user(request)
+    email = str(user.get("email", "")).strip().lower()
+    verified = user.get("is_verified") is True and user.get("email_verified") is True
+    if email == "kkchy15121996@gmail.com" and verified:
+        return user
+    return await _require_admin(request)
 
 
 @app.get("/api/site-settings")
@@ -231,7 +267,7 @@ async def get_public_site_settings():
     from fastapi.responses import JSONResponse
     doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
     return JSONResponse(
-        content=_public_site_settings_response(doc),
+        content=_public_site_settings_response(doc, await _apk_download_count()),
         headers={"Cache-Control": "no-store"},
     )
 
@@ -239,12 +275,12 @@ async def get_public_site_settings():
 @app.put("/api/admin/site-settings")
 async def update_public_site_settings(
     body: PublicSiteSettingsUpdate,
-    admin: dict = Depends(_require_admin),
+    admin: dict = Depends(_require_site_settings_admin),
 ):
     updates = body.model_dump(exclude_unset=True)
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
-        return _public_site_settings_response(doc)
+        return _public_site_settings_response(doc, await _apk_download_count())
 
     set_values = dict(updates)
     if "brand_name" in updates:
@@ -267,7 +303,49 @@ async def update_public_site_settings(
         upsert=True,
     )
     doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
-    return _public_site_settings_response(doc)
+    return _public_site_settings_response(doc, await _apk_download_count())
+
+
+@app.get("/api/app/download")
+async def download_android_app():
+    from fastapi.responses import FileResponse, RedirectResponse
+
+    doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+    apk_url = str(doc.get("android_apk_url", "")).strip()
+    play_store_url = str(doc.get("play_store_url", "")).strip()
+    if _valid_https_url(apk_url):
+        await _increment_apk_downloads()
+        return RedirectResponse(
+            apk_url,
+            status_code=302,
+            headers={
+                "Content-Disposition": 'attachment; filename="KapaGlobal.apk"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    local_apk = ROOT_DIR.parent / "frontend" / "public" / "downloads" / "kapaglobal.apk"
+    if local_apk.is_file():
+        await _increment_apk_downloads()
+        return FileResponse(
+            local_apk,
+            media_type="application/vnd.android.package-archive",
+            filename="KapaGlobal.apk",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    if _valid_https_url(play_store_url):
+        return RedirectResponse(play_store_url, status_code=302, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(
+        "https://kapaglobal.in/?install=1",
+        status_code=302,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/app/download-hit")
+async def record_android_app_download_hit():
+    return {"apk_download_count": await _increment_apk_downloads()}
 
 # Add your routes to the router instead of directly to app
 @api_router.get("/")

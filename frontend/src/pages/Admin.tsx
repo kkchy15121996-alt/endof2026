@@ -1097,6 +1097,7 @@ function BrandFooterAppSyncStudio() {
       support_email: string;
       android_apk_url: string;
       play_store_url: string;
+      apk_download_count: number;
     }>("/site-settings"),
   });
   const [draft, setDraft] = useState<{
@@ -1107,6 +1108,7 @@ function BrandFooterAppSyncStudio() {
     support_email: string;
     android_apk_url: string;
     play_store_url: string;
+    apk_download_count: number;
   } | null>(null);
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
   const save = useMutation({
@@ -1124,6 +1126,7 @@ function BrandFooterAppSyncStudio() {
       <div>
         <h2 className="font-heading text-2xl font-bold">Brand, Footer & App Sync</h2>
         <p className="mt-1 text-sm text-slate-500">These values update the live web site and the Android app's remote web experience immediately.</p>
+        <p className="mt-2 text-sm font-semibold text-sky-700">Total APK downloads: {data?.apk_download_count ?? 0}</p>
       </div>
       <div className={card + " grid gap-4 md:grid-cols-2"}>
         <label className="space-y-1 text-sm font-semibold">Brand name<Input value={draft.brand_name} onChange={(e)=>set("brand_name",e.target.value)} /></label>
