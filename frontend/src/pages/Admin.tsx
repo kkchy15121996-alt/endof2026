@@ -99,6 +99,7 @@ const TEST_FIELDS: Field[] = [
   { key: "shuffle_options", label: "Shuffle options", type: "bool" },
   { key: "enable_onscreen_calculator", label: "On-screen calculator", type: "bool" },
   { key: "enforce_fullscreen", label: "Enforce fullscreen", type: "bool" },
+  { key: "cbt_enabled", label: "CBT enabled", type: "bool" },
   { key: "allow_pause_test", label: "Allow pause test", type: "bool" },
   { key: "allow_early_submit", label: "Allow early submit", type: "bool" },
 ];
@@ -614,7 +615,7 @@ function ExamEngineRulesEditor() {
   const site = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
   const publicSettings = useQuery({ queryKey: ["site-settings-public"], queryFn: () => apiGet<Record<string, unknown>>("/site-settings") });
   const [testId, setTestId] = useState("");
-  const [rules, setRules] = useState({ exam_template: "NTA_JEE_NEET", marks_correct: 2, marks_wrong: 0.5, sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true, allow_pause_test: true, allow_early_submit: true });
+  const [rules, setRules] = useState({ exam_template: "NTA_JEE_NEET", marks_correct: 2, marks_wrong: 0.5, sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true, allow_pause_test: true, allow_early_submit: true, cbt_enabled: true });
   const [theme, setTheme] = useState({ header_bg:"#0c4a6e",header_text:"#ffffff",answered_color:"#16a34a",not_answered_color:"#dc2626",marked_color:"#7c3aed",save_btn_color:"#15803d",submit_btn_color:"#0284c7",cbt_font_family:"Inter" });
   const [defaultPause,setDefaultPause]=useState(true);
   const [defaultEarly,setDefaultEarly]=useState(true);
@@ -633,6 +634,7 @@ function ExamEngineRulesEditor() {
       shuffle_options: Boolean(selected.shuffle_options),
       enable_onscreen_calculator: Boolean(selected.enable_onscreen_calculator),
       enforce_fullscreen: selected.enforce_fullscreen !== false,
+      cbt_enabled: selected.cbt_enabled !== false,
       allow_pause_test: selected.allow_pause_test !== false,
       allow_early_submit: selected.allow_early_submit !== false,
     });
@@ -654,6 +656,7 @@ function ExamEngineRulesEditor() {
       shuffle_options: rules.shuffle_options,
       enable_onscreen_calculator: rules.enable_onscreen_calculator,
       enforce_fullscreen: rules.enforce_fullscreen,
+      cbt_enabled: rules.cbt_enabled,
       allow_pause_test: rules.allow_pause_test,
       allow_early_submit: rules.allow_early_submit,
     }),
@@ -674,7 +677,7 @@ function ExamEngineRulesEditor() {
       <select value={testId} onChange={(e) => setTestId(e.target.value)} className="h-10 w-full rounded-lg border px-3 text-sm"><option value="">Select test</option>{(tests.data ?? []).map((test) => <option key={String(test.id)} value={String(test.id)}>{String(test.title)}</option>)}</select>
       {testId && <>
         <div className="grid gap-3 sm:grid-cols-3"><label className="text-sm font-semibold">Exam template<select value={rules.exam_template} onChange={(e)=>setRules({...rules,exam_template:e.target.value})} className="mt-1 h-10 w-full rounded-lg border px-2"><option>NTA_JEE_NEET</option><option>SSC_TCS</option><option>BANKING_IBPS</option></select></label><label className="text-sm font-semibold">Marks correct<input type="number" step="0.25" value={rules.marks_correct} onChange={(e)=>setRules({...rules,marks_correct:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label><label className="text-sm font-semibold">Marks wrong<input type="number" step="0.25" value={rules.marks_wrong} onChange={(e)=>setRules({...rules,marks_wrong:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label></div>
-        <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen","allow_pause_test","allow_early_submit"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen","allow_pause_test","allow_early_submit","cbt_enabled"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
         <Textarea value={rules.section_durations} onChange={(e)=>setRules({...rules,section_durations:e.target.value})} placeholder='{"PART-A":20,"PART-B":20}'/>
         <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Engine Rules"}</Button>
       </>}

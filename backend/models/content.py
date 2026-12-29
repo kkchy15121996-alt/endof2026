@@ -49,6 +49,8 @@ class CurrentAffair(BaseModel):
     key_points: list[str] = []
     source: str = ""
     media: list[MediaItem] = []
+    cbt_enabled: bool = True
+    allow_early_submit: bool = True
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -194,6 +196,7 @@ class TestSeries(BaseModel):
     shuffle_options: bool = False
     enable_onscreen_calculator: bool = False
     enforce_fullscreen: bool = True
+    cbt_enabled: bool = True
     allow_pause_test: bool = True
     allow_early_submit: bool = True
     exam_template: str = "NTA_JEE_NEET"
@@ -244,6 +247,7 @@ class TestSeriesOut(BaseModel):
     shuffle_options: bool = False
     enable_onscreen_calculator: bool = False
     enforce_fullscreen: bool = True
+    cbt_enabled: bool = True
     allow_pause_test: bool = True
     allow_early_submit: bool = True
     exam_template: str = "NTA_JEE_NEET"

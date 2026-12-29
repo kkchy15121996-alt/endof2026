@@ -40,6 +40,8 @@ export interface CurrentAffair {
   key_points: string[];
   source: string;
   media: MediaItem[];
+  cbt_enabled?: boolean;
+  allow_early_submit?: boolean;
   created_at: string;
   read?: boolean;
 }
@@ -130,6 +132,7 @@ export interface TestSeriesOut {
   shuffle_options?: boolean;
   enable_onscreen_calculator?: boolean;
   enforce_fullscreen?: boolean;
+  cbt_enabled?: boolean;
   allow_pause_test?: boolean;
   allow_early_submit?: boolean;
   source_url?: string;

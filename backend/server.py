@@ -343,6 +343,8 @@ class OfficialAlertIn(BaseModel):
     official_notice_url: str
     source_portal_url: str
     matched_category_id: str = ""
+    cbt_enabled: bool = True
+    allow_early_submit: bool = True
     matched_exam_id: str = ""
 
 
@@ -659,7 +661,7 @@ async def sync_official_alerts() -> dict:
                     "alert_type": alert_type, "release_date": datetime.now(timezone.utc).date().isoformat(),
                     "apply_start_date": apply_start, "apply_last_date": apply_last, "exam_date": exam_date,
                     "official_notice_url": notice_url, "source_portal_url": portal,
-                    "content_hash": hash_value, "is_verified": True,
+                    "content_hash": hash_value, "is_verified": True, "cbt_enabled": True, "allow_early_submit": True,
                     "synced_at": datetime.now(timezone.utc),
                 }
                 await db.exam_alerts.insert_one(alert)
@@ -1046,6 +1048,8 @@ async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str
         shuffle_options=body.shuffle_options,
         enable_onscreen_calculator=body.enable_onscreen_calculator,
         enforce_fullscreen=body.enforce_fullscreen,
+        cbt_enabled=True,
+        allow_early_submit=True,
     )
     await db.tests.insert_one(test.model_dump())
     return test.model_dump()
@@ -1055,6 +1059,11 @@ async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str
 async def ingest_ai(body: AiIngest, admin: dict = Depends(_require_exam_admin)):
     items = await _llm_bilingual_mcqs(body.topic, body.count, body.subject, body.difficulty)
     return await _save_ingested_test(body, items, admin["id"])
+
+
+@app.post("/api/admin/tests/ingest/smart-ai")
+async def ingest_smart_ai(body: AiIngest, admin: dict = Depends(_require_exam_admin)):
+    return await ingest_ai(body, admin)
 
 
 @app.post("/api/admin/tests/ingest/pdf")

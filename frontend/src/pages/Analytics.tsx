@@ -9,6 +9,9 @@ export default function Analytics() {
   const [searchParams]=useSearchParams();
   const attempt=searchParams.get("attempt");
   const test=searchParams.get("test");
+  const fallback=searchParams.get("fallback");
+  let fallbackResult:TestResult|null=null;
+  if(fallback==="1"){try{fallbackResult=JSON.parse(sessionStorage.getItem("kapaglobal-fallback-result")||"null") as TestResult|null;}catch{fallbackResult=null;}}
   const attemptResult=useQuery({queryKey:["tests",test,"attempt",attempt],queryFn:()=>apiGet<TestResult>(`/tests/${test}/attempts/${attempt}`),enabled:Boolean(attempt&&test),retry:false});
   const attemptAnalytics=useQuery({queryKey:["tests","attempt",attempt,"analytics"],queryFn:()=>apiGet<TestResult["analytics"]>(`/tests/attempts/${attempt}/analytics`),enabled:Boolean(attempt),retry:false});
   const attempts = useQuery({ queryKey: ["tests", "my-attempts"], queryFn: () => apiGet<TestAttemptOut[]>("/tests/my-attempts") });
@@ -19,6 +22,7 @@ export default function Analytics() {
     { axis:"Question Selection", you:68, topper:89 }, { axis:"Stamina", you:64, topper:88 }, { axis:"Cutoff Margin", you:58, topper:95 },
   ];
   const heat = Array.from({length:140},(_,i)=>({day:i,count:(i*11+i*i)%7}));
+  if(fallbackResult?.analytics)return <div className="p-4 sm:p-6"><PostTestAnalytics result={fallbackResult}/></div>;
   if(attempt&&(attemptResult.isError||attemptAnalytics.isError))return <div className="p-8 text-rose-700">Attempt analytics unavailable. Please reopen the attempt from My Attempts.</div>;
   if(attempt&&attemptResult.data){
     if(attemptResult.isLoading||attemptAnalytics.isLoading||!attemptAnalytics.data)return <div className="p-8">Loading deep post-test analytics…</div>;
