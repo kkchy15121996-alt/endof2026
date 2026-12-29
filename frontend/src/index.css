@@ -2,11 +2,13 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/lora";
+@import "@fontsource-variable/inter";
 @import "@fontsource-variable/dm-sans";
 @import "@fontsource-variable/jetbrains-mono";
 @import "@fontsource-variable/playfair-display";
 @import "@fontsource-variable/outfit";
 @import "@fontsource-variable/sora";
+@import "@fontsource-variable/noto-sans-devanagari";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -35,6 +37,17 @@ html.night-dim {
     filter: sepia(.08) saturate(.82) brightness(.82) contrast(.94);
     background: #17140f;
 }
+
+html.lighting-warm body { background:#F5F0E8; }
+html.lighting-dark body { background:#0F172A; color:#E2E8F0; }
+html.lighting-pitch body { background:#020617; color:#E2E8F0; }
+html.lighting-dark .bg-white, html.lighting-pitch .bg-white,
+html.lighting-dark [class*="bg-white"], html.lighting-pitch [class*="bg-white"] { background-color:#1E293B !important; color:#E2E8F0 !important; }
+html.lighting-pitch .bg-white, html.lighting-pitch [class*="bg-white"] { background-color:#0F172A !important; }
+html.lighting-dark .text-slate-900, html.lighting-pitch .text-slate-900,
+html.lighting-dark .text-slate-800, html.lighting-pitch .text-slate-800 { color:#F8FAFC !important; }
+html.lighting-dark .text-slate-600, html.lighting-pitch .text-slate-600,
+html.lighting-dark .text-slate-500, html.lighting-pitch .text-slate-500 { color:#CBD5E1 !important; }
 html.night-dim body {
     background: #17140f;
 }
@@ -48,8 +61,8 @@ html.night-dim .text-slate-800 {
 }
 
 @theme inline {
-    --font-heading: 'Lora Variable', serif;
-    --font-sans: 'DM Sans Variable', sans-serif;
+    --font-heading: 'Inter Variable', sans-serif;
+    --font-sans: 'Inter Variable', 'Noto Sans Devanagari Variable', sans-serif;
     --font-mono: 'JetBrains Mono Variable', monospace;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);

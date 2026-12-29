@@ -59,6 +59,8 @@ def _out(doc: dict) -> TestSeriesOut:
         shuffle_options=doc.get("shuffle_options", False),
         enable_onscreen_calculator=doc.get("enable_onscreen_calculator", False),
         enforce_fullscreen=doc.get("enforce_fullscreen", True),
+        allow_pause_test=doc.get("allow_pause_test", True),
+        allow_early_submit=doc.get("allow_early_submit", True),
         source_url=doc.get("source_url", ""),
         pyq_source=doc.get("pyq_source", ""),
     )

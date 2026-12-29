@@ -99,6 +99,8 @@ const TEST_FIELDS: Field[] = [
   { key: "shuffle_options", label: "Shuffle options", type: "bool" },
   { key: "enable_onscreen_calculator", label: "On-screen calculator", type: "bool" },
   { key: "enforce_fullscreen", label: "Enforce fullscreen", type: "bool" },
+  { key: "allow_pause_test", label: "Allow pause test", type: "bool" },
+  { key: "allow_early_submit", label: "Allow early submit", type: "bool" },
 ];
 const MAINS_FIELDS: Field[] = [
   { key: "date", label: "Date (YYYY-MM-DD)", type: "text", required: true },
@@ -610,9 +612,12 @@ function ExamEngineRulesEditor() {
   const qc = useQueryClient();
   const tests = useQuery({ queryKey: ["admin", "engine-tests"], queryFn: () => apiGet<Record<string, unknown>[]>("/admin/content/tests") });
   const site = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const publicSettings = useQuery({ queryKey: ["site-settings-public"], queryFn: () => apiGet<Record<string, unknown>>("/site-settings") });
   const [testId, setTestId] = useState("");
-  const [rules, setRules] = useState({ exam_template: "NTA_JEE_NEET", marks_correct: 2, marks_wrong: 0.5, sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true });
+  const [rules, setRules] = useState({ exam_template: "NTA_JEE_NEET", marks_correct: 2, marks_wrong: 0.5, sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true, allow_pause_test: true, allow_early_submit: true });
   const [theme, setTheme] = useState({ header_bg:"#0c4a6e",header_text:"#ffffff",answered_color:"#16a34a",not_answered_color:"#dc2626",marked_color:"#7c3aed",save_btn_color:"#15803d",submit_btn_color:"#0284c7",cbt_font_family:"Inter" });
+  const [defaultPause,setDefaultPause]=useState(true);
+  const [defaultEarly,setDefaultEarly]=useState(true);
   const selected = (tests.data ?? []).find((test) => test.id === testId);
   useEffect(() => {
     if (!selected) return;
@@ -628,11 +633,14 @@ function ExamEngineRulesEditor() {
       shuffle_options: Boolean(selected.shuffle_options),
       enable_onscreen_calculator: Boolean(selected.enable_onscreen_calculator),
       enforce_fullscreen: selected.enforce_fullscreen !== false,
+      allow_pause_test: selected.allow_pause_test !== false,
+      allow_early_submit: selected.allow_early_submit !== false,
     });
   }, [selected]);
   useEffect(() => {
     if (site.data?.cbt_theme) setTheme({ ...theme, ...site.data.cbt_theme });
   }, [site.data?.cbt_theme]);
+  useEffect(()=>{if(publicSettings.data){setDefaultPause(publicSettings.data.allow_pause_test_default!==false);setDefaultEarly(publicSettings.data.allow_early_submit_default!==false);}},[publicSettings.data]);
   const save = useMutation({
     mutationFn: () => apiPut(`/admin/tests/${testId}`, {
       exam_template: rules.exam_template,
@@ -646,12 +654,18 @@ function ExamEngineRulesEditor() {
       shuffle_options: rules.shuffle_options,
       enable_onscreen_calculator: rules.enable_onscreen_calculator,
       enforce_fullscreen: rules.enforce_fullscreen,
+      allow_pause_test: rules.allow_pause_test,
+      allow_early_submit: rules.allow_early_submit,
     }),
     onSuccess: () => { toast.success("Exam engine rules saved"); void qc.invalidateQueries({ queryKey: ["admin", "engine-tests"] }); },
   });
   const saveTheme = useMutation({
     mutationFn: () => apiPut<SiteSettings>("/admin/site-config", { ...site.data!, cbt_theme: theme }),
     onSuccess: () => { toast.success("CBT visual theme saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+  });
+  const saveDefaults=useMutation({
+    mutationFn:()=>apiPut("/admin/site-settings",{allow_pause_test_default:defaultPause,allow_early_submit_default:defaultEarly}),
+    onSuccess:()=>{toast.success("Global CBT defaults saved");void qc.invalidateQueries({queryKey:["site-settings-public"]});},
   });
   const toggle = (key: keyof typeof rules) => setRules({ ...rules, [key]: !rules[key] });
   return (
@@ -660,10 +674,15 @@ function ExamEngineRulesEditor() {
       <select value={testId} onChange={(e) => setTestId(e.target.value)} className="h-10 w-full rounded-lg border px-3 text-sm"><option value="">Select test</option>{(tests.data ?? []).map((test) => <option key={String(test.id)} value={String(test.id)}>{String(test.title)}</option>)}</select>
       {testId && <>
         <div className="grid gap-3 sm:grid-cols-3"><label className="text-sm font-semibold">Exam template<select value={rules.exam_template} onChange={(e)=>setRules({...rules,exam_template:e.target.value})} className="mt-1 h-10 w-full rounded-lg border px-2"><option>NTA_JEE_NEET</option><option>SSC_TCS</option><option>BANKING_IBPS</option></select></label><label className="text-sm font-semibold">Marks correct<input type="number" step="0.25" value={rules.marks_correct} onChange={(e)=>setRules({...rules,marks_correct:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label><label className="text-sm font-semibold">Marks wrong<input type="number" step="0.25" value={rules.marks_wrong} onChange={(e)=>setRules({...rules,marks_wrong:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label></div>
-        <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen","allow_pause_test","allow_early_submit"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
         <Textarea value={rules.section_durations} onChange={(e)=>setRules({...rules,section_durations:e.target.value})} placeholder='{"PART-A":20,"PART-B":20}'/>
         <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Engine Rules"}</Button>
       </>}
+      <div className="border-t pt-4">
+        <h3 className="font-semibold">Global CBT Defaults</h3>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={defaultPause} onChange={(e)=>setDefaultPause(e.target.checked)} />Allow Pause Test — default ON</label><label className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={defaultEarly} onChange={(e)=>setDefaultEarly(e.target.checked)} />Allow Early Submit — default ON</label></div>
+        <Button disabled={saveDefaults.isPending} onClick={()=>saveDefaults.mutate()} className="mt-3">{saveDefaults.isPending?"Saving…":"Save Global CBT Defaults"}</Button>
+      </div>
       <div className="border-t pt-4">
         <h3 className="font-semibold">Global CBT Visual Theme</h3>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1443,11 +1462,11 @@ export default function Admin() {
     return <div className={card + " text-center"} data-testid="admin-forbidden"><p className="font-heading text-xl">Admin access only.</p><p className="mt-1 text-sm text-slate-500">This account is not an admin.</p></div>;
   }
   const folders: { id: string; title: string; items: [string, string, string][] }[] = [
-    { id: "command", title: "Command & 360° Analytics", items: [["overview", "Overview", "overview"], ["radar", "Live World & India Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business, Revenue & Exam Analytics", "analytics"]] },
-    { id: "content", title: "Content & Exams", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Official Exam Eligibility Rules", "exam-notifications"], ["questions", "Questions", "tests"], ["tests", "Test Series", "tests"], ["reels", "Reels & Partner Teachers", "tests"], ["official-alerts", "Official Portals & Auto-Sync Alerts", "tests"], ["mains", "Mains PYQ", "mains-material"], ["materials", "Study Material", "mains-material"], ["pdf", "PDF → Test Converter", "pdf-converter"]] },
-    { id: "commerce", title: "Billing, GST & Commerce", items: [["gst", "GST & Invoice Settings", "gst"], ["orders", "Orders & Invoices", "orders"], ["shipping", "Shipping & Delivery", "shipping"], ["courses", "Courses", "courses"], ["store", "Store (Books & Notes)", "store"]] },
-    { id: "theme", title: "UI, 3D Theme & Sliders", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
-    { id: "security", title: "Team Roles, Keys & Security", items: [["roles", "Role-Based Access & Staff Managers", "roles"], ["auth-keys", "Auth, OTP & Messaging Keys", "keys"], ["payments", "Payment Gateway Keys", "keys"], ["account", "Admin Password", "account"]] },
+    { id: "exams", title: "Exams & Test Folders", items: [["tests", "Categories, Sub-Exams, Logos & Folders", "tests"], ["questions", "Question Bank", "tests"], ["mains", "Mains PYQ", "mains-material"], ["materials", "Study Material", "mains-material"]] },
+    { id: "builder", title: "4-Way AI Test Builder", items: [["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"], ["tests", "NTA Engine & Timer Rules", "tests"], ["questions", "Question Import & Mapping", "tests"]] },
+    { id: "news", title: "News, Alerts & Reels", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Official Exam Eligibility Rules", "exam-notifications"], ["reels", "Reels & Partner Teachers", "tests"], ["official-alerts", "Official 5-Min Auto-Sync Alerts", "tests"]] },
+    { id: "branding", title: "Branding, Fonts & App Sync", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
+    { id: "users", title: "Users & Cohort Scale", items: [["overview", "Overview", "overview"], ["radar", "Live World & India Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business, Revenue & Exam Analytics", "analytics"], ["roles", "Role-Based Access & Staff Managers", "roles"], ["auth-keys", "Auth, OTP & Messaging Keys", "keys"], ["payments", "Payment Gateway Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["orders", "Orders & Invoices", "orders"], ["shipping", "Shipping & Delivery", "shipping"], ["courses", "Courses", "courses"], ["store", "Store", "store"], ["account", "Admin Password", "account"]] },
   ];
   const canView = (module: string) => me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
   return (

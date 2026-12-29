@@ -236,6 +236,8 @@ class PublicSiteSettingsUpdate(BaseModel):
     android_apk_url: str | None = None
     play_store_url: str | None = None
     motivational_quotes: list[str] | None = None
+    allow_pause_test_default: bool | None = None
+    allow_early_submit_default: bool | None = None
 
 
 class TestAnalyticsSubmit(BaseModel):
@@ -431,6 +433,8 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "android_apk_url": "/downloads/kapaglobal.apk",
     "play_store_url": "",
     "motivational_quotes": [],
+    "allow_pause_test_default": True,
+    "allow_early_submit_default": True,
 }
 
 

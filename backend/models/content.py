@@ -194,6 +194,8 @@ class TestSeries(BaseModel):
     shuffle_options: bool = False
     enable_onscreen_calculator: bool = False
     enforce_fullscreen: bool = True
+    allow_pause_test: bool = True
+    allow_early_submit: bool = True
     exam_template: str = "NTA_JEE_NEET"
     marks_correct: float = 2.0
     marks_wrong: float = 0.5
@@ -242,6 +244,8 @@ class TestSeriesOut(BaseModel):
     shuffle_options: bool = False
     enable_onscreen_calculator: bool = False
     enforce_fullscreen: bool = True
+    allow_pause_test: bool = True
+    allow_early_submit: bool = True
     exam_template: str = "NTA_JEE_NEET"
     marks_correct: float = 2.0
     marks_wrong: float = 0.5

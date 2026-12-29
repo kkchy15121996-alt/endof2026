@@ -130,6 +130,8 @@ export interface TestSeriesOut {
   shuffle_options?: boolean;
   enable_onscreen_calculator?: boolean;
   enforce_fullscreen?: boolean;
+  allow_pause_test?: boolean;
+  allow_early_submit?: boolean;
   source_url?: string;
   pyq_source?: string;
 }

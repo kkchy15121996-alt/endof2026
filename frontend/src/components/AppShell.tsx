@@ -262,33 +262,29 @@ function DesktopNav() {
     { label: "AI Mentor", to: "/ai-mentor", Icon: Bot },
     { label: "Study Material", to: "/study-material", Icon: BookOpen },
   ];
-  const authenticated = [
-    { label: "Dashboard", to: "/dashboard" },
-    { label: "Analytics", to: "/analytics" },
-    { label: "Exam Alerts", to: "/alerts" },
-  ];
   return (
     <nav className="hidden items-center gap-1 rounded-full border border-slate-200/80 bg-white/75 p-1 shadow-[0_10px_35px_-18px_rgba(15,23,42,.45)] backdrop-blur-xl lg:flex" data-testid="desktop-nav">
-      <NavLink to="/current-affairs" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-current-affairs">
+      <NavLink to="/current-affairs" className="order-3 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-current-affairs">
         Current Affairs
         <span className="relative flex items-center gap-1 rounded-full bg-rose-600 px-1.5 py-0.5 text-[8px] font-black text-white shadow-[0_0_12px_rgba(225,29,72,.75)]">
           <span className="absolute size-2 animate-ping rounded-full bg-rose-300" /><span className="relative size-1.5 rounded-full bg-white" />LIVE
         </span>
       </NavLink>
-      <NavLink to="/desk/exam-notifications" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
+      <NavLink to="/desk/exam-notifications" className="order-2 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
         Exam Notifications
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
       </NavLink>
-      <NavLink to="/reels" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Reels</NavLink>
-      <div className="relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
+      <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Reels</NavLink>
+      <div className="order-1 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
           if (!pinnedCategory && !pinnedExam) setExamsOpen(false);
         }, 250);
       }}>
-        <button type="button" onClick={() => setExamsOpen((open) => !open)} className="flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-exams-dropdown">
-          Exams <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} />
-        </button>
+        <div className="flex items-center">
+          <Link to="/test-series" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Exams</Link>
+          <button type="button" onClick={() => setExamsOpen((open) => !open)} className="rounded-full p-2 text-slate-700 hover:bg-sky-50" data-testid="nav-exams-dropdown" aria-label="Open exam mega dropdown"><ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></button>
+        </div>
         {examsOpen && (
           <div className="absolute left-1/2 top-full z-[70] w-[940px] -translate-x-[45%] rounded-2xl border border-slate-200 bg-white p-2 -m-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="exams-mega-dropdown">
             <div className="grid grid-cols-[280px_1fr]">
@@ -322,7 +318,7 @@ function DesktopNav() {
         )}
       </div>
       <DropdownMenu>
-        <DropdownMenuTrigger data-testid="nav-exam-help" className="flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 outline-none hover:bg-sky-50">
+        <DropdownMenuTrigger data-testid="nav-exam-help" className="order-4 flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 outline-none hover:bg-sky-50">
           Exam Help <ChevronDown className="size-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-64 rounded-2xl border-white/60 bg-white/90 p-2 shadow-[0_24px_60px_-20px_rgba(15,23,42,.55)] backdrop-blur-xl">
@@ -331,10 +327,6 @@ function DesktopNav() {
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      {me && authenticated.map((item) => (
-        <NavLink key={item.to} to={item.to} className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{item.label}</NavLink>
-      ))}
-      {(me?.role === "admin" || me?.role === "manager" || me?.is_admin) && <NavLink to="/admin" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Admin</NavLink>}
     </nav>
   );
 }
@@ -452,6 +444,7 @@ function UserArea() {
           <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link to="/alerts" data-testid="menu-alerts"><Bell className="size-4" /> Exam Alerts</Link>} />
+          <DropdownMenuItem render={<Link to="/dashboard"><LayoutDashboard className="size-4" /> Dashboard</Link>} />
           <DropdownMenuItem render={<Link to="/analytics"><BarChart3 className="size-4" /> Analytics</Link>} />
           {(me.role === "admin" || me.role === "manager" || me.is_admin) && <DropdownMenuItem render={<Link to="/admin" data-testid="menu-admin"><Settings className="size-4" /> Admin panel</Link>} />}
           <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change password</DropdownMenuItem>
@@ -466,23 +459,23 @@ function UserArea() {
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
   const { data: site } = useSite();
-  const [nightDim, setNightDim] = useState(() => {
-    const saved = window.localStorage.getItem("kapaglobal-night-dim");
-    if (saved !== null) return saved === "1";
-    const hour = new Date().getHours();
-    return hour >= 22 || hour < 5 || (hour === 5 && new Date().getMinutes() < 30);
-  });
+  const [lighting,setLighting]=useState<"day"|"warm"|"dark"|"pitch">(()=> (window.localStorage.getItem("kapaglobal-lighting") as "day"|"warm"|"dark"|"pitch")||"day");
+  const currentAffairs=useQuery({queryKey:["ticker","current-affairs"],queryFn:()=>apiGet<{title:string}[]>("/current-affairs"),enabled:pathname.startsWith("/current-affairs"),staleTime:60_000});
+  const officialAlerts=useQuery({queryKey:["ticker","official-alerts"],queryFn:()=>apiGet<{title:string;conducting_body:string}[]>("/official-alerts"),enabled:pathname.startsWith("/desk/exam-notifications")||pathname.startsWith("/alerts"),staleTime:60_000});
   useEffect(() => {
-    document.documentElement.classList.toggle("night-dim", nightDim);
-    window.localStorage.setItem("kapaglobal-night-dim", nightDim ? "1" : "0");
-  }, [nightDim]);
+    document.documentElement.classList.remove("lighting-day","lighting-warm","lighting-dark","lighting-pitch","night-dim");
+    document.documentElement.classList.add(`lighting-${lighting}`);
+    window.localStorage.setItem("kapaglobal-lighting",lighting);
+  }, [lighting]);
+  const tickerText=pathname.startsWith("/current-affairs")?(currentAffairs.data?.map((x)=>x.title).slice(0,8).join("  •  ")||site?.header_ticker||"Live Current Affairs"):pathname.startsWith("/desk/exam-notifications")||pathname.startsWith("/alerts")?(officialAlerts.data?.map((x)=>`${x.conducting_body}: ${x.title}`).slice(0,8).join("  •  ")||site?.header_ticker||"Official Exam Notifications"):site?.header_ticker||"";
   return (
     <div className="sticky top-0 z-50" data-testid="site-header">
-      {site?.header_ticker && (
+      {tickerText && (
         <div className="overflow-hidden bg-gradient-to-r from-slate-950 via-sky-950 to-slate-950 py-1.5 text-xs font-medium text-white" data-testid="header-ticker">
           <div className="flex w-max animate-[ticker_40s_linear_infinite] gap-16 whitespace-nowrap">
-            {[0, 1, 2].map((k) => <span key={k}>{site.header_ticker}</span>)}
+            {[0, 1, 2].map((k) => <span key={k}>{tickerText}</span>)}
           </div>
         </div>
       )}
@@ -490,7 +483,7 @@ export function SiteHeader() {
         <div className="min-w-0 max-w-[42vw] shrink-0 lg:max-w-[360px]"><Logo /></div>
         <DesktopNav />
         <div className="flex shrink-0 items-center gap-2">
-          <button type="button" onClick={() => setNightDim((value) => !value)} className="hidden items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 sm:flex" title="Eye-Care Night Dim">{nightDim ? <Sun className="size-4"/> : <Moon className="size-4"/>}{nightDim ? "Day" : "Night"}</button>
+          <div className="hidden items-center gap-1 rounded-full border border-slate-200 bg-white p-1 sm:flex" title="Lighting mode">{(["day","warm","dark","pitch"] as const).map((mode)=><button key={mode} onClick={()=>setLighting(mode)} className={`size-7 rounded-full ${lighting===mode?"bg-indigo-600 text-white":"text-slate-500 hover:bg-slate-100"}`} aria-label={mode}>{mode==="day"?<Sun className="mx-auto size-3.5"/>:<Moon className="mx-auto size-3.5"/>}</button>)}</div>
           <div className="hidden sm:block"><LangToggle /></div>
           <UserArea />
           <div className="hidden 2xl:block"><InstallAppButton compact /></div>
