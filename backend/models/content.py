@@ -184,6 +184,7 @@ class TestSeries(BaseModel):
     category_id: str = ""
     exam_id: str = ""
     subfolder_id: str = ""
+    node_id: str = ""
     sections: list[str] = []
     created_at: datetime = Field(default_factory=_now)
 
@@ -209,6 +210,7 @@ class TestSeriesOut(BaseModel):
     category_id: str = ""
     exam_id: str = ""
     subfolder_id: str = ""
+    node_id: str = ""
     sections: list[str] = []
     source_url: str = ""
     pyq_source: str = ""

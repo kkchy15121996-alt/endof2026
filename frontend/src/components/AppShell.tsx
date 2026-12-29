@@ -69,6 +69,7 @@ interface ExamFolderItem {
   order: number;
   is_active: boolean;
 }
+interface ExamSubfolderItem { id: string; exam_id: string; name: string; icon_url: string; order: number }
 
 /** The menu: admin's list from site settings, else defaults with nav-visible desks after Current Affairs. */
 export function useNavItems(): NavItem[] {
@@ -219,14 +220,17 @@ function DesktopNav() {
   const lang = useLang();
   const [examsOpen, setExamsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("");
+  const [activeExam, setActiveExam] = useState("");
   const { data: catalog } = useQuery({
     queryKey: ["exams", "catalog", "navbar"],
-    queryFn: () => apiGet<{ categories: ExamCatalogItem[]; folders: ExamFolderItem[] }>("/exams/catalog"),
+    queryFn: () => apiGet<{ categories: ExamCatalogItem[]; folders: ExamFolderItem[]; subfolders: ExamSubfolderItem[] }>("/exams/catalog"),
     staleTime: 30_000,
   });
   const categories = catalog?.categories ?? [];
   const active = activeCategory || categories[0]?.id || "";
   const folders = (catalog?.folders ?? []).filter((folder) => folder.category_id === active);
+  const activeExamId = activeExam || folders[0]?.id || "";
+  const subfolders = (catalog?.subfolders ?? []).filter((subfolder) => subfolder.exam_id === activeExamId);
   const activeCategoryData = categories.find((category) => category.id === active);
   const examHelp = [
     { label: "Mains PYQ Practice", to: "/pyq-practice", Icon: ClipboardList },
@@ -261,7 +265,7 @@ function DesktopNav() {
               <div className="border-r border-slate-100 p-3">
                 <p className="px-3 py-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Exam Categories</p>
                 {categories.map((category) => (
-                  <button key={category.id} onMouseEnter={() => setActiveCategory(category.id)} onClick={() => setActiveCategory(category.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${active === category.id ? "bg-sky-50 text-sky-700" : "text-slate-700 hover:bg-slate-50"}`}>
+                  <button key={category.id} onMouseEnter={() => { setActiveCategory(category.id); setActiveExam(""); }} onClick={() => { setActiveCategory(category.id); setActiveExam(""); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${active === category.id ? "bg-sky-50 text-sky-700" : "text-slate-700 hover:bg-slate-50"}`}>
                     {category.icon_url || category.image_url ? <img src={category.icon_url || category.image_url} alt="" className="size-8 rounded-full object-cover"/> : <span className="size-8 rounded-full bg-sky-100"/>}
                     <span className="flex-1">{category.name}</span><ChevronRight className="size-4"/>
                   </button>
@@ -271,12 +275,13 @@ function DesktopNav() {
                 <div className="mb-4 flex items-center gap-3"><span className="h-1 w-8 rounded-full" style={{ background: activeCategoryData?.accent_color || "#0284C7" }}/><h3 className="font-heading text-xl font-bold">{activeCategoryData?.name || "Exams"}</h3></div>
                 <div className="grid grid-cols-3 gap-3">
                   {folders.map((folder) => (
-                    <Link key={folder.id} to={`/test-series?exam=${examSlug(folder.name)}`} onClick={() => setExamsOpen(false)} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
+                    <Link key={folder.id} to={`/test-series?exam=${examSlug(folder.name)}`} onMouseEnter={() => setActiveExam(folder.id)} onClick={() => setExamsOpen(false)} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
                       {folder.logo_url ? <img src={folder.logo_url} alt="" className="size-10 shrink-0 rounded-full border border-slate-100 object-cover"/> : <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-black text-sky-700">{folder.name.slice(0,2)}</span>}
                       <span className="min-w-0 flex-1 text-xs font-bold leading-tight text-slate-800">{folder.name}</span><ChevronRight className="size-4 shrink-0 text-slate-400"/>
                     </Link>
                   ))}
                 </div>
+                {subfolders.length > 0 && <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">{subfolders.map((subfolder) => <Link key={subfolder.id} to={`/test-series?exam=${examSlug(folders.find((folder) => folder.id === activeExamId)?.name || "")}`} onClick={() => setExamsOpen(false)} className="rounded-full bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 hover:bg-sky-100">{subfolder.name}</Link>)}</div>}
                 {!folders.length && <p className="rounded-xl bg-slate-50 p-6 text-sm text-slate-500">No sub-exams in this category yet.</p>}
               </div>
             </div>

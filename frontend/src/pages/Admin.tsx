@@ -498,7 +498,7 @@ function ExamCatalogManager() {
   const [kind, setKind] = useState("sliders");
   const [jsonText, setJsonText] = useState("{}");
   const [ingestTab, setIngestTab] = useState("ai");
-  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 }, source_url: "", pyq_source: "", content_provenance: "original_practice" });
+  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", node_id: "", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 }, source_url: "", pyq_source: "", content_provenance: "original_practice" });
   const [ai, setAi] = useState({ topic: "SSC CGL General Intelligence", subject: "Mixed", difficulty: "Moderate", count: 25 });
   const [bulk, setBulk] = useState({ format: "json", payload: '[{"question_en":"Sample?","question_hi":"उदाहरण?","options_en":[{"key":"A","text":"One"},{"key":"B","text":"Two"},{"key":"C","text":"Three"},{"key":"D","text":"Four"}],"options_hi":[{"key":"A","text":"एक"},{"key":"B","text":"दो"},{"key":"C","text":"तीन"},{"key":"D","text":"चार"}],"answer_key":"A","explanation":"Sample","chapter":"General"}]' });
   const [apiUrl, setApiUrl] = useState("");
@@ -526,6 +526,7 @@ function ExamCatalogManager() {
       const form = new FormData();
       form.append("file", pdfFile);
       form.append("category_id", base.category_id); form.append("exam_id", base.exam_id); form.append("subfolder_id", base.subfolder_id);
+      form.append("node_id", base.node_id);
       form.append("title", base.title); form.append("duration_mins", String(base.duration_mins)); form.append("marks_per_q", String(base.marks_per_q)); form.append("negative", String(base.negative));
       form.append("source_url", sourceUrl); form.append("pyq_source", pyqSource); form.append("answer_key_text", answerKeyText);
       const response = await fetch(`${API_BASE}/admin/tests/ingest/pdf`, { method: "POST", headers: await getAuthHeaders(), body: form, credentials: "include" });
@@ -541,7 +542,7 @@ function ExamCatalogManager() {
   return (
     <section className={card + " space-y-5"} data-testid="exam-catalog-manager">
       <h2 className="font-heading text-2xl">Exam Catalog, Sliders & 4-Way Test Engine</h2>
-      <div className="flex flex-wrap gap-2">{["sliders","categories","folders","subfolders"].map((item)=><button key={item} onClick={()=>setKind(item)} className={`rounded-full px-4 py-2 text-xs font-bold ${kind===item?"bg-sky-600 text-white":"bg-slate-100"}`}>{item}</button>)}</div>
+      <div className="flex flex-wrap gap-2">{["sliders","categories","folders","subfolders","nodes"].map((item)=><button key={item} onClick={()=>setKind(item)} className={`rounded-full px-4 py-2 text-xs font-bold ${kind===item?"bg-sky-600 text-white":"bg-slate-100"}`}>{item}</button>)}</div>
       <div className="grid gap-4 lg:grid-cols-2">
         <div><h3 className="font-heading text-lg">CRUD JSON Editor</h3><Textarea className="mt-2 min-h-48 font-mono text-xs" value={jsonText} onChange={(e)=>setJsonText(e.target.value)} /><div className="mt-2 flex gap-2"><Button onClick={()=>save.mutate()}>{save.isPending?"Saving":"Save Item"}</Button><Button variant="outline" onClick={()=>setJsonText("{\"id\":\"\",\"name\":\"\",\"order\":1,\"is_active\":true}")}>New Item</Button></div></div>
         <div><h3 className="font-heading text-lg">Existing Items</h3><div className="mt-2 max-h-64 space-y-2 overflow-y-auto">{(list.data ?? []).map((item)=><div key={String(item.id)} className="flex items-center gap-2 rounded-xl border p-3"><button className="flex-1 text-left text-sm" onClick={()=>setJsonText(JSON.stringify(item,null,2))}>{String(item.name || item.title || item.id)}</button><button onClick={()=>remove.mutate(String(item.id))} className="text-rose-600"><Trash2 className="size-4"/></button></div>)}</div></div>
@@ -553,6 +554,7 @@ function ExamCatalogManager() {
           <Input placeholder="Category ID" value={base.category_id} onChange={(e)=>setBase({...base,category_id:e.target.value})}/>
           <Input placeholder="Exam ID" value={base.exam_id} onChange={(e)=>setBase({...base,exam_id:e.target.value})}/>
           <Input placeholder="Sub-folder ID" value={base.subfolder_id} onChange={(e)=>setBase({...base,subfolder_id:e.target.value})}/>
+          <Input placeholder="Deep node ID (optional)" value={base.node_id} onChange={(e)=>setBase({...base,node_id:e.target.value})}/>
           <Input placeholder="Test title" value={base.title} onChange={(e)=>setBase({...base,title:e.target.value})}/>
         </div>
         {ingestTab==="ai" && <div className="mt-4 space-y-3"><Input placeholder="Topic" value={ai.topic} onChange={(e)=>setAi({...ai,topic:e.target.value})}/><div className="grid gap-3 sm:grid-cols-3"><Input placeholder="Subject" value={ai.subject} onChange={(e)=>setAi({...ai,subject:e.target.value})}/><Input placeholder="Difficulty" value={ai.difficulty} onChange={(e)=>setAi({...ai,difficulty:e.target.value})}/><Input type="number" min={25} max={100} placeholder="Count (25–100)" value={ai.count} onChange={(e)=>setAi({...ai,count:Number(e.target.value)})}/></div><Input placeholder="Official source URL (optional)" value={base.source_url} onChange={(e)=>setBase({...base,source_url:e.target.value})}/><Input placeholder="PYQ source tag (optional)" value={base.pyq_source} onChange={(e)=>setBase({...base,pyq_source:e.target.value})}/><Button onClick={()=>aiIngest.mutate()}>{aiIngest.isPending?"Generating":"Generate 25–100 Bilingual PYQ-Pattern Test"}</Button></div>}

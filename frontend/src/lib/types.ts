@@ -117,6 +117,7 @@ export interface TestSeriesOut {
   category_id?: string;
   exam_id?: string;
   subfolder_id?: string;
+  node_id?: string;
   sections?: string[];
   source_url?: string;
   pyq_source?: string;

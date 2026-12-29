@@ -262,10 +262,23 @@ class TestSubfolderIn(BaseModel):
     order: int = 0
 
 
+class ExamNodeIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    parent_id: str
+    name: str
+    node_type: str = "folder"
+    photo_url: str = ""
+    icon_url: str = ""
+    banner_url: str = ""
+    order: int = 0
+    is_active: bool = True
+
+
 class IngestBase(BaseModel):
     category_id: str
     exam_id: str
     subfolder_id: str
+    node_id: str = ""
     title: str
     description: str = ""
     duration_mins: int = 60
@@ -367,6 +380,7 @@ EXAM_COLLECTIONS = {
     "categories": ("exam_categories", ExamCategoryIn),
     "folders": ("exam_folders", ExamFolderIn),
     "subfolders": ("test_subfolders", TestSubfolderIn),
+    "nodes": ("exam_nodes", ExamNodeIn),
 }
 
 
@@ -431,6 +445,18 @@ async def _seed_exam_catalog():
         await db.test_subfolders.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
     for item in sliders:
         await db.exam_sliders.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
+    nodes = [
+        {"id": "node-ssc-cgl-subjects", "parent_id": "exam-ssc-cgl", "name": "Subject-Wise", "node_type": "subject-group", "photo_url": "https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=400", "icon_url": "", "banner_url": "", "order": 5, "is_active": True},
+        {"id": "node-ssc-cgl-quant", "parent_id": "node-ssc-cgl-subjects", "name": "Quantitative Aptitude", "node_type": "subject", "photo_url": "https://images.unsplash.com/photo-1509228468518-180dd4864904?w=400", "icon_url": "", "banner_url": "", "order": 1, "is_active": True},
+        {"id": "node-ssc-cgl-reasoning", "parent_id": "node-ssc-cgl-subjects", "name": "Reasoning", "node_type": "subject", "photo_url": "https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?w=400", "icon_url": "", "banner_url": "", "order": 2, "is_active": True},
+        {"id": "node-ssc-cgl-english", "parent_id": "node-ssc-cgl-subjects", "name": "English Comprehension", "node_type": "subject", "photo_url": "https://images.unsplash.com/photo-1455390582262-044cdead277a?w=400", "icon_url": "", "banner_url": "", "order": 3, "is_active": True},
+        {"id": "node-ssc-cgl-gk", "parent_id": "node-ssc-cgl-subjects", "name": "General Awareness", "node_type": "subject", "photo_url": "https://images.unsplash.com/photo-1457369804613-52c4a6c7b4a9?w=400", "icon_url": "", "banner_url": "", "order": 4, "is_active": True},
+        {"id": "node-rrb-ntpc-subjects", "parent_id": "exam-rrb-ntpc", "name": "Subject-Wise", "node_type": "subject-group", "photo_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=400", "icon_url": "", "banner_url": "", "order": 5, "is_active": True},
+        {"id": "node-rrb-ntpc-math", "parent_id": "node-rrb-ntpc-subjects", "name": "Mathematics", "node_type": "subject", "photo_url": "https://images.unsplash.com/photo-1509228468518-180dd4864904?w=400", "icon_url": "", "banner_url": "", "order": 1, "is_active": True},
+        {"id": "node-rrb-ntpc-reasoning", "parent_id": "node-rrb-ntpc-subjects", "name": "Reasoning", "node_type": "subject", "photo_url": "https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?w=400", "icon_url": "", "banner_url": "", "order": 2, "is_active": True},
+    ]
+    for item in nodes:
+        await db.exam_nodes.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
 
     sample_questions = [
         {"id": "sample-ssc-q1", "kind": "ai", "subject": "General Intelligence", "topic": "Analogy", "topic_tag": "Analogy",
@@ -550,10 +576,11 @@ async def public_exam_catalog():
     categories = await db.exam_categories.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(100)
     folders = await db.exam_folders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(200)
     subfolders = await db.test_subfolders.find({}, {"_id": 0}).sort("order", 1).to_list(500)
+    nodes = await db.exam_nodes.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(1000)
     tests = await db.tests.find({"exam_id": {"$exists": True}}, {"_id": 0}).sort("created_at", -1).to_list(500)
     for test in tests:
         test["question_count"] = len(test.get("question_ids", []))
-    return JSONResponse(jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "tests": tests}), headers={"Cache-Control": "no-store"})
+    return JSONResponse(jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "nodes": nodes, "tests": tests}), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/admin/exams/{kind}")
@@ -697,6 +724,7 @@ async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str
         marks_per_q=body.marks_per_q, negative=body.negative,
         question_ids=[q.id for q in qdocs], category_id=body.category_id,
         exam_id=body.exam_id, subfolder_id=body.subfolder_id,
+        node_id=body.node_id,
         cutoffs=body.cutoffs, sections=["PART-A", "PART-B", "PART-C", "PART-D"],
         source_url=body.source_url,
         pyq_source=body.pyq_source,
@@ -715,7 +743,7 @@ async def ingest_ai(body: AiIngest, admin: dict = Depends(_require_exam_admin)):
 @app.post("/api/admin/tests/ingest/pdf")
 async def ingest_pdf(
     file: UploadFile = File(...),
-    category_id: str = Form(...), exam_id: str = Form(...), subfolder_id: str = Form(...),
+    category_id: str = Form(...), exam_id: str = Form(...), subfolder_id: str = Form(...), node_id: str = Form(""),
     title: str = Form(...), duration_mins: int = Form(60), marks_per_q: float = Form(2.0),
     negative: float = Form(0.66), source_url: str = Form(""), pyq_source: str = Form(""),
     answer_key_text: str = Form(""), admin: dict = Depends(_require_exam_admin),
@@ -745,7 +773,7 @@ async def ingest_pdf(
             number = str(item.get("q_no") or item.get("number") or "")
             if number in answer_map:
                 item["answer_key"] = answer_map[number]
-    body = IngestBase(category_id=category_id, exam_id=exam_id, subfolder_id=subfolder_id, title=title,
+    body = IngestBase(category_id=category_id, exam_id=exam_id, subfolder_id=subfolder_id, node_id=node_id, title=title,
                       duration_mins=duration_mins, marks_per_q=marks_per_q, negative=negative,
                       source_url=source_url, pyq_source=pyq_source or "Official public PDF import",
                       content_provenance="authorized_import")
