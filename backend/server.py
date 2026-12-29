@@ -157,7 +157,7 @@ import uuid as _uuid, shutil as _shutil
 from pathlib import Path as _Path
 from fastapi import UploadFile as _UploadFile, File as _File, Form as _Form, Depends as _Depends
 from fastapi.responses import FileResponse as _FileResponse
-from lib.auth import require_admin as _require_admin, require_user as _require_user
+from lib.auth import require_admin as _require_admin, require_user as _require_user, current_user as _current_user_optional
 
 _UPLOAD_DIR = _Path(__file__).resolve().parent / "uploads"
 
@@ -294,6 +294,36 @@ class TargetExamsIn(BaseModel):
     target_exams: list[TargetExamItem]
 
 
+class ReelIn(BaseModel):
+    title: str
+    summary: str
+    category: str
+    exam_tags: list[str] = []
+    media_type: str
+    video_url: str
+    thumbnail_url: str = ""
+    source_name: str = ""
+    source_url: str = ""
+    teacher_name: str = ""
+    teacher_brand: str = ""
+    teacher_logo_url: str = ""
+    teacher_channel_url: str = ""
+    status: str = "pending"
+
+
+class PartnerCreateIn(BaseModel):
+    email: str
+    password: str
+    teacher_name: str
+    brand_name: str
+    channel_url: str = ""
+    trusted_partner: bool = False
+
+
+class ReelCommentIn(BaseModel):
+    text: str
+
+
 class IngestBase(BaseModel):
     category_id: str
     exam_id: str
@@ -392,6 +422,22 @@ async def _require_site_settings_admin(request: Request) -> dict:
     if email == "kkchy15121996@gmail.com" and verified:
         return user
     return await _require_admin(request)
+
+
+async def _require_partner(request: Request) -> dict:
+    user = await _require_user(request)
+    if user.get("partner_id"):
+        return user
+    raise HTTPException(status_code=403, detail="partner access only")
+
+
+async def _require_super_admin(request: Request) -> dict:
+    user = await _require_user(request)
+    email = str(user.get("email", "")).strip().lower()
+    verified = user.get("is_verified") is True and user.get("email_verified") is True
+    if email == "kkchy15121996@gmail.com" and verified:
+        return user
+    raise HTTPException(status_code=403, detail="super admin access only")
 
 
 async def _require_exam_admin(request: Request) -> dict:
@@ -1266,6 +1312,120 @@ async def get_daily_missions(user: dict = Depends(_require_user)):
         {"id": "speed-drill", "title": "Attempt 1 sectional speed drill", "detail": "Beat your average pace by 10% in a 15-minute sprint", "action": "Launch Speed Drill", "href": "/test-series"},
     ]
     return {"missions": missions, "wrong_question_ids": [q for q in wrong_ids if q][:5]}
+
+
+def _youtube_id(url: str) -> str:
+    import re
+    match = re.search(r"(?:shorts/|youtu\.be/|v=)([A-Za-z0-9_-]{6,})", url)
+    return match.group(1) if match else ""
+
+
+async def _seed_reels():
+    if await db.exam_reels.count_documents({}) > 0:
+        return
+    now = datetime.now(timezone.utc)
+    samples = [
+        {"id":"reel-pib-1","title":"PIB: New SSC exam alert","summary":"SSC has released a fresh schedule update. Check the official notice before planning your next mock.","category":"Exam Alerts","exam_tags":["SSC"],"media_type":"youtube_short","video_url":"https://youtube.com/shorts/dQw4w9WgXcQ","thumbnail_url":"https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=600","source_name":"PIB India","source_url":"https://pib.gov.in","teacher_name":"KapaGlobal Desk","teacher_brand":"KapaGlobal Exam News","teacher_logo_url":"","teacher_channel_url":"https://kapaglobal.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-polity-1","title":"Article 14 in 45 seconds","summary":"Equality before law and equal protection explained with the exact exam trap.","category":"Polity & Economy","exam_tags":["SSC","UPSC"],"media_type":"youtube_short","video_url":"https://youtu.be/dQw4w9WgXcQ","thumbnail_url":"https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=600","source_name":"Constitution of India","source_url":"https://legislative.gov.in","teacher_name":"Sharma Sir","teacher_brand":"GS by Sharma Sir","teacher_logo_url":"","teacher_channel_url":"https://youtube.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-trick-1","title":"Number Series: 3-second elimination","summary":"Spot the second-level difference before you calculate. A 10-second SSC shortcut.","category":"Maths/Reasoning Tricks","exam_tags":["SSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4","thumbnail_url":"https://images.unsplash.com/photo-1509228468518-180dd4864904?w=600","source_name":"Partner Teacher Name","source_url":"https://kapaglobal.in","teacher_name":"Ravi Sir","teacher_brand":"Reasoning Rush","teacher_logo_url":"","teacher_channel_url":"https://youtube.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-current-1","title":"Today’s current affair: one-minute recap","summary":"A crisp exam-linked recap with the exact why-it-matters angle.","category":"Current Affairs","exam_tags":["UPSC","SSC","Banking"],"media_type":"youtube_short","video_url":"https://youtube.com/shorts/dQw4w9WgXcQ","thumbnail_url":"https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=600","source_name":"The Hindu","source_url":"https://thehindu.com","teacher_name":"Neha Ma'am","teacher_brand":"Current Affairs by Neha","teacher_logo_url":"","teacher_channel_url":"https://youtube.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-motiv-1","title":"Rank pressure: reset in 60 seconds","summary":"Your next attempt is not a verdict. It is a data point. Reset, revise, return.","category":"Motivational","exam_tags":["SSC","UPSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4","thumbnail_url":"https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600","source_name":"KapaGlobal Mentor","source_url":"https://kapaglobal.in","teacher_name":"KapaGlobal Mentor","teacher_brand":"Exam Mindset","teacher_logo_url":"","teacher_channel_url":"https://kapaglobal.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+    ]
+    await db.exam_reels.insert_many(samples)
+
+
+@app.get("/api/reels")
+async def get_reels(category: str | None = None, exam: str | None = None, user: dict | None = Depends(_current_user_optional)):
+    await _seed_reels()
+    query: dict = {"status": "approved"}
+    if category and category != "All": query["category"] = category
+    reels = await db.exam_reels.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    targets = []
+    if user:
+        target_doc = await db.user_target_exams.find_one({"user_id": user["id"]}) or {}
+        targets = [t.get("exam_name", "") for t in target_doc.get("target_exams", [])]
+    if exam: targets.append(exam)
+    reels.sort(key=lambda r: -sum(1 for tag in r.get("exam_tags", []) if tag.lower() in [x.lower() for x in targets]))
+    return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/reels/{reel_id}/like")
+async def reel_like(reel_id: str, user: dict = Depends(_require_user)):
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel: raise HTTPException(404, "reel not found")
+    liked = user["id"] in reel.get("liked_by", [])
+    update = {"$inc": {"likes_count": -1 if liked else 1}}
+    update["$pull" if liked else "$addToSet"] = {"liked_by": user["id"]}
+    await db.exam_reels.update_one({"id": reel_id}, update)
+    return {"liked": not liked, "likes_count": max(0, int(reel.get("likes_count", 0)) + (1 if not liked else -1))}
+
+
+@app.post("/api/reels/{reel_id}/comment")
+async def reel_comment(reel_id: str, body: ReelCommentIn, user: dict = Depends(_require_user)):
+    comment = {"user_name": user.get("name", "Aspirant"), "text": body.text.strip(), "created_at": datetime.now(timezone.utc)}
+    await db.exam_reels.update_one({"id": reel_id}, {"$push": {"comments": comment}})
+    return comment
+
+
+@app.post("/api/reels/{reel_id}/share")
+async def reel_share(reel_id: str):
+    await db.exam_reels.update_one({"id": reel_id}, {"$inc": {"shares_count": 1}})
+    reel = await db.exam_reels.find_one({"id": reel_id}, {"shares_count": 1})
+    return {"shares_count": int(reel.get("shares_count", 0)) if reel else 0}
+
+
+@app.post("/api/partner/reels")
+async def partner_create_reel(body: ReelIn, user: dict = Depends(_require_partner)):
+    teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
+    status = "approved" if teacher.get("trusted_partner") else "pending"
+    reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_id": user.get("partner_id",""), "teacher_name": teacher.get("teacher_name", body.teacher_name), "teacher_brand": teacher.get("brand_name", body.teacher_brand), "teacher_logo_url": teacher.get("logo_url",""), "teacher_channel_url": teacher.get("channel_url", body.teacher_channel_url), "likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":status,"created_at":datetime.now(timezone.utc)}
+    await db.exam_reels.insert_one(reel)
+    return reel
+
+
+@app.get("/api/partner/my-reels")
+async def partner_my_reels(user: dict = Depends(_require_partner)):
+    reels = await db.exam_reels.find({"teacher_id": user.get("partner_id")}, {"_id":0}).sort("created_at",-1).to_list(100)
+    return {"reels": reels}
+
+
+@app.post("/api/admin/partners")
+async def admin_create_partner(body: PartnerCreateIn, admin: dict = Depends(_require_super_admin)):
+    from lib.auth import hash_password
+    partner_id = str(uuid.uuid4())
+    partner = {"id":partner_id,"email":body.email.lower(),"teacher_name":body.teacher_name,"brand_name":body.brand_name,"channel_url":body.channel_url,"trusted_partner":body.trusted_partner,"logo_url":"","created_at":datetime.now(timezone.utc)}
+    await db.partner_teachers.insert_one(partner)
+    await db.users.insert_one({"id":str(uuid.uuid4()),"name":body.teacher_name,"email":body.email.lower(),"password_hash":hash_password(body.password),"partner_id":partner_id,"streak_count":0,"xp":0,"is_verified":True,"email_verified":True,"created_at":datetime.now(timezone.utc)})
+    return {k:v for k,v in partner.items() if k!="password"}
+
+
+@app.get("/api/admin/partners")
+async def admin_partners(admin: dict = Depends(_require_super_admin)):
+    return await db.partner_teachers.find({}, {"_id":0}).to_list(100)
+
+
+@app.put("/api/admin/reels/{reel_id}")
+async def admin_reel_update(reel_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    await db.exam_reels.update_one({"id": reel_id}, {"$set": body})
+    return await db.exam_reels.find_one({"id": reel_id}, {"_id":0}) or {}
+
+
+@app.delete("/api/admin/reels/{reel_id}")
+async def admin_reel_delete(reel_id: str, admin: dict = Depends(_require_super_admin)):
+    await db.exam_reels.delete_one({"id": reel_id})
+    return {"ok":True}
+
+
+@app.post("/api/admin/reels")
+async def admin_reel_create(body: ReelIn, admin: dict = Depends(_require_super_admin)):
+    reel = {**body.model_dump(), "id": str(uuid.uuid4()), "likes_count":0, "liked_by":[],"comments":[],"shares_count":0,"status":"approved","featured":False,"created_at":datetime.now(timezone.utc)}
+    await db.exam_reels.insert_one(reel)
+    return reel
+
+
+@app.get("/api/admin/reels")
+async def admin_reels(admin: dict = Depends(_require_super_admin)):
+    return await db.exam_reels.find({}, {"_id":0}).sort("created_at",-1).to_list(200)
 
 
 @app.post("/api/revision/mistakes")

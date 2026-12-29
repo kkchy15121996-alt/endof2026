@@ -279,6 +279,7 @@ function DesktopNav() {
         Exam Notifications
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
       </NavLink>
+      <NavLink to="/reels" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Reels</NavLink>
       <div className="relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
@@ -353,6 +354,7 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
   const all = [
     { label: "Current Affairs", to: "/current-affairs" },
     { label: `Exam Notifications${site?.new_badge_visible ? ` ${site.new_badge_text || "NEW"}` : ""}`, to: "/desk/exam-notifications" },
+    { label: "Reels", to: "/reels" },
     { label: "Mains PYQ Practice", to: "/pyq-practice" },
     { label: "AI Examiner", to: "/ai-examiner" },
     { label: "AI Mentor", to: "/ai-mentor" },

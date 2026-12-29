@@ -233,6 +233,13 @@ export default function Landing() {
         </section>
       )}
 
+      <section className="bg-slate-950 px-4 py-14 text-white">
+        <div className="mx-auto max-w-7xl">
+          <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-[0.18em] text-sky-300">Exam News & Teacher Reels</p><h2 className="mt-2 font-heading text-3xl font-black">Night & Quick Revision</h2></div><Link to="/reels" className="rounded-full bg-indigo-600 px-5 py-2 text-sm font-bold">Watch Fullscreen Reels →</Link></div>
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{["Current Affairs","Exam Alerts","Quick Tricks","Polity"].map((category,i)=><Link key={category} to="/reels" className="group relative aspect-[9/16] overflow-hidden rounded-2xl border border-white/10 bg-slate-800"><img src={["https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=400","https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=400","https://images.unsplash.com/photo-1509228468518-180dd4864904?w=400","https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=400"][i]} alt="" className="h-full w-full object-cover opacity-70 transition-transform duration-300 group-hover:scale-105"/><span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black p-3 text-sm font-bold">{category}</span></Link>)}</div>
+        </div>
+      </section>
+
       <section className="relative overflow-hidden bg-gradient-to-br from-sky-700 to-slate-900 py-24 text-center text-white">
         <motion.div {...reveal} className="relative mx-auto max-w-3xl px-4">
           <h2 className="font-heading text-4xl sm:text-5xl">Sheelam Param Bhushanam.</h2>

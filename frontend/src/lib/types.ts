@@ -8,7 +8,7 @@ export interface UserOut {
   streak_count: number;
   streak_last: string | null;
   xp: number;
-  role: "student" | "admin" | "manager";
+  role: "student" | "admin" | "manager" | "partner";
   is_admin?: boolean;
   created_at: string;
 }

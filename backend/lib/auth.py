@@ -109,6 +109,8 @@ def role_of(user: dict) -> str:
         and user.get("email_verified") is True
     ):
         return "admin"
+    if user.get("partner_id"):
+        return "partner"
     return "manager" if user.get("staff_role_id") else "student"
 
 

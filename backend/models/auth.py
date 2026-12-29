@@ -37,7 +37,7 @@ class UserOut(BaseModel):
     streak_count: int = 0
     streak_last: str | None = None
     xp: int = 0
-    role: str = "student"  # student | admin
+    role: str = "student"  # student | admin | partner
     is_admin: bool = False
     created_at: datetime
 

@@ -18,5 +18,14 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
   if (me.role !== "admin" && me.role !== "manager" && !me.is_admin) {
     return <Navigate to="/" replace />;
   }
+
+  return <>{children}</>;
+}
+
+export function RequirePartner({ children }: { children: React.ReactNode }) {
+  const { data: me, isLoading, isError } = useMe();
+  if (isLoading) return <PageLoader label="Checking partner permissions" />;
+  if (isError || !me) return <Navigate to="/login" replace />;
+  if (me.role !== "partner") return <Navigate to="/" replace />;
   return <>{children}</>;
 }

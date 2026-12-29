@@ -1,7 +1,7 @@
 import { Routes, Route, useLocation } from "react-router-dom";
 import { useEffect } from "react";
 import AppShell from "@/components/AppShell";
-import RequireAuth, { RequireAdmin } from "@/components/RequireAuth";
+import RequireAuth, { RequireAdmin, RequirePartner } from "@/components/RequireAuth";
 import Landing from "@/pages/Landing";
 import ResetPassword from "@/pages/ResetPassword";
 import Login from "@/pages/Login";
@@ -10,6 +10,8 @@ import CurrentAffairs from "@/pages/CurrentAffairs";
 import PyqPractice from "@/pages/PyqPractice";
 import TestSeries from "@/pages/TestSeries";
 import TestTake from "@/pages/TestTake";
+import Reels from "@/pages/Reels";
+import Partner from "@/pages/Partner";
 import MainsEvaluator from "@/pages/MainsEvaluator";
 import AiExaminer from "@/pages/AiExaminer";
 import Mentor from "@/pages/Mentor";
@@ -82,6 +84,8 @@ export default function App() {
       <Route path="/test-series" element={<AppShell><TestSeries /></AppShell>} />
       <Route path="/tests" element={<AppShell><TestSeries /></AppShell>} />
       <Route path="/test-series/:testId" element={<AppShell><TestTake /></AppShell>} />
+      <Route path="/reels" element={<Reels />} />
+      <Route path="/partner" element={<AppShell><RequirePartner><Partner /></RequirePartner></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />
       <Route path="/ai-examiner" element={<AppShell><AiExaminer /></AppShell>} />
       <Route path="/ai-mentor" element={<AppShell><Mentor /></AppShell>} />
