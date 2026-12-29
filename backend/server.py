@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from typing import List, Any
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 import json
 import csv
 import io
@@ -375,19 +375,34 @@ async def _seed_exam_catalog():
     categories = [
         {"id": "cat-ssc", "name": "SSC Exams", "image_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=800", "icon_url": "", "accent_color": "#0284C7", "order": 1, "is_active": True},
         {"id": "cat-banking", "name": "Banking Exams", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=800", "icon_url": "", "accent_color": "#059669", "order": 2, "is_active": True},
-        {"id": "cat-railway", "name": "Railways Exams", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=800", "icon_url": "", "accent_color": "#EA580C", "order": 3, "is_active": True},
-        {"id": "cat-upsc", "name": "UPSC & State PSC", "image_url": "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=800", "icon_url": "", "accent_color": "#7C3AED", "order": 4, "is_active": True},
-        {"id": "cat-defence", "name": "Police & Defence", "image_url": "https://images.unsplash.com/photo-1579912437766-7896df6d3cd3?w=800", "icon_url": "", "accent_color": "#DC2626", "order": 5, "is_active": True},
+        {"id": "cat-teaching", "name": "Teaching Exams", "image_url": "https://images.unsplash.com/photo-1509062522246-3755977927d7?w=800", "icon_url": "", "accent_color": "#0891B2", "order": 3, "is_active": True},
+        {"id": "cat-civil", "name": "Civil Services Exam", "image_url": "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=800", "icon_url": "", "accent_color": "#7C3AED", "order": 4, "is_active": True},
+        {"id": "cat-railway", "name": "Railways Exams", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=800", "icon_url": "", "accent_color": "#EA580C", "order": 5, "is_active": True},
+        {"id": "cat-engineering", "name": "Engineering Recruitment Exams", "image_url": "https://images.unsplash.com/photo-1581094794329-c8112a89af12?w=800", "icon_url": "", "accent_color": "#475569", "order": 6, "is_active": True},
+        {"id": "cat-defence", "name": "Defence Exams", "image_url": "https://images.unsplash.com/photo-1579912437766-7896df6d3cd3?w=800", "icon_url": "", "accent_color": "#DC2626", "order": 7, "is_active": True},
     ]
+    logo = lambda name, color: f"https://api.dicebear.com/9.x/initials/svg?seed={quote(name)}&backgroundColor={color}&radius=50"
     folders = [
         {"id": "exam-ssc-cgl", "category_id": "cat-ssc", "name": "SSC CGL", "logo_url": "https://upload.wikimedia.org/wikipedia/en/thumb/2/2c/Staff_Selection_Commission_Logo.svg/180px-Staff_Selection_Commission_Logo.svg.png", "banner_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=1200", "tagline": "Combined Graduate Level", "order": 1, "is_active": True},
-        {"id": "exam-ssc-gd", "category_id": "cat-ssc", "name": "SSC GD CONSTABLE", "logo_url": "", "banner_url": "", "tagline": "General Duty Constable", "order": 2, "is_active": True},
-        {"id": "exam-ssc-chsl", "category_id": "cat-ssc", "name": "SSC CHSL", "logo_url": "", "banner_url": "", "tagline": "Combined Higher Secondary Level", "order": 3, "is_active": True},
-        {"id": "exam-ssc-mts", "category_id": "cat-ssc", "name": "SSC MTS", "logo_url": "", "banner_url": "", "tagline": "Multi-Tasking Staff", "order": 4, "is_active": True},
+        {"id": "exam-ssc-gd", "category_id": "cat-ssc", "name": "SSC GD CONSTABLE", "logo_url": logo("SSC GD", "0284c7"), "banner_url": "", "tagline": "General Duty Constable", "order": 2, "is_active": True},
+        {"id": "exam-ssc-chsl", "category_id": "cat-ssc", "name": "SSC CHSL", "logo_url": logo("SSC CHSL", "0284c7"), "banner_url": "", "tagline": "Combined Higher Secondary Level", "order": 3, "is_active": True},
+        {"id": "exam-ssc-mts", "category_id": "cat-ssc", "name": "SSC MTS", "logo_url": logo("SSC MTS", "0284c7"), "banner_url": "", "tagline": "Multi-Tasking Staff", "order": 4, "is_active": True},
+        {"id": "exam-ssc-cpo", "category_id": "cat-ssc", "name": "SSC CPO", "logo_url": logo("SSC CPO", "0284c7"), "banner_url": "", "tagline": "Central Police Organisation", "order": 5, "is_active": True},
+        {"id": "exam-ssc-je", "category_id": "cat-ssc", "name": "SSC JE", "logo_url": logo("SSC JE", "0284c7"), "banner_url": "", "tagline": "Junior Engineer", "order": 6, "is_active": True},
+        {"id": "exam-ssc-stenographer", "category_id": "cat-ssc", "name": "SSC STENOGRAPHER", "logo_url": logo("SSC STENO", "0284c7"), "banner_url": "", "tagline": "Stenographer Grade C & D", "order": 7, "is_active": True},
+        {"id": "exam-ssc-selection-post", "category_id": "cat-ssc", "name": "SSC SELECTION POST", "logo_url": logo("SSC SP", "0284c7"), "banner_url": "", "tagline": "Selection Post Examination", "order": 8, "is_active": True},
+        {"id": "exam-ib-acio", "category_id": "cat-ssc", "name": "IB ACIO", "logo_url": logo("IB ACIO", "0284c7"), "banner_url": "", "tagline": "Assistant Central Intelligence Officer", "order": 9, "is_active": True},
+        {"id": "exam-ib-security", "category_id": "cat-ssc", "name": "IB SECURITY ASSISTANT", "logo_url": logo("IB SA", "0284c7"), "banner_url": "", "tagline": "Security Assistant", "order": 10, "is_active": True},
+        {"id": "exam-ib-mts", "category_id": "cat-ssc", "name": "IB MTS", "logo_url": logo("IB MTS", "0284c7"), "banner_url": "", "tagline": "Multi-Tasking Staff", "order": 11, "is_active": True},
         {"id": "exam-delhi-police", "category_id": "cat-defence", "name": "DELHI POLICE CONSTABLE", "logo_url": "", "banner_url": "", "tagline": "Delhi Police Constable", "order": 1, "is_active": True},
         {"id": "exam-ibps-po", "category_id": "cat-banking", "name": "IBPS PO", "logo_url": "", "banner_url": "", "tagline": "Probationary Officer", "order": 1, "is_active": True},
         {"id": "exam-rrb-ntpc", "category_id": "cat-railway", "name": "RRB NTPC", "logo_url": "", "banner_url": "", "tagline": "Non-Technical Popular Categories", "order": 1, "is_active": True},
-        {"id": "exam-upsc-cse", "category_id": "cat-upsc", "name": "UPSC CSE", "logo_url": "", "banner_url": "", "tagline": "Civil Services Examination", "order": 1, "is_active": True},
+        {"id": "exam-upsc-cse", "category_id": "cat-civil", "name": "UPSC CSE", "logo_url": logo("UPSC", "7c3aed"), "banner_url": "", "tagline": "Civil Services Examination", "order": 1, "is_active": True},
+        {"id": "exam-ctet", "category_id": "cat-teaching", "name": "CTET", "logo_url": logo("CTET", "0891b2"), "banner_url": "", "tagline": "Central Teacher Eligibility Test", "order": 1, "is_active": True},
+        {"id": "exam-ugc-net", "category_id": "cat-teaching", "name": "UGC NET", "logo_url": logo("UGC NET", "0891b2"), "banner_url": "", "tagline": "National Eligibility Test", "order": 2, "is_active": True},
+        {"id": "exam-rrb-je", "category_id": "cat-engineering", "name": "RRB JE", "logo_url": logo("RRB JE", "475569"), "banner_url": "", "tagline": "Junior Engineer", "order": 1, "is_active": True},
+        {"id": "exam-ssc-je-ce", "category_id": "cat-engineering", "name": "SSC JE CE", "logo_url": logo("SSC JE CE", "475569"), "banner_url": "", "tagline": "Civil Engineering", "order": 2, "is_active": True},
+        {"id": "exam-ssc-je-me", "category_id": "cat-engineering", "name": "SSC JE ME", "logo_url": logo("SSC JE ME", "475569"), "banner_url": "", "tagline": "Mechanical Engineering", "order": 3, "is_active": True},
     ]
     subfolders = []
     for exam in folders:
@@ -398,11 +413,14 @@ async def _seed_exam_catalog():
         {"id": "slider-banking", "title": "Banking Exams", "subtitle": "IBPS PO & SBI PO practice", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=1400", "badge_text": "FREE", "target_exam_id": "exam-ibps-po", "order": 2, "is_active": True},
         {"id": "slider-railway", "title": "RRB NTPC", "subtitle": "Previous year papers and mocks", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=1400", "badge_text": "HOT", "target_exam_id": "exam-rrb-ntpc", "order": 3, "is_active": True},
     ]
-    if not has_categories:
-        await db.exam_categories.insert_many(categories)
-        await db.exam_folders.insert_many(folders)
-        await db.test_subfolders.insert_many(subfolders)
-        await db.exam_sliders.insert_many(sliders)
+    for item in categories:
+        await db.exam_categories.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
+    for item in folders:
+        await db.exam_folders.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
+    for item in subfolders:
+        await db.test_subfolders.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
+    for item in sliders:
+        await db.exam_sliders.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
 
     sample_questions = [
         {"id": "sample-ssc-q1", "kind": "ai", "subject": "General Intelligence", "topic": "Analogy", "topic_tag": "Analogy",
@@ -419,7 +437,7 @@ async def _seed_exam_catalog():
          "answer_key":"A","explanation":"Article 14 guarantees equality before law and equal protection of laws.","difficulty":"moderate","chapter":"Constitution","created_at":datetime.now(timezone.utc)},
     ]
     for question in sample_questions:
-        await db.questions.update_one({"id": question["id"]}, {"$set": question}, upsert=True)
+        await db.questions.update_one({"id": question["id"]}, {"$setOnInsert": question}, upsert=True)
     sample_test = {
         "id": "sample-ssc-cgl-full", "title": "SSC CGL Full Length Sample", "description": "Bilingual sample mock with live analytics",
         "subject": "Mixed", "subjects": ["General Intelligence", "General Awareness"], "kind": "full",
@@ -429,7 +447,7 @@ async def _seed_exam_catalog():
         "sections": ["PART-A", "PART-B", "PART-C", "PART-D"], "cutoffs": {"UR": 2.0, "OBC": 1.5, "EWS": 1.8, "SC": 1.0, "ST": 0.8},
         "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
     }
-    await db.tests.update_one({"id": sample_test["id"]}, {"$set": sample_test}, upsert=True)
+    await db.tests.update_one({"id": sample_test["id"]}, {"$setOnInsert": sample_test}, upsert=True)
 
     sample2_questions = [
         {"id": "sample-banking-q1", "kind": "ai", "subject": "Quantitative Aptitude", "topic": "Percentage", "topic_tag": "Percentage",
@@ -446,7 +464,7 @@ async def _seed_exam_catalog():
          "answer_key":"B","explanation":"The differences are 4, 6, 8, so the next difference is 10 and 20 + 10 = 30.","difficulty":"moderate","chapter":"Series","created_at":datetime.now(timezone.utc)},
     ]
     for question in sample2_questions:
-        await db.questions.update_one({"id": question["id"]}, {"$set": question}, upsert=True)
+        await db.questions.update_one({"id": question["id"]}, {"$setOnInsert": question}, upsert=True)
     sample2_test = {
         "id": "sample-ibps-po-full", "title": "IBPS PO Full Length Sample", "description": "Bilingual banking sample mock",
         "subject": "Mixed", "subjects": ["Quantitative Aptitude", "Reasoning"], "kind": "full",
@@ -456,7 +474,7 @@ async def _seed_exam_catalog():
         "sections": ["PART-A", "PART-B", "PART-C", "PART-D"], "cutoffs": {"UR": 1.0, "OBC": 0.8, "EWS": 0.9, "SC": 0.6, "ST": 0.5},
         "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
     }
-    await db.tests.update_one({"id": sample2_test["id"]}, {"$set": sample2_test}, upsert=True)
+    await db.tests.update_one({"id": sample2_test["id"]}, {"$setOnInsert": sample2_test}, upsert=True)
 
 
 @app.get("/api/exams/catalog")

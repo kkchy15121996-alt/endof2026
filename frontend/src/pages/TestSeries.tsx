@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/hooks/useMe";
 import { useSite } from "@/hooks/useSite";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { ChevronRight, Clock, Layers, Lock, Play, Search, Star, Trophy } from "lucide-react";
 import { apiGet } from "@/lib/api";
@@ -52,6 +52,8 @@ function formatDuration(seconds: number, minuteLabel: string): string {
 }
 
 export default function TestSeries() {
+  const [searchParams] = useSearchParams();
+  const examSlugParam = searchParams.get("exam") || "";
   const tests = useQuery({ queryKey: ["tests"], queryFn: () => apiGet<TestSeriesOut[]>("/tests") });
   const catalog = useQuery({
     queryKey: ["exams", "catalog"],
@@ -132,6 +134,16 @@ export default function TestSeries() {
     return () => window.clearInterval(interval);
   }, [catalog.data?.sliders?.length]);
 
+  useEffect(() => {
+    if (!examSlugParam || !catalog.data) return;
+    const match = catalog.data.folders.find((folder) => folder.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") === examSlugParam);
+    if (match) {
+      setSelectedExam(match.id);
+      setSelectedCategory(match.category_id);
+      setSelectedSubfolder("");
+    }
+  }, [examSlugParam, catalog.data]);
+
   return (
     <div className="space-y-8" data-testid="test-series-page">
       <section className="overflow-hidden rounded-3xl bg-slate-950 text-white" data-testid="exam-slider">
@@ -149,27 +161,6 @@ export default function TestSeries() {
         ))}</div>
       </section>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="font-heading text-2xl">Choose Your Exam</h2>
-          <label className="flex items-center gap-2 rounded-full border px-4 py-2 text-sm"><Search className="size-4"/><input value={catalogSearch} onChange={(e)=>setCatalogSearch(e.target.value)} placeholder="Search exam..." className="w-full outline-none"/></label>
-        </div>
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {(catalog.data?.categories ?? []).map((item) => (
-            <button key={item.id} onClick={()=>{setSelectedCategory(item.id);setSelectedExam("");setSelectedSubfolder("");}} className={`overflow-hidden rounded-2xl border text-left ${selectedCategory===item.id?"border-sky-500 ring-2 ring-sky-100":"border-slate-200"}`}>
-              <img src={item.image_url || "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=500"} alt="" className="h-24 w-full object-cover"/>
-              <div className="p-3"><b className="text-sm">{item.name}</b></div>
-            </button>
-          ))}
-        </div>
-        {selectedCategory && <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{visibleFolders.map((exam)=>(
-          <button key={exam.id} onClick={()=>{setSelectedExam(exam.id);setSelectedSubfolder("");}} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left hover:border-sky-400">
-            {exam.logo_url ? <img src={exam.logo_url} alt="" className="size-10 rounded-xl object-contain"/> : <span className="flex size-10 items-center justify-center rounded-xl bg-sky-100 font-bold text-sky-700">{exam.name.slice(0,2)}</span>}
-            <span className="min-w-0 flex-1"><b className="block text-sm">{exam.name}</b><span className="block truncate text-xs text-slate-500">{exam.tagline}</span></span><ChevronRight className="size-4"/>
-          </button>
-        ))}</div>}
-      </section>
-
       {selectedExamData && <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
         <div className="relative h-48">
           <img src={selectedExamData.banner_url || selectedExamData.logo_url || "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=1200"} alt="" className="h-full w-full object-cover"/>
@@ -183,7 +174,7 @@ export default function TestSeries() {
         </div>
       </section>}
       <section className="rounded-3xl border border-slate-200 bg-white p-5" data-testid="exam-test-cards">
-        <h2 className="font-heading text-2xl">{selectedExamData ? `${selectedExamData.name} Tests` : "All Exam Tests"}</h2>
+        <h2 className="font-heading text-2xl">{selectedExamData ? `${selectedExamData.name} Tests` : "Available Tests"}</h2>
         <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visibleCatalogTests.map((test) => {
             const attempt = latestAttempt.get(test.id);
@@ -208,12 +199,6 @@ export default function TestSeries() {
           {visibleCatalogTests.length === 0 && <p className="col-span-full rounded-2xl bg-slate-50 p-8 text-center text-sm text-slate-500">No tests in this sub-folder yet.</p>}
         </div>
       </section>
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">{copy("catalog_eyebrow")}</p>
-        <h1 className="mt-2 font-heading text-4xl tracking-tight text-slate-900">{copy("catalog_title")}</h1>
-        <p className="mt-1 text-sm text-slate-500">{copy("catalog_description")}</p>
-      </header>
-
       {meUser && (
         <section className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]" data-testid="my-test-analytics">
           <div className="flex items-center gap-2">

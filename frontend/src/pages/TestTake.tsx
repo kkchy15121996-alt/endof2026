@@ -66,6 +66,8 @@ export default function TestTake() {
   const [cbtStage, setCbtStage] = useState(1);
   const [defaultLanguage, setDefaultLanguage] = useState("English");
   const [declaration, setDeclaration] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const [paused, setPaused] = useState(false);
   const submittedRef = useRef(false);
   const questionStartedAt = useRef(Date.now());
   const questionTimes = useRef<Record<string, number>>({});
@@ -138,14 +140,14 @@ export default function TestTake() {
   }, [q, current]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (secondsLeft === null || result) return;
+    if (secondsLeft === null || result || paused) return;
     if (secondsLeft <= 0) {
       if (!submittedRef.current && !submit.isPending) submit.mutate();
       return;
     }
     const id = setInterval(() => setSecondsLeft((s) => (s === null ? s : s - 1)), 1000);
     return () => clearInterval(id);
-  }, [secondsLeft, result]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [secondsLeft, result, paused]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const timeLabel = useMemo(() => {
     if (secondsLeft === null) return "--:--";
@@ -373,6 +375,9 @@ export default function TestTake() {
             <h1 className="mt-1 font-heading text-2xl tracking-tight text-slate-900">{detail.data.test.title}</h1>
           </div>
           <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setZoom((value) => Math.max(80, value - 10))}>Zoom (-)</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setZoom((value) => Math.min(130, value + 10))}>Zoom (+)</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setPaused((value) => !value)}>{paused ? "Resume" : "Pause"}</Button>
           <Button type="button" variant="outline" className="rounded-full" onClick={toggleLanguage} aria-label={copy("toggle_language")}>
             {lang === "hi" ? copy("hindi_label") : copy("english_label")} · {lang === "hi" ? "EN" : "हिं"}
           </Button>
@@ -388,10 +393,17 @@ export default function TestTake() {
             <Timer className="size-4" /> {timeLabel}
           </span>
           </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs font-bold">
+            <span className="rounded-lg bg-slate-900 px-3 py-2 text-white">SYMBOLS</span>
+            <span className="rounded-lg border bg-white px-3 py-2">INSTRUCTIONS</span>
+            <span className="rounded-lg border bg-white px-3 py-2">OVERALL TEST SUMMARY</span>
+            {(detail.data.test.sections?.length ? detail.data.test.sections : ["PART-A","PART-B","PART-C","PART-D"]).map((section) => <button key={section} className="rounded-lg border bg-white px-3 py-2 text-sky-700">{section}</button>)}
+          </div>
         </div>
 
         {q && (
-          <div className="mt-6 rounded-2xl border p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] sm:p-8" style={plateStyle} data-testid="test-question-card">
+          <div className="mt-6 rounded-2xl border p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] sm:p-8" style={{ ...plateStyle, fontSize: `${zoom}%` }} data-testid="test-question-card">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-full bg-slate-900 px-2.5 py-1 font-mono font-bold text-white" data-testid="test-question-counter">
                 {copy("question_label")} {current + 1} of {questions.length}
@@ -480,6 +492,7 @@ export default function TestTake() {
               >
                 <Flag className="size-4" /> {copy("mark_review_next")}
               </Button>
+              <Button type="button" variant="outline" className="rounded-full" onClick={() => setConfirmOpen(true)}>Submit Section</Button>
               <Button
                 data-testid="test-submit-button"
                 className="ml-auto rounded-full bg-emerald-600 hover:bg-emerald-700"
