@@ -214,6 +214,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     support_email: str | None = None
     android_apk_url: str | None = None
     play_store_url: str | None = None
+    motivational_quotes: list[str] | None = None
 
 
 class TestAnalyticsSubmit(BaseModel):
@@ -288,6 +289,7 @@ class TargetExamItem(BaseModel):
     exam_name: str
     exam_date: str = ""
     category_target: str = ""
+    target_date: str = ""
 
 
 class TargetExamsIn(BaseModel):
@@ -380,6 +382,7 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "support_email": "citcbhiwadi@gmail.com",
     "android_apk_url": "/downloads/kapaglobal.apk",
     "play_store_url": "",
+    "motivational_quotes": [],
 }
 
 

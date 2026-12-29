@@ -15,6 +15,7 @@ export interface PublicSiteSettings {
   support_email: string;
   android_apk_url: string;
   play_store_url: string;
+  motivational_quotes?: string[];
 }
 
 export function usePublicSiteSettings() {

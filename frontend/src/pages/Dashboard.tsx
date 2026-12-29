@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Flame, Share2, Target, Zap } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Flame, Share2, Target, Zap } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
+import { usePublicSiteSettings } from "@/hooks/useSite";
 import type { TestAttemptOut } from "@/lib/types";
 
-interface TargetExam { exam_id: string; exam_name: string; exam_date: string; category_target: string }
+interface TargetExam { exam_id: string; exam_name: string; exam_date: string; target_date?: string; category_target: string }
 interface ExamSetting { exam_id: string; exam_name: string; exam_date: string; default_cohort_size: number }
 interface Catalog { folders: { id: string; name: string; logo_url: string }[]; settings: ExamSetting[] }
 interface Mission { id: string; title: string; detail: string; action: string; href: string }
@@ -16,6 +17,20 @@ const quotes = [
   "The exam does not reward the busiest aspirant. It rewards the most precise one.",
   "One clean 15-minute sprint today beats a perfect plan you never start.",
   "Your rank is built in the questions you refuse to leave unanswered.",
+  "आज का 15 मिनट कल का चयन तय कर सकता है।",
+  "सफलता का रास्ता वही है — एक सवाल, एक सुधार, एक दिन।",
+  "रैंक गिरता नहीं, तैयारी रुकती है। आज फिर शुरू करो।",
+  "जो छात्र कठिन सवाल से भागता है, वही उसे सबसे अधिक खो देता है।",
+  "Speed comes from calm. Accuracy comes from clarity.",
+  "Do not chase 100% today. Chase one fewer silly mistake.",
+  "The cutoff is not a wall. It is a number your preparation can move.",
+  "A topper is not born in the exam hall; the topper is built in revision.",
+  "Exam pressure is a signal. Breathe, read, eliminate, decide.",
+  "Consistency is the quiet weapon that defeats talent without discipline.",
+  "आज का छोटा अभ्यास, कल का बड़ा विश्वास बनाता है।",
+  "Your best attempt begins after your worst mock.",
+  "Read slowly. Eliminate faster. Decide with certainty.",
+  "Every wrong question is a map to your next 5 marks.",
 ];
 
 function Countdown({ date }: { date: string }) {
@@ -35,10 +50,24 @@ export default function Dashboard() {
   const targets = useQuery({ queryKey: ["user", "target-exams"], queryFn: () => apiGet<{ target_exams: TargetExam[] }>("/user/target-exams") });
   const missions = useQuery({ queryKey: ["user", "daily-missions"], queryFn: () => apiGet<{ missions: Mission[] }>("/user/daily-missions") });
   const attempts = useQuery({ queryKey: ["tests", "my-attempts"], queryFn: () => apiGet<TestAttemptOut[]>("/tests/my-attempts") });
-  const [quoteIndex, setQuoteIndex] = useState(0);
   const [selectorOpen, setSelectorOpen] = useState(false);
-  useEffect(() => { const id = window.setInterval(() => setQuoteIndex((i) => (i + 1) % quotes.length), 6000); return () => window.clearInterval(id); }, []);
-  const currentTargets = targets.data?.target_exams ?? [];
+  const [pinnedTargets, setPinnedTargets] = useState<TargetExam[]>(() => {
+    try { return JSON.parse(window.localStorage.getItem("kapaglobal-target-exams") || "[]") as TargetExam[]; } catch { return []; }
+  });
+  const [quoteIndex, setQuoteIndex] = useState(0);
+  const [quoteDirection, setQuoteDirection] = useState(1);
+  const { data: publicSettings } = usePublicSiteSettings();
+  const carouselQuotes = useMemo(() => [...quotes, ...(publicSettings?.motivational_quotes ?? [])], [publicSettings?.motivational_quotes]);
+  const activeQuote = carouselQuotes[quoteIndex % carouselQuotes.length] || quotes[0];
+  useEffect(() => { const id = window.setInterval(() => { setQuoteDirection(1); setQuoteIndex((i) => (i + 1) % carouselQuotes.length); }, 6000); return () => window.clearInterval(id); }, [carouselQuotes.length]);
+  useEffect(() => {
+    if (targets.data?.target_exams?.length) setPinnedTargets(targets.data.target_exams);
+  }, [targets.data?.target_exams]);
+  useEffect(() => {
+    if (!me || !targets.data || targets.data.target_exams.length || !pinnedTargets.length) return;
+    void apiPut("/user/target-exams", { target_exams: pinnedTargets }).then(() => targets.refetch()).catch(() => undefined);
+  }, [me, targets.data, pinnedTargets]);
+  const currentTargets = pinnedTargets;
   const settings = catalog.data?.settings ?? [];
   const latest = attempts.data ?? [];
   const avgAccuracy = latest.length ? latest.reduce((sum, item) => sum + item.accuracy, 0) / latest.length : 62;
@@ -52,14 +81,16 @@ export default function Dashboard() {
     { axis: "Cutoff Margin", you: 58, topper: 94 },
   ];
   const heat = useMemo(() => Array.from({ length: 140 }, (_, i) => ({ day: i, count: (i * 7 + i * i) % 7 })), []);
-  const addTarget = async (folder: { id: string; name: string }) => {
+  const toggleTarget = async (folder: { id: string; name: string }) => {
     const setting = settings.find((item) => item.exam_id === folder.id);
-    const next = [...currentTargets.filter((item) => item.exam_id !== folder.id), { exam_id: folder.id, exam_name: folder.name, exam_date: setting?.exam_date || "", category_target: "UR" }];
-    await apiPut("/user/target-exams", { target_exams: next });
-    await targets.refetch();
+    const exists = currentTargets.some((item) => item.exam_id === folder.id);
+    const next = exists ? currentTargets.filter((item) => item.exam_id !== folder.id) : [...currentTargets, { exam_id: folder.id, exam_name: folder.name, exam_date: setting?.exam_date || "", target_date: setting?.exam_date || "", category_target: "UR" }];
+    setPinnedTargets(next);
+    window.localStorage.setItem("kapaglobal-target-exams", JSON.stringify(next));
+    try { await apiPut("/user/target-exams", { target_exams: next }); await targets.refetch(); } catch { /* localStorage remains the fallback */ }
   };
   const shareQuote = async () => {
-    const text = quotes[quoteIndex];
+    const text = activeQuote;
     if (navigator.share) await navigator.share({ title: "KapaGlobal Exam Quote", text });
     else await navigator.clipboard.writeText(text);
   };
@@ -72,19 +103,27 @@ export default function Dashboard() {
           <div><p className="text-xs font-black uppercase tracking-[0.22em] text-sky-300">Personal Exam Command Center</p><h1 className="mt-2 font-heading text-3xl font-black sm:text-5xl">{greeting}, {me?.name || "Aspirant"}.</h1><p className="mt-2 text-sm text-sky-100">One precise strike at a time. Today is yours to own.</p></div>
           <div className="flex items-center gap-3"><span className="rounded-full bg-orange-500/20 px-4 py-2 text-sm font-black text-orange-300"><Flame className="mr-1 inline size-4"/>{me?.streak_count || 0}-day streak</span><button onClick={() => void shareQuote()} className="rounded-full border border-white/20 px-3 py-2 text-xs font-bold"><Share2 className="mr-1 inline size-3"/>Share Quote</button></div>
         </div>
-        <motion.div key={quoteIndex} initial={{ opacity: 0, x: 25 }} animate={{ opacity: 1, x: 0 }} className="mt-6 rounded-2xl border border-white/10 bg-white/5 p-4 text-lg font-semibold italic">“{quotes[quoteIndex]}”</motion.div>
+        <div className="mt-6 rounded-2xl border border-white/10 bg-white/5 p-4">
+          <motion.div key={quoteIndex} initial={{ opacity: 0, x: quoteDirection * 25 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="min-h-14 text-lg font-semibold italic">“{activeQuote}”</motion.div>
+          <div className="mt-3 flex items-center justify-between gap-3"><button onClick={() => { setQuoteDirection(-1); setQuoteIndex((i) => (i - 1 + carouselQuotes.length) % carouselQuotes.length); }} className="rounded-full border border-white/20 px-3 py-1"><ChevronLeft className="size-4"/></button><div className="flex gap-1">{carouselQuotes.slice(0, 15).map((_, i) => <button key={i} onClick={() => setQuoteIndex(i)} className={`size-1.5 rounded-full ${i === quoteIndex % carouselQuotes.length ? "bg-sky-300" : "bg-white/30"}`}/>)}</div><button onClick={() => { setQuoteDirection(1); setQuoteIndex((i) => (i + 1) % carouselQuotes.length); }} className="rounded-full border border-white/20 px-3 py-1"><ChevronRight className="size-4"/></button></div>
+        </div>
         <div className="mt-4 flex flex-wrap gap-3 text-xs"><span className="rounded-full bg-emerald-500/20 px-3 py-2 font-bold text-emerald-300"><span className="mr-2 inline-block size-2 animate-pulse rounded-full bg-emerald-400"/>1,284 aspirants practicing now</span><span className="rounded-full bg-rose-500/20 px-3 py-2 font-bold text-rose-200">Streak risk: complete 15 mins today to protect your rank</span></div>
       </motion.section>
 
       <section className="rounded-3xl border border-slate-200 bg-white p-5">
         <div className="flex items-center justify-between"><h2 className="font-heading text-xl">Pinned Target Exams</h2><button onClick={() => setSelectorOpen((open) => !open)} className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white">+ Pin Target Exams</button></div>
-        {selectorOpen && <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{(catalog.data?.folders ?? []).map((folder) => <button key={folder.id} onClick={() => void addTarget(folder)} className="flex items-center gap-2 rounded-xl border p-3 text-left text-sm font-bold hover:border-indigo-400">{folder.logo_url && <img src={folder.logo_url} alt="" className="size-8 rounded-full object-cover"/>}{folder.name}</button>)}</div>}
+        {selectorOpen && <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{(catalog.data?.folders ?? []).map((folder) => {
+          const selected = currentTargets.some((item) => item.exam_id === folder.id);
+          return <button key={folder.id} onClick={() => void toggleTarget(folder)} className={`flex items-center gap-2 rounded-xl border p-3 text-left text-sm font-bold ${selected ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200" : "hover:border-indigo-400"}`}>{folder.logo_url ? <img src={folder.logo_url} alt="" className="size-8 rounded-full object-cover"/> : <Target className="size-5 text-indigo-600"/>}<span className="flex-1">{folder.name}</span>{selected && <Check className="size-4 text-indigo-600"/>}</button>;
+        })}</div>}
         <div className="mt-4 grid gap-4 lg:grid-cols-2">{currentTargets.map((target) => {
           const setting = settings.find((item) => item.exam_id === target.exam_id);
-          const date = target.exam_date || setting?.exam_date || "";
+          const folder = catalog.data?.folders.find((item) => item.id === target.exam_id);
+          const date = target.target_date || target.exam_date || setting?.exam_date || "";
           const remaining = Math.max(0, 20 - latest.filter((item) => item.test_id.includes(target.exam_id)).length);
           return <motion.article key={target.exam_id} initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} className="rounded-3xl border border-slate-200 bg-gradient-to-br from-white to-sky-50 p-5">
-            <div className="flex items-center justify-between"><h3 className="font-heading text-xl">{target.exam_name}</h3><span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-black text-indigo-700">{probability}% selection probability</span></div>
+            <div className="flex items-center gap-3"><div className="flex size-12 items-center justify-center overflow-hidden rounded-full bg-indigo-100">{folder?.logo_url ? <img src={folder.logo_url} alt="" className="size-full object-cover"/> : <Target className="size-6 text-indigo-700"/>}</div><h3 className="flex-1 font-heading text-xl">{target.exam_name}</h3><span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-black text-indigo-700">{probability}% selection probability</span></div>
+            <label className="mt-3 block text-xs font-semibold text-slate-600">Official / personal target date<input type="date" value={date} onChange={(e) => { const next = currentTargets.map((item) => item.exam_id === target.exam_id ? { ...item, target_date: e.target.value } : item); setPinnedTargets(next); window.localStorage.setItem("kapaglobal-target-exams", JSON.stringify(next)); void apiPut("/user/target-exams",{target_exams:next}).catch(()=>undefined); }} className="mt-1 h-9 w-full rounded-lg border px-3"/></label>
             {date ? <Countdown date={date}/> : <p className="mt-3 rounded-xl bg-slate-100 p-3 text-sm text-slate-500">Official date pending</p>}
             <div className="mt-4"><div className="mb-1 flex justify-between text-xs"><span>Attempted vs remaining tests</span><b>{remaining} remaining</b></div><div className="h-3 rounded-full bg-slate-200"><div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400" style={{ width: `${Math.min(100, (20 - remaining)*5)}%` }}/></div></div>
             <p className="mt-3 text-sm font-semibold text-rose-700">{Math.max(0, Math.round(55 - avgAccuracy * .55))} marks needed to cross safe-zone cutoff.</p>

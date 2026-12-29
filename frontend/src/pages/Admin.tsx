@@ -1267,6 +1267,7 @@ function BrandFooterAppSyncStudio() {
       support_email: string;
       android_apk_url: string;
       play_store_url: string;
+      motivational_quotes: string[];
       apk_download_count: number;
     }>("/site-settings"),
   });
@@ -1278,6 +1279,7 @@ function BrandFooterAppSyncStudio() {
     support_email: string;
     android_apk_url: string;
     play_store_url: string;
+    motivational_quotes: string[];
     apk_download_count: number;
   } | null>(null);
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
@@ -1290,7 +1292,7 @@ function BrandFooterAppSyncStudio() {
     },
   });
   if (isLoading || !draft) return <PageLoader />;
-  const set = (key: keyof typeof draft, value: string) => setDraft({ ...draft, [key]: value });
+  const set = (key: keyof typeof draft, value: string | string[]) => setDraft({ ...draft, [key]: value });
   return (
     <div className="space-y-5" data-testid="brand-footer-app-sync">
       <div>
@@ -1306,6 +1308,7 @@ function BrandFooterAppSyncStudio() {
         <label className="space-y-1 text-sm font-semibold">Support email<Input value={draft.support_email} onChange={(e)=>set("support_email",e.target.value)} /></label>
         <label className="space-y-1 text-sm font-semibold">Android APK URL<Input value={draft.android_apk_url} onChange={(e)=>set("android_apk_url",e.target.value)} /></label>
         <label className="space-y-1 text-sm font-semibold md:col-span-2">Play Store URL<Input value={draft.play_store_url} onChange={(e)=>set("play_store_url",e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-semibold md:col-span-2">Motivational quotes JSON<Textarea value={JSON.stringify(draft.motivational_quotes ?? [], null, 2)} onChange={(e)=>{try{set("motivational_quotes", JSON.parse(e.target.value));}catch{}}} /></label>
       </div>
       <Button disabled={save.isPending} onClick={()=>save.mutate(draft)}>{save.isPending ? "Saving…" : "Save & Sync Web + Android"}</Button>
     </div>
