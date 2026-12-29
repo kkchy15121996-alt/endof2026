@@ -247,8 +247,8 @@ function DesktopNav() {
   const categories = mergedCategories.filter((category, index, all) =>
     all.findIndex((item) => item.name.trim().toLowerCase() === category.name.trim().toLowerCase()) === index);
   const firstPopulated = categories.find((category)=>[...(catalog?.folders ?? []),...FALLBACK_FOLDERS].some((folder)=>folder.category_id===category.id))?.id || categories[0]?.id || "";
-  const active = activeCategory || firstPopulated;
   const mergedFolders = [...(catalog?.folders ?? []), ...FALLBACK_FOLDERS.filter((fallback)=>!(catalog?.folders ?? []).some((item)=>item.id===fallback.id||item.name.toLowerCase()===fallback.name.toLowerCase()))];
+  const active = activeCategory && mergedFolders.some((folder)=>folder.category_id===activeCategory) ? activeCategory : firstPopulated;
   const folders = mergedFolders.filter((folder) => folder.category_id === active);
   const activeExamId = activeExam || folders[0]?.id || "";
   const subfolders = (catalog?.subfolders ?? []).filter((subfolder) => subfolder.exam_id === activeExamId);
