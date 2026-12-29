@@ -1,0 +1,41 @@
+"""Auth models — mirror in frontend/src/lib/types.ts (UserOut)."""
+
+from datetime import datetime
+
+from pydantic import BaseModel, EmailStr
+
+
+class UserCreate(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class ForgotPassword(BaseModel):
+    email: EmailStr
+
+
+class ResetPassword(BaseModel):
+    token: str
+    new_password: str
+
+
+class UserOut(BaseModel):
+    id: str
+    name: str
+    email: str
+    streak_count: int = 0
+    streak_last: str | None = None
+    xp: int = 0
+    role: str = "student"  # student | admin
+    created_at: datetime

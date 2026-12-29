@@ -1,0 +1,188 @@
+"""Cookie-session auth: pbkdf2 password hashing, session tokens, current-user dependency."""
+
+import hashlib
+import os
+import secrets
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import HTTPException, Request, Response
+
+from lib.dates import today_iso
+from lib.db import db
+
+COOKIE_NAME = "kr_session"
+SESSION_DAYS = 30
+_PBKDF2_ITERATIONS = 120_000
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), _PBKDF2_ITERATIONS)
+    return f"pbkdf2${_PBKDF2_ITERATIONS}${salt}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, iterations, salt, digest = stored.split("$")
+        calc = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(iterations))
+        return secrets.compare_digest(calc.hex(), digest)
+    except (ValueError, AttributeError):
+        return False
+
+
+async def create_session(user_id: str) -> str:
+    token = secrets.token_urlsafe(32)
+    await db.sessions.insert_one(
+        {"token": token, "user_id": user_id, "created_at": utcnow(),
+         "expires_at": utcnow() + timedelta(days=SESSION_DAYS)}
+    )
+    return token
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    # httpOnly cookie on our own origin — rides same-origin /api fetches, never stored in JS.
+    response.set_cookie(
+        COOKIE_NAME, token, httponly=True, samesite="lax",
+        max_age=SESSION_DAYS * 86400, path="/",
+    )
+
+
+async def destroy_session(token: str) -> None:
+    await db.sessions.delete_one({"token": token})
+
+
+async def current_user(request: Request) -> dict | None:
+    """The logged-in user document, or None."""
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return None
+    session = await db.sessions.find_one({"token": token})
+    if not session:
+        return None
+    expires = session.get("expires_at")
+    if expires and expires.replace(tzinfo=timezone.utc) < utcnow():
+        await db.sessions.delete_one({"token": token})
+        return None
+    return await db.users.find_one({"id": session["user_id"]})
+
+
+async def require_user(request: Request) -> dict:
+    user = await current_user(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="sign in to continue")
+    return user
+
+
+def admin_emails() -> set[str]:
+    return {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+
+def role_of(user: dict) -> str:
+    # Role derives from the configured admin list at request time — never from client input.
+    if user.get("email", "").lower() in admin_emails():
+        return "admin"
+    return "manager" if user.get("staff_role_id") else "student"
+
+
+async def require_admin(request: Request) -> dict:
+    user = await require_user(request)
+    role = role_of(user)
+    if role == "admin":
+        return user
+    if role != "manager":
+        raise HTTPException(status_code=403, detail="admin access only")
+
+    route = request.url.path
+    if route.endswith("/access"):
+        return user
+    if route.endswith("/invoice.pdf"):
+        module, action = "gst", "can_export_bills"
+    elif "/auth-config" in route or "/payments/settings" in route or "keys" in route:
+        module, action = "keys", "can_manage_keys"
+    elif request.method == "POST" and "/upload" in route:
+        module, action = "media", "can_create"
+    elif request.method == "POST" and "/shipping/" in route:
+        module, action = "shipping", "can_edit"
+    elif "/shipping-status" in route or "/cod-collected" in route:
+        module, action = "orders", "can_edit"
+    elif request.method == "POST" and ("/cover" in route or "/updates" in route or "/news-quiz" in route):
+        module, action = "current-affairs", "can_edit"
+    elif "/sync-guardian" in route or "/sync-sarkari" in route:
+        module, action = "exam-notifications", "can_edit"
+    else:
+        module = "overview"
+        for fragment, key in (
+            ("/customers", "customer-360"), ("/analytics", "analytics"), ("/gst-settings", "gst"),
+            ("/exam-eligibility", "exam-notifications"),
+            ("/notifications", "exam-notifications"),
+            ("/orders", "orders"), ("/payments", "payments"),
+            ("/shipping", "shipping"), ("/media", "media"),
+            ("/current-affairs", "current-affairs"), ("/questions", "tests"),
+            ("/tests", "tests"), ("/mains", "mains-material"),
+            ("/materials", "mains-material"), ("/boards", "exam-notifications"),
+            ("/board_posts", "exam-notifications"), ("/courses", "courses"),
+            ("/products", "store"), ("/site", "theme"), ("/pdf-import", "pdf-converter"),
+        ):
+            if fragment in route:
+                module = key
+                break
+        action = {"GET": "can_view", "POST": "can_create", "PUT": "can_edit", "PATCH": "can_edit", "DELETE": "can_delete"}.get(request.method, "can_view")
+
+    role_doc = await db.admin_roles.find_one({"id": user["staff_role_id"], "enabled": True})
+    permissions = (role_doc or {}).get("permissions", {})
+    if not permissions.get(module, {}).get(action, False):
+        raise HTTPException(status_code=403, detail="your staff role does not permit this action")
+    return user
+
+
+async def touch_activity(user: dict) -> dict:
+    """Advance the daily streak on any authenticated study action."""
+    today = today_iso()
+    last = user.get("streak_last")
+    if last == today:
+        return user
+    yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    streak = user.get("streak_count", 0) + 1 if last == yesterday else 1
+    await db.users.update_one(
+        {"id": user["id"]}, {"$set": {"streak_last": today, "streak_count": streak}}
+    )
+    user["streak_last"], user["streak_count"] = today, streak
+    return user
+
+
+async def add_xp(user: dict, amount: int) -> None:
+    await db.users.update_one({"id": user["id"]}, {"$inc": {"xp": amount}})
+
+
+async def seed_admin() -> None:
+    """Ensure every ADMIN_EMAILS account can sign in with ADMIN_PASSWORD.
+    The password is applied once per distinct ADMIN_PASSWORD value (tracked by a fingerprint),
+    so a password the owner later changes inside the app survives restarts, while changing
+    ADMIN_PASSWORD in the environment resets the admin login on the next start."""
+    import hashlib
+    import uuid
+    password = os.environ.get("ADMIN_PASSWORD", "")
+    if not password:
+        return
+    for email in admin_emails():
+        fingerprint = hashlib.sha256(f"{email}:{password}".encode()).hexdigest()
+        marker = await db.app_settings.find_one({"_id": f"admin_seed:{email}"})
+        user = await db.users.find_one({"email": email})
+        if user and marker and marker.get("fingerprint") == fingerprint:
+            continue  # this ADMIN_PASSWORD was already applied; keep any in-app change
+        if user:
+            await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(password)}})
+            await db.sessions.delete_many({"user_id": user["id"]})
+        else:
+            await db.users.insert_one({
+                "id": str(uuid.uuid4()), "name": "Admin", "email": email,
+                "password_hash": hash_password(password), "created_at": utcnow(),
+                "streak_count": 0, "streak_last": None, "xp": 0,
+            })
+        await db.app_settings.update_one(
+            {"_id": f"admin_seed:{email}"}, {"$set": {"fingerprint": fingerprint}}, upsert=True
+        )

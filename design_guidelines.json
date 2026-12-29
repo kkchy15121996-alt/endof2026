@@ -1,0 +1,315 @@
+{
+  "theme": "light",
+  "project_name": "KalamRobot UPSC AI Prep",
+  "design_concept": "SuperKalam's calm, aspirational, and disciplined academic UI (warm sky hues, editorial serif display headings, soft rounded-2xl cards, emerald/mint success accents) combined with ExamRobot's analytical pattern intelligence (Sherlock cognitive lens, trap-potential meters, 7-point rubric evaluation, AI examiner topic-to-MCQ generation, timed test question palette, and peer distribution histograms).",
+  "colors": {
+    "surfaces": [
+      {
+        "name": "page",
+        "kind": "solid",
+        "bg": "#F8FAFC",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569"
+      },
+      {
+        "name": "panel",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#64748B"
+      },
+      {
+        "name": "card_subtle",
+        "kind": "solid",
+        "bg": "#F1F5F9",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569"
+      },
+      {
+        "name": "sky_tint",
+        "kind": "solid",
+        "bg": "#E0F2FE",
+        "on_bg": "#0369A1",
+        "on_bg_muted": "#0284C7"
+      },
+      {
+        "name": "emerald_tint",
+        "kind": "solid",
+        "bg": "#ECFDF5",
+        "on_bg": "#047857",
+        "on_bg_muted": "#059669"
+      },
+      {
+        "name": "amber_tint",
+        "kind": "solid",
+        "bg": "#FEF3C7",
+        "on_bg": "#B45309",
+        "on_bg_muted": "#92400E"
+      },
+      {
+        "name": "rose_tint",
+        "kind": "solid",
+        "bg": "#FFE4E6",
+        "on_bg": "#BE123C",
+        "on_bg_muted": "#9F1239"
+      },
+      {
+        "name": "inverse",
+        "kind": "solid",
+        "bg": "#0F172A",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#CBD5E1"
+      },
+      {
+        "name": "hero",
+        "kind": "solid",
+        "bg": "#F0F9FF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#334155",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#BE123C",
+          "success": "#047857"
+        }
+      },
+      {
+        "name": "glass_nav",
+        "kind": "glass",
+        "contrast_against": "#F8FAFC",
+        "guarantee": "backdrop-blur-xl bg-white/85 border-b border-slate-200/80 shadow-xs",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569"
+      }
+    ],
+    "accent": "#0284C7",
+    "on_accent": "#FFFFFF",
+    "secondary_accent": "#10B981",
+    "on_secondary_accent": "#FFFFFF",
+    "brand_amber": "#F59E0B",
+    "brand_slate": "#1E293B"
+  },
+  "typography": {
+    "font_heading": "'Lora Variable', serif",
+    "font_body": "'DM Sans Variable', sans-serif",
+    "font_mono": "'JetBrains Mono Variable', monospace",
+    "scale_px": {
+      "display": 56,
+      "h1": 42,
+      "h2": 32,
+      "h3": 24,
+      "h4": 20,
+      "body": 16,
+      "caption": 14
+    },
+    "pairing_archetype": "The Old Money Tech & Academic Elegance (Literary Serif Headings + Geometric Clean Sans Body + Code/Stats Mono)",
+    "rules": {
+      "headings": "font-heading font-normal tracking-tight text-slate-900 leading-[1.15]",
+      "subheadings": "font-sans font-medium text-slate-600 leading-relaxed",
+      "labels": "font-sans text-xs uppercase tracking-[0.18em] font-semibold text-sky-700",
+      "data_points": "font-mono font-bold tracking-tight"
+    }
+  },
+  "entry_surfaces": {
+    "/": "editorial aspirational hero — SuperKalam style with Lora serif headline 'Your Journey to LBSNAA Starts Today', sky tint backdrop, live daily streak widget & AI mentor preview pill, followed by dual intelligence breakdown (Habit Discipline vs Pattern Intelligence)",
+    "/login": "split branded auth — left motivational Mussoorie/LBSNAA aesthetic panel with daily target preview, right clean card with email/phone OTP and Google SSO",
+    "/signup": "split branded auth — left milestone tracker showcase ('Day 1 of 365: Foundation'), right step-by-step aspirant registration form"
+  },
+  "navigation_and_header": {
+    "style": "crystal_glass",
+    "classes": "sticky top-0 z-50 backdrop-blur-xl bg-white/85 border-b border-slate-200/80 h-16 px-4 sm:px-8 flex items-center justify-between",
+    "logo": {
+      "text": "KalamRobot",
+      "badge": "UPSC AI 2026",
+      "tagline": "Discipline × Pattern Intelligence"
+    },
+    "links": [
+      {"label": "Dashboard", "href": "/dashboard", "test_id": "nav-link-dashboard"},
+      {"label": "Current Affairs", "href": "/current-affairs", "test_id": "nav-link-current-affairs"},
+      {"label": "PYQ Practice", "href": "/pyq-practice", "test_id": "nav-link-pyq"},
+      {"label": "Test Series", "href": "/test-series", "test_id": "nav-link-tests"},
+      {"label": "Mains Evaluator", "href": "/mains-evaluator", "test_id": "nav-link-mains"},
+      {"label": "AI Examiner", "href": "/ai-examiner", "test_id": "nav-link-examiner"},
+      {"label": "AI Mentor", "href": "/ai-mentor", "test_id": "nav-link-mentor"}
+    ],
+    "user_pill": {
+      "streak": "18 Days 🔥",
+      "xp": "1,420 XP",
+      "avatar": "IAS Aspirant"
+    }
+  },
+  "layouts_and_grids": {
+    "dashboard_grid": "grid grid-cols-1 lg:grid-cols-12 gap-6",
+    "pyq_grid": "grid grid-cols-1 lg:grid-cols-12 gap-8 items-start",
+    "mains_grid": "grid grid-cols-1 lg:grid-cols-12 gap-8",
+    "test_grid": "grid grid-cols-1 lg:grid-cols-12 gap-6",
+    "card_style": "bg-white rounded-2xl border border-slate-200/90 p-6 sm:p-8 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] hover:shadow-[0_8px_24px_-8px_rgba(15,23,42,0.1)] transition-all duration-200"
+  },
+  "pages_specification": [
+    {
+      "route": "/",
+      "title": "Landing Page (SuperKalam Inspired)",
+      "sections": [
+        "Hero with serif title 'Your Journey to LBSNAA Starts Today', sky gradient background, CTA 'Start Free AI Diagnostic Test', badge 'Trusted by 45,000+ CSE Aspirants'",
+        "Live Aspirant Command Showcase: Interactive preview of SuperKalam Mentor Chat and ExamRobot Sherlock Pattern Engine",
+        "Feature Trio Bento: Daily Targets (Habit Loop), 60-Second Mains Evaluation (7-Point Rubric), AI Examiner Topic-to-MCQ",
+        "Topper & Aspirant Testimonials with verifiable AIR ranks and optional photo cards",
+        "Interactive Syllabus Coverage Heatmap Preview",
+        "Full Footer with UPSC GS Paper guides, PYQ archive links, and disclaimer"
+      ]
+    },
+    {
+      "route": "/login",
+      "title": "Auth (Login & Signup)",
+      "features": ["Email/Password, Phone OTP Mock, Google SSO Mock", "Pre-fill demo account button for 1-click test evaluation", "LBSNAA quote pill: 'Sheelam Param Bhushanam'"]
+    },
+    {
+      "route": "/dashboard",
+      "title": "Aspirant Command Dashboard",
+      "features": [
+        "Personalized Greeting with Daily Target Countdown (e.g. 'Prelims 2026: 142 Days Left')",
+        "Daily Habit Checklist: (1) Hindu Editorial MCQ, (2) 15 Modern History PYQs, (3) 1 GS-2 Mains Answer",
+        "Weekly Study Momentum Chart (Recharts Area/Bar with hours + accuracy %)",
+        "Subject Mastery Radar & Knowledge Gaps (Polity 82%, Economy 64%, Environment 45% - High Trap Area)",
+        "Quick Action Cards: 'Resume GS-1 Prelims Mock 04', 'Ask Mentor: Budget 2026 Key Takeaways'"
+      ]
+    },
+    {
+      "route": "/current-affairs",
+      "title": "Priority-Filtered Daily News & MCQs",
+      "features": [
+        "Date picker & GS Paper Tags (GS-1, GS-2, GS-3, GS-4, Prelims Pointer)",
+        "Priority Badges: 'High UPSC Yield' (Red pill), 'Concept Booster' (Sky pill), 'Mains Case Study' (Emerald pill)",
+        "Side-by-side or collapsible Reader: Editorial summary, static syllabus link (e.g. Art. 356, Ramsar sites), key quotes for Mains",
+        "Instant Linked MCQ with 'Check Answer' & detailed examiner note on why option B is a common trap"
+      ]
+    },
+    {
+      "route": "/pyq-practice",
+      "title": "PYQ Practice Arena (ExamRobot Style)",
+      "features": [
+        "Filter by Year (2014-2025), Subject (Polity, History, Geo, Eco, S&T, Env), Difficulty, and Trap Level",
+        "Single Question Mode: Bold UPSC-formatted stem, A/B/C/D option pills with custom radio styling",
+        "Interactive Verdict State: Correct (Green glow) / Incorrect (Rose alert)",
+        "Sherlock Cognitive Breakdown: Detailed explanation, NCERT citation, elimination technique guide",
+        "Community Distribution Bars: '42% chose A, 38% chose C (The Trap Option), 15% chose B (Correct)'",
+        "Question Palette Navigator (Top/Side progress dots with answered, flagged, skipped)"
+      ]
+    },
+    {
+      "route": "/test-series",
+      "title": "Prelims Test Series Catalog",
+      "features": [
+        "Full Length Mocks, Subject-wise Sectionals, CSAT Mocks, and Previous Year Simulator Papers",
+        "Metadata tags: 100 Questions, 200 Marks, Negative Marking (-0.66), Live Leaderboard Active",
+        "Action: 'Start Timed Test', 'View Past Diagnostic Report', 'Review Solutions'"
+      ]
+    },
+    {
+      "route": "/test-taking/:testId",
+      "title": "Timed UPSC Test Arena",
+      "features": [
+        "Fixed Top Bar: Real-time Countdown Timer (2h:00m), Question Counter (Question 24 of 100), Mark for Review button, Submit Test Modal",
+        "Question Main Stage: High-legibility text with multi-statement matching (1 only, 1 and 2, None, All three)",
+        "Right Sticky Palette: 100-cell grid with 4 clear color states (Answered=Emerald, Marked=Amber, Unanswered=Slate, Current=Sky)",
+        "Instant Result & Comprehensive Diagnostic Screen with Subject Cutoff Comparison, Accuracy Rate, Time-per-question analysis"
+      ]
+    },
+    {
+      "route": "/mains-evaluator",
+      "title": "AI Mains Answer Evaluator (7-Point Rubric)",
+      "features": [
+        "Sample Questions Loader (e.g. 'Examine the role of Finance Commission in fiscal federalism')",
+        "Dual Input Mode: Type answer directly OR upload handwritten photo (simulated OCR)",
+        "60-Second AI Evaluation Engine with animated scanner phase",
+        "Score Card: Projected Band (e.g. 6.5 / 10 - 'Interview Level')",
+        "7 Rubric Progress Bars: (1) Hook & Intro (8/10), (2) Core Thesis & Direct Answer (6/10), (3) Institutional & Constitutional Backing (7/10), (4) Current Affairs & Case Examples (5/10), (5) Structural Flow & Headings (8/10), (6) Language & Tone (7/10), (7) Forward-looking Conclusion (6/10)",
+        "Upgrade Action Plan with High Impact & Medium Impact recommendations (e.g. 'Add 15th FC devolution formula diagram')"
+      ]
+    },
+    {
+      "route": "/ai-examiner",
+      "title": "AI Question Creator / Examiner",
+      "features": [
+        "Topic Input Bar: e.g. 'Monetary Policy Committee Inflation Targeting' or paste text from Hindu editorial",
+        "Examiner Persona Selector: 'Tough Statement Combinations (2023-2024 style)', 'Assertion-Reasoning', 'Elimination Resistant'",
+        "Generated Question Card: Formatted standard UPSC layout with timer, instant attempt, and AI Trap Analysis explaining how the false option was crafted"
+      ]
+    },
+    {
+      "route": "/ai-mentor",
+      "title": "SuperKalam AI Mentor Chat",
+      "features": [
+        "Conversational AI Mentor specialized strictly in UPSC syllabus, notes summarization, timetable calibration, and emotional burnout support",
+        "Quick Prompt Chips: 'Create 30-day revision strategy for Polity', 'Explain Kesavananda Bharati basic structure doctrine in 4 bullets', 'Analyze my weak spots this week'",
+        "Rich Chat Bubbles: Markdown support, formula boxes, NCERT chapter references, and 'Add to Daily Target' button inside message"
+      ]
+    }
+  ],
+  "visual_enhancers": {
+    "subtle_textures": "Delicate slate dot matrix in hero background, rounded pill badges with 1px border",
+    "badge_variants": {
+      "lbsnaa": "bg-sky-50 text-sky-800 border-sky-200 font-medium px-3 py-1 rounded-full text-xs flex items-center gap-1.5",
+      "high_yield": "bg-rose-50 text-rose-800 border-rose-200 font-medium px-3 py-1 rounded-full text-xs flex items-center gap-1.5",
+      "ai_verified": "bg-emerald-50 text-emerald-800 border-emerald-200 font-medium px-3 py-1 rounded-full text-xs flex items-center gap-1.5"
+    }
+  },
+  "media": {
+    "image_urls": [
+      {
+        "category": "hero_and_academic_life",
+        "description": "Indian student reading in peaceful library atmosphere",
+        "url": "https://images.pexels.com/photos/16504588/pexels-photo-16504588.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+      },
+      {
+        "category": "study_library_background",
+        "description": "Student researching through bookshelves",
+        "url": "https://images.pexels.com/photos/32662455/pexels-photo-32662455.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+      },
+      {
+        "category": "aspirational_lbsnaa_mussoorie",
+        "description": "Scenic Mussoorie hillside architecture reminiscent of LBSNAA academy",
+        "url": "https://images.pexels.com/photos/40047423/pexels-photo-40047423.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+      },
+      {
+        "category": "study_outdoors",
+        "description": "Aspirant with stacked reference books preparing notes",
+        "url": "https://images.unsplash.com/photo-1656266724105-302774929dfd?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1Nzl8MHwxfHNlYXJjaHwzfHxpbmRpYW4lMjBzdHVkZW50JTIwc3R1ZHlpbmclMjBsaWJyYXJ5JTIwYm9va3N8ZW58MHx8fHwxNzk4MjY0OTc1fDA&ixlib=rb-4.1.0&q=85"
+      }
+    ]
+  },
+  "motion": {
+    "strategy": "Subtle, purposeful transitions with micro-interactions for test feedback and evaluation score reveals",
+    "animations": {
+      "card_hover": "hover:-translate-y-0.5 hover:shadow-md transition-all duration-200",
+      "score_reveal": "animate-in fade-in slide-in-from-bottom-2 duration-400",
+      "verdict_bounce": "transition-transform duration-150 active:scale-98"
+    }
+  },
+  "accessibility": {
+    "target_standard": "WCAG AA / APCA compliant",
+    "minimum_contrast_ratio": "4.5:1 for body and data text, 3:1 for large display headlines",
+    "focus_states": "focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 outline-none",
+    "screen_reader_labels": "All timer badges, option buttons, and quiz palettes must feature explicit aria-label and data-testid attributes."
+  },
+  "test_attributes_convention": {
+    "rule": "Every interactive button, tab, quiz option, evaluation trigger, and input MUST contain kebab-case data-testid attributes",
+    "examples": [
+      "data-testid=\"hero-cta-start-test\"",
+      "data-testid=\"pyq-option-a\"",
+      "data-testid=\"pyq-submit-button\"",
+      "data-testid=\"mains-evaluate-button\"",
+      "data-testid=\"ai-examiner-generate-btn\"",
+      "data-testid=\"mentor-send-message-btn\"",
+      "data-testid=\"test-palette-item-12\""
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Follow the SuperKalam calm, light aesthetic: warm sky tint (#F0F9FF/#E0F2FE), pristine white cards with soft slate borders (#E2E8F0), emerald green badges for positive progress, and rich serif typography for headings (Lora Variable).",
+    "Ensure all 10 required routes are fully implemented with real, rich seed data (Polity, History, Economics, Current Affairs, GS Mains questions, 7-point rubric breakdowns, peer accuracy stats).",
+    "Do NOT use pure #000000 or harsh neon gradients. Rely on generous padding (p-6, p-8), clear visual hierarchy, and tactile feedback.",
+    "For the timed test taking screen, ensure the question palette sticky sidebar allows jumping to any question, flags review state, and reflects live answered status with distinct colors.",
+    "For the Mains evaluator, show the 7-bar rubric (Hook, Thesis, Institutional Angle, Current Affairs, Structure, Language, Conclusion) with clear /10 scores and actionable High/Medium upgrade bullets.",
+    "Import fonts in index.css using '@import \"@fontsource-variable/lora\";' and '@import \"@fontsource-variable/dm-sans\";' and '@import \"@fontsource-variable/jetbrains-mono\";'. Set --font-heading to 'Lora Variable', serif and --font-sans to 'DM Sans Variable', sans-serif.",
+    "Add toast notifications via sonner for test submissions, target completions, and bookmark actions."
+  ]
+}

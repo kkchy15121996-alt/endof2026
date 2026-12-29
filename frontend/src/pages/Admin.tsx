@@ -1,0 +1,1247 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Navigate } from "react-router-dom";
+import { toast } from "sonner";
+import { ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+import { ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
+import type { AdminOverview, BrandHeaderConfig, MediaFile, PdfDraft, PdfDraftQuestion, SiteSettings, TestSeriesOut, TestUiConfig } from "@/lib/types";
+import { useMe } from "@/hooks/useMe";
+import { PaymentStatus } from "@/components/PaymentStatus";
+import { Logo, PageLoader } from "@/components/AppShell";
+import CrudSection from "@/components/CrudSection";
+import type { Field } from "@/components/CrudSection";
+import { MediaView, UploadButton, kindFromType } from "@/components/Media";
+import { BOARD_FIELDS, COURSE_FIELDS, BlocksEditor, BrandThemeEditor, DuplicateBoardButton, LiveUpdatesButton, postFields } from "@/components/AdminExtras";
+import type { Board } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChangePasswordForm } from "@/components/ChangePasswordDialog";
+import { PaymentSettingsPanel } from "@/components/admin/PaymentSettings";
+import { ShippingSettingsPanel } from "@/components/admin/ShippingSettings";
+import { OrdersAdmin } from "@/components/admin/OrdersAdmin";
+import { BusinessAnalytics, Customer360, GstInvoiceStudio, StaffRolesManager } from "@/components/admin/EnterpriseAdmin";
+import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
+import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
+
+const PRODUCT_FIELDS: Field[] = [
+  { key: "title", label: "Title", type: "text", required: true },
+  { key: "subtitle", label: "Subtitle", type: "text" },
+  { key: "kind", label: "Type", type: "select", choices: ["book", "notes", "kit"] },
+  { key: "description", label: "Description", type: "textarea" },
+  { key: "price", label: "Price (₹)", type: "number" },
+  { key: "mrp", label: "MRP / strike-through price (₹)", type: "number" },
+  { key: "weight_grams", label: "Weight (grams, for per-500 g delivery charges)", type: "number" },
+  { key: "image_url", label: "Image", type: "file" },
+  { key: "published", label: "Published", type: "bool" },
+];
+
+const SUBJECTS = ["Polity", "History", "Geography", "Economy", "Environment", "Science & Technology", "CSAT", "General", "Mixed"];
+const TEST_SUBJECTS = [
+  "Polity", "History", "Geography", "Economy", "Science & Technology", "Environment",
+  "Quantitative Aptitude", "Reasoning", "English", "Current Affairs", "General Awareness",
+  "State Special", "Banking Awareness", "Data Interpretation", "General Science", "Static GK",
+  "Defence GK", "General", "Mixed",
+];
+const card = "rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]";
+
+const CA_FIELDS: Field[] = [
+  { key: "title", label: "Title", type: "text", required: true },
+  { key: "date", label: "Date (YYYY-MM-DD)", type: "text", required: true },
+  { key: "category", label: "Category (GS-1/2/3/4, Prelims Pointer)", type: "text", required: true },
+  { key: "priority", label: "Priority", type: "select", choices: ["must_read", "important", "useful", "low"] },
+  { key: "section", label: "News section", type: "select", choices: ["National", "International", "Economy", "Polity & Governance", "Environment", "Science & Tech", "Sports & Awards", "Editorial"] },
+  { key: "is_live", label: "LIVE story (blinking red tag on the news desk)", type: "bool" },
+  { key: "summary", label: "Summary", type: "textarea", required: true },
+  { key: "body", label: "Full article (blank line = new paragraph)", type: "textarea", required: true },
+  { key: "key_points", label: "Key points", type: "lines" },
+  { key: "gs_tags", label: "GS tags", type: "lines" },
+  { key: "source", label: "Source", type: "text" },
+  { key: "media", label: "Images / video / audio", type: "media" },
+];
+const Q_FIELDS: Field[] = [
+  { key: "kind", label: "Type", type: "select", choices: ["pyq", "ca", "ai"] },
+  { key: "question_text", label: "Question", type: "textarea", required: true },
+  { key: "options", label: "Options", type: "options" },
+  { key: "answer_key", label: "Correct option", type: "select", choices: ["A", "B", "C", "D"] },
+  { key: "explanation", label: "Explanation", type: "textarea", required: true },
+  { key: "trap_note", label: "Trap note (examiner's lens)", type: "textarea" },
+  { key: "subject", label: "Subject", type: "select", choices: TEST_SUBJECTS },
+  { key: "topic", label: "Topic", type: "text" },
+  { key: "difficulty", label: "Difficulty", type: "select", choices: ["easy", "medium", "hard"] },
+  { key: "year", label: "Year", type: "number" },
+  { key: "exam", label: "Exam label (e.g. UPSC Prelims 2024)", type: "text" },
+  { key: "source", label: "Source / book reference", type: "text" },
+  { key: "ca_id", label: "Linked current-affair id (optional)", type: "text" },
+  { key: "image_url", label: "Question image / diagram", type: "file" },
+];
+const TEST_FIELDS: Field[] = [
+  { key: "title", label: "Title", type: "text", required: true },
+  { key: "description", label: "Description", type: "textarea" },
+  { key: "subject", label: "Subject", type: "select", choices: TEST_SUBJECTS },
+  { key: "exam_category", label: "Exam category", type: "select", choices: ["UPSC CSE (IAS/IPS)", "State PCS (RAS/UPPSC/BPSC/MPPSC)", "SSC (CGL/CHSL/CPO)", "Banking (IBPS/SBI/RBI)", "Defence (CDS/NDA/AFCAT)", "Railways (RRB NTPC/Group D)"] },
+  { key: "kind", label: "Type", type: "select", choices: ["full", "sectional", "pyq", "current_affairs"] },
+  { key: "difficulty", label: "Difficulty", type: "select", choices: ["easy", "medium", "hard"] },
+  { key: "duration_mins", label: "Duration (minutes)", type: "number" },
+  { key: "marks_per_q", label: "Marks per question", type: "number" },
+  { key: "negative", label: "Negative per wrong", type: "number" },
+  { key: "question_ids", label: "Question ids (one per line — copy from Questions tab)", type: "ids" },
+];
+const MAINS_FIELDS: Field[] = [
+  { key: "date", label: "Date (YYYY-MM-DD)", type: "text", required: true },
+  { key: "paper", label: "Paper", type: "select", choices: ["GS-1", "GS-2", "GS-3", "GS-4", "Essay"] },
+  { key: "subject", label: "Subject", type: "text" },
+  { key: "topic", label: "Topic", type: "text" },
+  { key: "directive", label: "Directive (Examine, Discuss…)", type: "text" },
+  { key: "question_text", label: "Question", type: "textarea", required: true },
+  { key: "marks", label: "Marks", type: "number" },
+  { key: "word_limit", label: "Word limit", type: "number" },
+];
+const MAT_FIELDS: Field[] = [
+  { key: "title", label: "Title", type: "text", required: true },
+  { key: "kind", label: "Type", type: "select", choices: ["video", "audio", "pdf", "image", "article"] },
+  { key: "subject", label: "Subject", type: "select", choices: SUBJECTS },
+  { key: "description", label: "Short description", type: "textarea" },
+  { key: "url", label: "File (upload) or YouTube / external link", type: "file" },
+  { key: "thumbnail_url", label: "Thumbnail image", type: "file" },
+  { key: "body", label: "Notes / article text", type: "textarea" },
+];
+
+function CoverButton({ id, hasImage }: { id: string; hasImage: boolean }) {
+  const { data: me } = useMe();
+  const { data: access } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "manager" });
+  const qc = useQueryClient();
+  const gen = useMutation({
+    mutationFn: () => apiPost<{ url: string }>(`/admin/current-affairs/${id}/cover`),
+    onSuccess: () => { toast.success("AI cover added to the story"); qc.invalidateQueries(); },
+    onError: (err) => toast.error((err instanceof ApiError && (err.body as { detail?: string } | null)?.detail) || "Cover generation failed"),
+  });
+  if (me?.role === "manager" && !access?.permissions?.["current-affairs"]?.can_edit) return null;
+  return (
+    <button data-testid={`admin-ai-cover-${id}`} disabled={gen.isPending} onClick={() => gen.mutate()}
+      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${hasImage ? "text-slate-500 hover:bg-slate-100" : "bg-violet-50 text-violet-700 hover:bg-violet-100"}`}>
+      {gen.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />} {gen.isPending ? "Painting…" : hasImage ? "New AI cover" : "AI cover"}
+    </button>
+  );
+}
+
+function QuizRegenerate() {
+  const { data: me } = useMe();
+  const { data: access } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "manager" });
+  const qc = useQueryClient();
+  const regen = useMutation({
+    mutationFn: () => apiPost<{ test_id: string }>("/admin/news-quiz/regenerate"),
+    onSuccess: () => { toast.success("Today's News Quiz rebuilt from the latest stories"); qc.invalidateQueries(); },
+    onError: () => toast.error("Could not rebuild the quiz"),
+  });
+  if (me?.role === "manager" && !access?.permissions?.["current-affairs"]?.can_edit) return null;
+  return (
+    <Button data-testid="admin-regenerate-quiz" variant="outline" className="rounded-full" disabled={regen.isPending} onClick={() => regen.mutate()}>
+      {regen.isPending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Rebuild today's News Quiz
+    </Button>
+  );
+}
+
+function Overview() {
+  const { data } = useQuery({ queryKey: ["admin", "overview"], queryFn: () => apiGet<AdminOverview>("/admin/overview") });
+  if (!data) return <PageLoader label="Crunching platform stats" />;
+  const tiles = [
+    ["Students", data.users], ["New this week", data.new_users_7d], ["MCQ attempts", data.attempts],
+    ["Tests taken", data.tests_taken], ["Mains evaluated", data.mains_answers],
+    ...Object.entries(data.content).map(([k, v]) => [k.replace("_", " "), v] as [string, number]),
+  ] as [string, number][];
+  return (
+    <div className="space-y-6" data-testid="admin-overview">
+      <div className="flex justify-end"><QuizRegenerate /></div>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+        {tiles.map(([label, v]) => (
+          <div key={label} className={card} data-testid={`admin-stat-${label.replace(/\s+/g, "-").toLowerCase()}`}>
+            <p className="font-mono text-3xl font-bold text-sky-700">{v}</p>
+            <p className="mt-1 text-xs capitalize text-slate-500">{label}</p>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className={card}>
+          <h3 className="font-heading text-xl">Signups — last 14 days</h3>
+          <div className="mt-4 h-56">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.signups}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#64748B" }} axisLine={false} tickLine={false} />
+                <Tooltip /><Bar dataKey="value" name="Signups" fill="#0284C7" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+        <div className={card}>
+          <h3 className="font-heading text-xl">Most-missed questions</h3>
+          <div className="mt-4 space-y-3">
+            {data.most_missed.map((b, i) => (
+              <div key={i} className="text-sm">
+                <p className="truncate text-slate-700">{b.label}</p>
+                <p className="font-mono text-xs text-rose-600">{b.accuracy}% correct · {b.attempted} attempts</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SiteEditor() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [s, setS] = useState<SiteSettings | null>(null);
+  useEffect(() => { if (data && !s) setS(data); }, [data, s]);
+  const save = useMutation({
+    mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site", body),
+    onSuccess: () => { toast.success("Landing page updated"); qc.invalidateQueries({ queryKey: ["site"] }); },
+    onError: () => toast.error("Could not save site settings"),
+  });
+  if (!s) return <PageLoader />;
+  const set = <K extends keyof SiteSettings>(k: K, v: SiteSettings[K]) => setS({ ...s, [k]: v });
+  return (
+    <div className="space-y-6" data-testid="admin-site-editor">
+      <BrandThemeEditor s={s} set={set} />
+      <BlocksEditor blocks={s.blocks} onChange={(b) => set("blocks", b)} />
+      <div className={card + " space-y-4"}>
+        <h3 className="font-heading text-xl">Hero section</h3>
+        <Input data-testid="site-hero-title" value={s.hero_title} onChange={(e) => set("hero_title", e.target.value)} />
+        <Textarea data-testid="site-hero-subtitle" value={s.hero_subtitle} onChange={(e) => set("hero_subtitle", e.target.value)} />
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <Input data-testid="site-hero-badge" placeholder="Badge" value={s.hero_badge} onChange={(e) => set("hero_badge", e.target.value)} />
+          <Input data-testid="site-cta-label" placeholder="CTA label" value={s.cta_label} onChange={(e) => set("cta_label", e.target.value)} />
+          <Input data-testid="site-announcement" placeholder="Announcement bar (optional)" value={s.announcement} onChange={(e) => set("announcement", e.target.value)} />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Input data-testid="site-hero-image" className="flex-1" value={s.hero_image_url} onChange={(e) => set("hero_image_url", e.target.value)} />
+          <UploadButton testid="site-hero-image-upload" accept="image/*" label="Upload hero image" onUploaded={(f) => set("hero_image_url", f.url)} />
+        </div>
+        {s.hero_image_url && <img src={s.hero_image_url} alt="hero preview" className="h-40 rounded-xl object-cover" />}
+      </div>
+
+      <div className={card + " space-y-3"}>
+        <div className="flex items-center justify-between"><h3 className="font-heading text-xl">Banners (carousel)</h3>
+          <Button size="sm" variant="outline" data-testid="site-add-banner" onClick={() => set("banners", [...s.banners, { title: "New banner", subtitle: "", image_url: "", link: "" }])}><Plus className="size-4" /> Banner</Button></div>
+        {s.banners.map((b, i) => (
+          <div key={i} className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 p-3 md:grid-cols-12" data-testid={`site-banner-${i}`}>
+            <Input className="md:col-span-3" placeholder="Title" value={b.title} onChange={(e) => set("banners", s.banners.map((x, j) => j === i ? { ...x, title: e.target.value } : x))} />
+            <Input className="md:col-span-4" placeholder="Subtitle" value={b.subtitle} onChange={(e) => set("banners", s.banners.map((x, j) => j === i ? { ...x, subtitle: e.target.value } : x))} />
+            <Input className="md:col-span-2" placeholder="Link (/test-series)" value={b.link} onChange={(e) => set("banners", s.banners.map((x, j) => j === i ? { ...x, link: e.target.value } : x))} />
+            <div className="flex items-center gap-2 md:col-span-3">
+              <UploadButton accept="image/*" label={b.image_url ? "Replace" : "Image"} onUploaded={(f) => set("banners", s.banners.map((x, j) => j === i ? { ...x, image_url: f.url } : x))} />
+              <button onClick={() => set("banners", s.banners.filter((_, j) => j !== i))} className="text-rose-500"><Trash2 className="size-4" /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className={card + " space-y-3"}>
+        <div className="flex items-center justify-between"><h3 className="font-heading text-xl">Stats strip & testimonials</h3>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => set("stats", [...s.stats, { value: "0", label: "label" }])}><Plus className="size-4" /> Stat</Button>
+            <Button size="sm" variant="outline" onClick={() => set("testimonials", [...s.testimonials, { name: "Name", air: "", quote: "" }])}><Plus className="size-4" /> Testimonial</Button>
+          </div></div>
+        {s.stats.map((st, i) => (
+          <div key={`st${i}`} className="flex gap-2">
+            <Input className="w-32" value={st.value} onChange={(e) => set("stats", s.stats.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} />
+            <Input value={st.label} onChange={(e) => set("stats", s.stats.map((x, j) => j === i ? { ...x, label: e.target.value } : x))} />
+            <button onClick={() => set("stats", s.stats.filter((_, j) => j !== i))} className="text-rose-500"><X className="size-4" /></button>
+          </div>
+        ))}
+        {s.testimonials.map((t, i) => (
+          <div key={`t${i}`} className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 p-3 md:grid-cols-12">
+            <Input className="md:col-span-2" value={t.name} onChange={(e) => set("testimonials", s.testimonials.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+            <Input className="md:col-span-3" placeholder="AIR / tagline" value={t.air} onChange={(e) => set("testimonials", s.testimonials.map((x, j) => j === i ? { ...x, air: e.target.value } : x))} />
+            <Input className="md:col-span-6" placeholder="Quote" value={t.quote} onChange={(e) => set("testimonials", s.testimonials.map((x, j) => j === i ? { ...x, quote: e.target.value } : x))} />
+            <button onClick={() => set("testimonials", s.testimonials.filter((_, j) => j !== i))} className="text-rose-500 md:col-span-1"><X className="size-4" /></button>
+          </div>
+        ))}
+      </div>
+      <Button data-testid="site-save-button" size="lg" className="w-full rounded-full bg-emerald-600 hover:bg-emerald-700" disabled={save.isPending} onClick={() => save.mutate(s)}>
+        {save.isPending ? "Saving…" : "Publish landing page"}
+      </Button>
+    </div>
+  );
+}
+
+function PdfImporter() {
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState<PdfDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [meta, setMeta] = useState({ title: "", subject: "Mixed", exam_category: "UPSC CSE (IAS/IPS)", difficulty: "medium", duration_mins: 30, marks_per_q: 2, negative: 0.66 });
+
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    setDraft(null);
+    try {
+      const d = await apiUpload<PdfDraft>("/admin/pdf-import", f);
+      setDraft(d);
+      setMeta((m) => ({ ...m, title: m.title || f.name.replace(/\.pdf$/i, ""), duration_mins: Math.max(10, Math.round(d.questions.length * 1.2)) }));
+      toast.success(`${d.questions.length} questions extracted — review below`);
+    } catch (err) {
+      toast.error((err instanceof ApiError && (err.body as { detail?: string } | null)?.detail) || "PDF import failed");
+    } finally { setBusy(false); }
+  };
+
+  const save = useMutation({
+    mutationFn: () => apiPost("/admin/pdf-import/save", { ...meta, questions: draft!.questions }),
+    onSuccess: () => { toast.success("Test published to Test Series"); setDraft(null); qc.invalidateQueries(); },
+    onError: () => toast.error("Could not save the test"),
+  });
+
+  const upd = (i: number, patch: Partial<PdfDraftQuestion>) =>
+    setDraft((d) => d && { ...d, questions: d.questions.map((q, j) => (j === i ? { ...q, ...patch } : q)) });
+
+  return (
+    <div className="space-y-6" data-testid="admin-pdf-importer">
+      <div className={card + " text-center"}>
+        <FileUp className="mx-auto size-10 text-sky-500" />
+        <h3 className="mt-3 font-heading text-2xl">PDF → Test converter</h3>
+        <p className="mx-auto mt-1 max-w-lg text-sm text-slate-500">Upload a question paper or notes — text PDF, scanned PDF, or a phone photo (jpg/png, ≤20 MB). AI reads it (OCR for scans) and extracts MCQs with answers & explanations — review, edit, then publish as a timed test.</p>
+        <label className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-full bg-sky-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-sky-700">
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <FileUp className="size-4" />} {busy ? "Reading PDF with AI (up to a minute)…" : "Choose PDF or photo"}
+          <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" className="hidden" data-testid="pdf-import-input" disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} />
+        </label>
+      </div>
+      {draft && (
+        <>
+          <div className={card + " grid grid-cols-1 gap-3 md:grid-cols-4"}>
+            <Input data-testid="pdf-test-title" className="md:col-span-2" placeholder="Test title" value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} />
+            <select className="h-9 rounded-lg border border-slate-200 px-2 text-sm" value={meta.subject} onChange={(e) => setMeta({ ...meta, subject: e.target.value })}>{TEST_SUBJECTS.map((x) => <option key={x}>{x}</option>)}</select>
+            <select className="h-9 rounded-lg border border-slate-200 px-2 text-sm" value={meta.exam_category} onChange={(e) => setMeta({ ...meta, exam_category: e.target.value })}>{["UPSC CSE (IAS/IPS)", "State PCS (RAS/UPPSC/BPSC/MPPSC)", "SSC (CGL/CHSL/CPO)", "Banking (IBPS/SBI/RBI)", "Defence (CDS/NDA/AFCAT)", "Railways (RRB NTPC/Group D)"].map((x) => <option key={x}>{x}</option>)}</select>
+            <Input type="number" title="Minutes" value={meta.duration_mins} onChange={(e) => setMeta({ ...meta, duration_mins: Number(e.target.value) })} />
+            <select className="h-9 rounded-lg border border-slate-200 px-2 text-sm" value={meta.difficulty} onChange={(e) => setMeta({ ...meta, difficulty: e.target.value })}>{["easy", "medium", "hard"].map((x) => <option key={x}>{x}</option>)}</select>
+            <Input type="number" step="0.01" title="Negative" value={meta.negative} onChange={(e) => setMeta({ ...meta, negative: Number(e.target.value) })} />
+          </div>
+          <p className="text-sm text-slate-500" data-testid="pdf-draft-count">{draft.questions.length} questions from {draft.filename} ({draft.pages} pages)</p>
+          {draft.questions.map((q, i) => (
+            <div key={i} className={card + " space-y-2"} data-testid={`pdf-draft-q-${i}`}>
+              <div className="flex items-center justify-between"><span className="font-mono text-xs font-bold text-slate-400">Q{i + 1} · {q.subject}</span>
+                <button onClick={() => setDraft({ ...draft, questions: draft.questions.filter((_, j) => j !== i) })} className="text-rose-500"><Trash2 className="size-4" /></button></div>
+              <Textarea value={q.question_text} onChange={(e) => upd(i, { question_text: e.target.value })} />
+              {q.options.map((o, oi) => (
+                <div key={o.key} className="flex items-center gap-2">
+                  <button onClick={() => upd(i, { answer_key: o.key })} className={`size-7 shrink-0 rounded-full border text-xs font-bold ${q.answer_key === o.key ? "border-emerald-500 bg-emerald-500 text-white" : "border-slate-300"}`}>{o.key}</button>
+                  <Input value={o.text} onChange={(e) => upd(i, { options: q.options.map((x, j) => (j === oi ? { ...x, text: e.target.value } : x)) })} />
+                </div>
+              ))}
+              <Textarea className="text-xs" value={q.explanation} placeholder="Detailed explanation" onChange={(e) => upd(i, { explanation: e.target.value })} />
+              <Textarea className="text-xs" value={q.trap_note ?? ""} placeholder="Examiner trap and elimination insight" onChange={(e) => upd(i, { trap_note: e.target.value })} />
+            </div>
+          ))}
+          <Button data-testid="pdf-publish-button" size="lg" className="w-full rounded-full bg-emerald-600 hover:bg-emerald-700" disabled={save.isPending || !meta.title} onClick={() => save.mutate()}>
+            {save.isPending ? "Publishing…" : `Publish test (${draft.questions.length} questions)`}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+type BulkQuestionDraft = {
+  question_text: string;
+  statements: string[];
+  options: { key: string; text: string }[];
+  answer_key: string;
+  explanation: string;
+  heavy_explanation: string;
+  trap_note?: string | null;
+  trap_analysis?: string | null;
+  subject: string;
+  topic?: string | null;
+  topic_tag?: string | null;
+  difficulty: string;
+  year?: number | null;
+  exam?: string | null;
+  source?: string | null;
+  pyq_source?: string | null;
+  source_url?: string | null;
+  kind: string;
+};
+type BulkTestDraft = {
+  title: string; description: string; subject: string; exam_category: string; kind: string; difficulty: string;
+  duration_mins: number; marks_per_q: number; negative: number; questions: BulkQuestionDraft[];
+};
+
+const TEST_CATEGORIES = ["UPSC CSE (IAS/IPS)", "State PCS (RAS/UPPSC/BPSC/MPPSC)", "SSC (CGL/CHSL/CPO)", "Banking (IBPS/SBI/RBI)", "Defence (CDS/NDA/AFCAT)", "Railways (RRB NTPC/Group D)"];
+type TestOptionListKey = "category_options" | "subject_options" | "type_options" | "difficulty_options";
+const FILTER_OPTION_GROUPS: [TestOptionListKey, string][] = [
+  ["category_options", "Exam categories"],
+  ["subject_options", "Subjects"],
+  ["type_options", "Test types"],
+  ["difficulty_options", "Difficulty levels"],
+];
+const TEST_COPY_FIELDS = [
+  ["catalog_eyebrow", "Catalog eyebrow"], ["catalog_title", "Catalog heading"], ["catalog_description", "Catalog description"], ["loading_catalog", "Catalog loading message"], ["loading_analytics", "Analytics loading message"], ["filters_title", "Filter section heading"], ["reset_filters", "Reset filters button"],
+  ["category_filter", "Exam category filter"], ["type_filter", "Test type filter"], ["subject_filter", "Subject filter"],
+  ["difficulty_filter", "Difficulty filter"], ["all_tests", "All filters option"], ["attempts_title", "Attempt history heading"],
+  ["analytics_title", "Analytics heading"], ["question_label", "Question counter"], ["palette_title", "Palette heading"],
+  ["previous", "Previous button"], ["mark_review_next", "Review button"], ["clear_response", "Clear answer button"],
+  ["save_next", "Save and next button"], ["submit_test", "Submit button"], ["submit_prompt", "Submit confirmation heading"],
+  ["solutions_title", "Solutions heading"], ["explanation_label", "Explanation label"], ["trap_label", "Examiner trap label"],
+  ["source_label", "Source label"], ["source_link", "Source link label"], ["original_practice_badge", "Original practice badge"],
+  ["authorized_import_badge", "Authorized import badge"], ["study_window_label", "Study window label"], ["start_test", "Start test button"], ["view_analysis", "View analysis button"],
+  ["total_marks", "Total marks label"], ["negative_marking", "Negative marking label"], ["time_taken", "Time taken label"],
+  ["subject_breakdown", "Subject breakdown heading"], ["tests_attempted", "Tests attempted metric"], ["average_accuracy", "Average accuracy metric"],
+  ["submit_description", "Submit confirmation details"], ["average_score", "Average score metric"], ["best_score", "Best score metric"], ["average_time", "Average time metric"],
+  ["practice_time", "Practice time metric"], ["recent_score_trend", "Score trend heading"], ["no_subject_analysis", "Empty subject analysis copy"],
+  ["answered_label", "Answered palette label"], ["marked_label", "Marked palette label"], ["visited_unanswered_label", "Visited palette label"],
+  ["not_visited_label", "Not visited palette label"], ["attempted_status", "Attempted badge"], ["correct_label", "Correct status"],
+  ["wrong_label", "Wrong status"], ["unattempted_label", "Unattempted status"], ["correct_answer_label", "Correct answer label"],
+  ["keep_writing", "Keep writing button"], ["no_filter_results", "No filter results message"], ["catalog_error", "Catalog error message"],
+  ["sign_in_history", "Sign-in message"], ["no_attempts", "Empty attempt history message"], ["report_prompt", "Question report prompt"],
+  ["report_success", "Question report success"], ["report_error", "Question report error"], ["your_average", "Average time marker"],
+  ["time_remaining", "Timer accessibility label"], ["saving_submission", "Submitting button label"],
+  ["category_upsc", "UPSC category label"], ["category_state_pcs", "State PCS category label"], ["category_ssc", "SSC category label"],
+  ["category_banking", "Banking category label"], ["category_defence", "Defence category label"], ["category_railways", "Railway category label"],
+  ["type_full", "Full-length mock label"], ["type_sectional", "Subject-wise label"], ["type_pyq", "Official PYQ label"],
+  ["type_current_affairs", "Current affairs test label"], ["difficulty_easy", "Easy label"], ["difficulty_medium", "Moderate label"], ["difficulty_hard", "Hard label"],
+  ["subject_polity", "Polity subject label"], ["subject_history", "History subject label"], ["subject_geography", "Geography subject label"],
+  ["subject_economy", "Economy subject label"], ["subject_science", "Science subject label"], ["subject_environment", "Environment subject label"],
+  ["subject_quant", "Quantitative aptitude label"], ["subject_reasoning", "Reasoning label"], ["subject_english", "English label"],
+  ["subject_current_affairs", "Current affairs subject label"], ["subject_mixed", "Mixed subject label"],
+  ["score_label", "Score label"], ["table_test", "Attempt table test heading"], ["table_score", "Attempt table score heading"],
+  ["table_accuracy", "Attempt table accuracy heading"], ["table_time", "Attempt table time heading"], ["table_correct", "Attempt table correct heading"],
+  ["table_wrong", "Attempt table wrong heading"], ["table_date", "Attempt table date heading"], ["unlock_course", "Locked test action"],
+  ["answered_count", "Answered count template"], ["chart_score", "Chart score label"], ["percent_accuracy", "Accuracy suffix"],
+  ["questions_count", "Question count suffix"], ["minutes_unit", "Minutes suffix"], ["marks_per_question", "Marks-per-question suffix"],
+  ["sign_in_submit", "Sign-in error"], ["submission_error", "Submission error"], ["loading_saved_analysis", "Saved analysis loading label"],
+  ["setting_paper", "New test loading label"], ["saved_analysis_error", "Saved analysis error"], ["test_load_error", "Test loading error"],
+  ["toggle_language", "Language toggle accessibility label"], ["english_label", "English label"], ["hindi_label", "Hindi label"],
+  ["remove_bookmark", "Remove bookmark label"], ["bookmark_question", "Bookmark label"], ["report_question", "Report button label"],
+  ["question_figure_alt", "Question image alternative text"], ["answered_and_marked", "Answered and marked label"],
+  ["result_back", "Result back button"], ["retake_test", "Retake button"], ["rank_score", "Rank score label"],
+] as const;
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '"') {
+      if (quoted && text[index + 1] === '"') { cell += '"'; index += 1; }
+      else quoted = !quoted;
+    } else if (character === "," && !quoted) {
+      row.push(cell); cell = "";
+    } else if ((character === "\n" || character === "\r") && !quoted) {
+      if (character === "\r" && text[index + 1] === "\n") index += 1;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += character;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+function recordValue(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Each question must be an object");
+  return value as Record<string, unknown>;
+}
+
+function normalizeBulkQuestions(rows: unknown[], defaultSubject = "General"): BulkQuestionDraft[] {
+  return rows.map((raw) => {
+    const item = recordValue(raw);
+    let rawOptions = item.options;
+    if (typeof rawOptions === "string" && rawOptions.trim()) rawOptions = JSON.parse(rawOptions);
+    const options = Array.isArray(rawOptions)
+      ? rawOptions.map((rawOption, index) => {
+        const option = recordValue(rawOption);
+        return { key: String(option.key ?? String.fromCharCode(65 + index)).toUpperCase(), text: String(option.text ?? "") };
+      })
+      : ["A", "B", "C", "D"].map((key) => ({ key, text: String(item[`option_${key.toLowerCase()}`] ?? item[key] ?? "") }));
+    let normalizedStatements: string[] = [];
+    if (Array.isArray(item.statements)) {
+      normalizedStatements = item.statements.map(String).filter(Boolean);
+    } else if (typeof item.statements === "string" && item.statements.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(item.statements);
+        normalizedStatements = Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : item.statements.split(/\r?\n/).filter(Boolean);
+      } catch {
+        normalizedStatements = item.statements.split(/\r?\n/).filter(Boolean);
+      }
+    }
+    const explanation = String(item.explanation ?? item.heavy_explanation ?? "");
+    const trap = String(item.trap_note ?? item.trap_analysis ?? item.examiner_trap ?? "");
+    const topic = String(item.topic ?? item.topic_tag ?? "");
+    const source = String(item.pyq_source ?? item.source ?? "");
+    return {
+      question_text: String(item.question_text ?? item.question ?? item.stem ?? ""),
+      statements: normalizedStatements,
+      options,
+      answer_key: String(item.answer_key ?? item.correct_option ?? item.correct_answer ?? "").trim().toUpperCase(),
+      explanation,
+      heavy_explanation: explanation,
+      trap_note: trap,
+      trap_analysis: trap,
+      subject: item.subject ? String(item.subject) : defaultSubject,
+      topic,
+      topic_tag: topic,
+      difficulty: String(item.difficulty ?? "medium").toLowerCase(),
+      year: item.year ? Number(item.year) : null,
+      exam: item.exam ? String(item.exam) : null,
+      source,
+      pyq_source: source,
+      source_url: item.source_url ? String(item.source_url) : null,
+      kind: String(item.kind ?? "pyq"),
+    };
+  });
+}
+
+function TestEngineStudio() {
+  const qc = useQueryClient();
+  const { data: site } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [uiConfig, setUiConfig] = useState<TestUiConfig | null>(null);
+  const [meta, setMeta] = useState({
+    title: "", description: "", subject: "Mixed", exam_category: TEST_CATEGORIES[0],
+    kind: "sectional", difficulty: "medium", duration_mins: 30, marks_per_q: 2, negative: 0.66,
+  });
+  const [questions, setQuestions] = useState<BulkQuestionDraft[]>([]);
+  const [fileName, setFileName] = useState("");
+  const [topic, setTopic] = useState("");
+  const [aiTitle, setAiTitle] = useState("");
+  const [aiCategory, setAiCategory] = useState(TEST_CATEGORIES[0]);
+  const [aiSubject, setAiSubject] = useState("Polity");
+  const [aiDifficulty, setAiDifficulty] = useState("medium");
+  const [aiCount, setAiCount] = useState(25);
+  const [aiDuration, setAiDuration] = useState(30);
+  const [yearFrom, setYearFrom] = useState(2011);
+  const [yearTo, setYearTo] = useState(2025);
+  useEffect(() => {
+    if (site && !uiConfig) {
+      setUiConfig({
+        ...DEFAULT_TEST_UI_CONFIG,
+        ...site.test_ui_config,
+        texts: { ...DEFAULT_TEST_UI_CONFIG.texts, ...site.test_ui_config?.texts },
+      });
+    }
+  }, [site, uiConfig]);
+
+  const saveUi = useMutation({
+    mutationFn: (config: TestUiConfig) => apiPut<SiteSettings>("/admin/site-config", { ...site, test_ui_config: config }),
+    onSuccess: () => { toast.success("Test copy and question plate design saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+    onError: () => toast.error("Could not save test experience settings"),
+  });
+  const publishBulk = useMutation({
+    mutationFn: () => apiPost<TestSeriesOut>("/admin/tests/bulk-import", { ...meta, questions }),
+    onSuccess: (test) => { toast.success(`Published ${test.title}`); setQuestions([]); setFileName(""); void qc.invalidateQueries(); },
+    onError: (error) => toast.error((error instanceof ApiError && (error.body as { detail?: string } | null)?.detail) || "Bulk import failed validation"),
+  });
+  const generationRequest = () => ({
+    topic, title: aiTitle, exam_category: aiCategory, subject: aiSubject, difficulty: aiDifficulty,
+    question_count: aiCount, duration_mins: aiDuration, marks_per_q: 2, negative: 0.66,
+    year_from: yearFrom, year_to: yearTo,
+  });
+  const generate = useMutation({
+    mutationFn: () => apiPost<BulkTestDraft>("/admin/tests/generate", generationRequest()),
+    onSuccess: (draft) => {
+      setMeta({
+        title: draft.title, description: draft.description, subject: draft.subject, exam_category: draft.exam_category,
+        kind: draft.kind, difficulty: draft.difficulty, duration_mins: draft.duration_mins,
+        marks_per_q: draft.marks_per_q, negative: draft.negative,
+      });
+      setQuestions(draft.questions);
+      setFileName("AI-generated draft");
+      toast.success(`${draft.questions.length} questions generated; review them before publishing`);
+    },
+    onError: (error) => toast.error((error instanceof ApiError && (error.body as { detail?: string } | null)?.detail) || "AI generation failed"),
+  });
+  const generateAndPublish = useMutation({
+    mutationFn: () => apiPost<TestSeriesOut>("/admin/tests/generate-and-publish", generationRequest()),
+    onSuccess: (test) => {
+      toast.success(`Generated and published ${test.title}`);
+      void qc.invalidateQueries();
+    },
+    onError: (error) => toast.error((error instanceof ApiError && (error.body as { detail?: string } | null)?.detail) || "AI pack generation failed"),
+  });
+
+  const readFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      let rawQuestions: unknown[];
+      if (file.name.toLowerCase().endsWith(".json")) {
+        const parsed: unknown = JSON.parse(text);
+        if (Array.isArray(parsed)) rawQuestions = parsed;
+        else {
+          const record = recordValue(parsed);
+          if (!Array.isArray(record.questions)) throw new Error("JSON must contain a questions array");
+          rawQuestions = record.questions;
+          setMeta((current) => ({
+            ...current,
+            title: String(record.title ?? current.title),
+            description: String(record.description ?? current.description),
+            subject: String(record.subject ?? current.subject),
+            exam_category: String(record.exam_category ?? current.exam_category),
+            kind: String(record.kind ?? current.kind),
+          }));
+        }
+      } else {
+        const [header, ...rows] = parseCsvRows(text);
+        if (!header?.length) throw new Error("CSV needs a header row");
+        rawQuestions = rows.filter((row) => row.some((cell) => cell.trim())).map((row) =>
+          Object.fromEntries(header.map((name, index) => [name.trim().toLowerCase(), row[index] ?? ""])),
+        );
+      }
+      setQuestions(normalizeBulkQuestions(rawQuestions, meta.subject));
+      setFileName(file.name);
+      toast.success(`${rawQuestions.length} questions loaded; review the test settings before publishing`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not read the selected file");
+    }
+  };
+  const updateCopy = (key: string, value: string) => {
+    if (!uiConfig) return;
+    setUiConfig({ ...uiConfig, texts: { ...uiConfig.texts, [key]: value } });
+  };
+  const updateFilterOptions = (key: TestOptionListKey, options: TestUiConfig[TestOptionListKey]) => {
+    if (!uiConfig) return;
+    setUiConfig({ ...uiConfig, [key]: options });
+  };
+  const categoryOptions = uiConfig?.category_options ?? DEFAULT_TEST_UI_CONFIG.category_options;
+  const subjectOptions = uiConfig?.subject_options ?? DEFAULT_TEST_UI_CONFIG.subject_options;
+  const typeOptions = uiConfig?.type_options ?? DEFAULT_TEST_UI_CONFIG.type_options;
+  const difficultyOptions = uiConfig?.difficulty_options ?? DEFAULT_TEST_UI_CONFIG.difficulty_options;
+  const updateBulkQuestion = (index: number, patch: Partial<BulkQuestionDraft>) => {
+    setQuestions((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+  };
+
+  return (
+    <div className="space-y-5" data-testid="test-engine-studio">
+      <AdminActionGate module="tests" action="can_edit">
+        <section className={`${card} space-y-4`} data-testid="test-ui-designer">
+          <div>
+            <h2 className="font-heading text-2xl">Test Copy & Question Plate Designer</h2>
+            <p className="mt-1 text-sm text-slate-500">Edit the visible catalog, timer, action, result, and explanation text, plus question and palette colors.</p>
+          </div>
+          {!uiConfig ? <PageLoader /> : (
+            <>
+              <div className="grid gap-3 md:grid-cols-2">
+                {TEST_COPY_FIELDS.map(([key, label]) => (
+                  <label key={key} className="space-y-1 text-xs font-semibold text-slate-600">{label}
+                    {key === "catalog_description" || key === "submit_prompt" || key === "submit_description" ? (
+                      <Textarea value={uiConfig.texts[key] ?? ""} onChange={(event) => updateCopy(key, event.target.value)} />
+                    ) : (
+                      <Input value={uiConfig.texts[key] ?? ""} onChange={(event) => updateCopy(key, event.target.value)} />
+                    )}
+                  </label>
+                ))}
+              </div>
+              <div className="grid gap-4 xl:grid-cols-2">
+                {FILTER_OPTION_GROUPS.map(([key, title]) => {
+                  const options = uiConfig[key] ?? [];
+                  return (
+                    <section key={key} className="space-y-3 rounded-xl border border-slate-200 p-4" data-testid={`test-options-${key}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-semibold text-slate-800">{title}</h3>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => updateFilterOptions(key, [...options, { value: `custom-${crypto.randomUUID().slice(0, 8)}`, label: "New option" }])}
+                        >
+                          <Plus className="size-4" /> Add
+                        </Button>
+                      </div>
+                      {options.map((option, index) => (
+                        <div key={`${key}-${index}`} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                          <Input aria-label={`${title} value ${index + 1}`} value={option.value} onChange={(event) => updateFilterOptions(key, options.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item))} />
+                          <Input aria-label={`${title} label ${index + 1}`} value={option.label} onChange={(event) => updateFilterOptions(key, options.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} />
+                          <button type="button" aria-label={`Remove ${title} ${option.label}`} onClick={() => updateFilterOptions(key, options.filter((_, itemIndex) => itemIndex !== index))} className="text-rose-600 hover:text-rose-800"><X className="size-4" /></button>
+                        </div>
+                      ))}
+                    </section>
+                  );
+                })}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {([
+                  ["question_plate_background", "Question plate background"],
+                  ["question_plate_border", "Question plate border"],
+                  ["question_plate_text", "Question text"],
+                  ["answered_color", "Answered palette"],
+                  ["not_answered_color", "Visited / unanswered palette"],
+                  ["marked_color", "Marked palette"],
+                  ["not_visited_color", "Not visited palette"],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 text-xs font-semibold text-slate-600">{label}
+                    <Input className="h-9 w-12 p-1" type="color" value={uiConfig[key]} onChange={(event) => setUiConfig({ ...uiConfig, [key]: event.target.value })} />
+                  </label>
+                ))}
+              </div>
+              <div className="rounded-2xl border p-5" style={{ backgroundColor: uiConfig.question_plate_background, borderColor: uiConfig.question_plate_border, color: uiConfig.question_plate_text }}>
+                <p className="text-xs font-bold uppercase tracking-wider">Preview · {uiConfig.texts.question_label} 1 of 25</p>
+                <p className="mt-3 font-semibold">Consider the following statements and select the correct answer.</p>
+                <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                  {[["Answered", uiConfig.answered_color], ["Visited", uiConfig.not_answered_color], ["Review", uiConfig.marked_color], ["New", uiConfig.not_visited_color]].map(([label, color]) => <span key={label} className="rounded-md px-2 py-1 text-slate-900" style={{ backgroundColor: color }}>{label}</span>)}
+                </div>
+              </div>
+              <Button type="button" disabled={saveUi.isPending} onClick={() => uiConfig && saveUi.mutate(uiConfig)}>{saveUi.isPending ? "Saving…" : "Save test UI settings"}</Button>
+            </>
+          )}
+        </section>
+      </AdminActionGate>
+
+      <AdminActionGate module="tests" action="can_create">
+        <section className={`${card} space-y-4`} data-testid="test-bulk-importer">
+          <div>
+            <h2 className="font-heading text-2xl">Bulk JSON / CSV Test Import</h2>
+            <p className="mt-1 text-sm text-slate-500">Use question_text, statements, options A–D, correct_option, heavy_explanation, trap_analysis, topic_tag, pyq_source, source_url, exam, year, and difficulty. Only import official question text you are authorized to use; original practice remains clearly identified.</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <Input placeholder="Test title" value={meta.title} onChange={(event) => setMeta({ ...meta, title: event.target.value })} />
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.exam_category} onChange={(event) => setMeta({ ...meta, exam_category: event.target.value })}>{categoryOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.subject} onChange={(event) => setMeta({ ...meta, subject: event.target.value })}>{subjectOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.kind} onChange={(event) => setMeta({ ...meta, kind: event.target.value })}>{typeOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.difficulty} onChange={(event) => setMeta({ ...meta, difficulty: event.target.value })}>{difficultyOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <Input placeholder="Duration (minutes)" type="number" value={meta.duration_mins} onChange={(event) => setMeta({ ...meta, duration_mins: Number(event.target.value) })} />
+            <Input placeholder="Marks per question" type="number" step="0.25" value={meta.marks_per_q} onChange={(event) => setMeta({ ...meta, marks_per_q: Number(event.target.value) })} />
+            <Input placeholder="Negative marking" type="number" step="0.01" value={meta.negative} onChange={(event) => setMeta({ ...meta, negative: Number(event.target.value) })} />
+          </div>
+          <Textarea placeholder="Description (optional)" value={meta.description} onChange={(event) => setMeta({ ...meta, description: event.target.value })} />
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-sky-700">
+            <FileUp className="size-4" /> {fileName || "Choose JSON or CSV"}
+            <input type="file" accept=".json,.csv,application/json,text/csv" className="hidden" onChange={(event) => void readFile(event.target.files?.[0])} />
+          </label>
+          {questions.length > 0 && (
+            <div className="space-y-2" data-testid="bulk-question-preview">
+              <p className="text-sm text-slate-600">{questions.length} questions loaded from {fileName} · preview and edit the first five before publishing</p>
+              {questions.slice(0, 5).map((question, index) => (
+                <details key={`${index}-${question.question_text.slice(0, 16)}`} className="rounded-xl border border-slate-200 p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">Q{index + 1} · {question.subject} · {question.question_text.slice(0, 110)}</summary>
+                  <div className="mt-3 space-y-2">
+                    <Textarea value={question.question_text} onChange={(event) => updateBulkQuestion(index, { question_text: event.target.value })} />
+                    <Textarea aria-label={`Q${index + 1} statements`} placeholder="Statements (one per line)" value={question.statements.join("\n")} onChange={(event) => updateBulkQuestion(index, { statements: event.target.value.split(/\r?\n/).filter(Boolean) })} />
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Input aria-label={`Q${index + 1} subject`} placeholder="Subject" value={question.subject} onChange={(event) => updateBulkQuestion(index, { subject: event.target.value })} />
+                      <Input aria-label={`Q${index + 1} topic`} placeholder="Topic tag" value={question.topic_tag ?? question.topic ?? ""} onChange={(event) => updateBulkQuestion(index, { topic: event.target.value, topic_tag: event.target.value })} />
+                      <Input aria-label={`Q${index + 1} exam`} placeholder="Exam name" value={question.exam ?? ""} onChange={(event) => updateBulkQuestion(index, { exam: event.target.value })} />
+                      <Input aria-label={`Q${index + 1} year`} placeholder="Year" type="number" value={question.year ?? ""} onChange={(event) => updateBulkQuestion(index, { year: event.target.value ? Number(event.target.value) : null })} />
+                      <select aria-label={`Q${index + 1} difficulty`} className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={question.difficulty} onChange={(event) => updateBulkQuestion(index, { difficulty: event.target.value })}>{difficultyOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+                      <Input aria-label={`Q${index + 1} PYQ source`} placeholder="Official source tag (exam / year / shift)" value={question.pyq_source ?? question.source ?? ""} onChange={(event) => updateBulkQuestion(index, { source: event.target.value, pyq_source: event.target.value })} />
+                      <Input aria-label={`Q${index + 1} source URL`} placeholder="Official source URL (optional)" value={question.source_url ?? ""} onChange={(event) => updateBulkQuestion(index, { source_url: event.target.value })} />
+                    </div>
+                    {question.options.map((option, optionIndex) => (
+                      <div key={option.key} className="flex items-center gap-2">
+                        <button type="button" className={`size-7 shrink-0 rounded-full border text-xs font-bold ${question.answer_key === option.key ? "border-emerald-500 bg-emerald-500 text-white" : "border-slate-300"}`} onClick={() => updateBulkQuestion(index, { answer_key: option.key })}>{option.key}</button>
+                        <Input value={option.text} onChange={(event) => updateBulkQuestion(index, { options: question.options.map((item, optionIdx) => optionIdx === optionIndex ? { ...item, text: event.target.value } : item) })} />
+                      </div>
+                    ))}
+                    <Textarea placeholder="Heavy explanation (required)" value={question.heavy_explanation || question.explanation} onChange={(event) => updateBulkQuestion(index, { explanation: event.target.value, heavy_explanation: event.target.value })} />
+                    <Textarea placeholder="Examiner trap analysis" value={question.trap_analysis ?? question.trap_note ?? ""} onChange={(event) => updateBulkQuestion(index, { trap_note: event.target.value, trap_analysis: event.target.value })} />
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
+          <Button type="button" disabled={publishBulk.isPending || questions.length === 0 || !meta.title.trim()} onClick={() => publishBulk.mutate()}>
+            {publishBulk.isPending ? "Validating and publishing…" : `Publish imported test (${questions.length})`}
+          </Button>
+        </section>
+
+        <section className={`${card} space-y-4`} data-testid="ai-test-generator">
+          <div>
+            <h2 className="flex items-center gap-2 font-heading text-2xl"><Sparkles className="size-5 text-violet-600" /> Original PYQ-Style Pack Generator</h2>
+            <p className="mt-1 text-sm text-slate-500">Builds 25–100 original practice questions with detailed explanations and traps. The selected year window guides broad syllabus coverage only; generated items are not official PYQs and receive no fabricated year or shift tags. Review the draft before publishing.</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <Input placeholder="Topic or syllabus area" value={topic} onChange={(event) => setTopic(event.target.value)} />
+            <Input placeholder="Test title" value={aiTitle} onChange={(event) => setAiTitle(event.target.value)} />
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiCategory} onChange={(event) => setAiCategory(event.target.value)}>{categoryOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiSubject} onChange={(event) => setAiSubject(event.target.value)}>{subjectOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiDifficulty} onChange={(event) => setAiDifficulty(event.target.value)}>{difficultyOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+            <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiCount} onChange={(event) => setAiCount(Number(event.target.value))}><option value={25}>25 questions</option><option value={50}>50 questions</option><option value={100}>100 questions</option></select>
+            <Input placeholder="Duration (minutes)" type="number" value={aiDuration} onChange={(event) => setAiDuration(Number(event.target.value))} />
+            <label className="space-y-1 text-xs font-semibold text-slate-600">Study-window start (not PYQ provenance)
+              <select className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal" value={yearFrom} onChange={(event) => setYearFrom(Number(event.target.value))}>{Array.from({ length: 15 }, (_, index) => 2011 + index).map((year) => <option key={year} value={year}>{year}</option>)}</select>
+            </label>
+            <label className="space-y-1 text-xs font-semibold text-slate-600">Study-window end (not PYQ provenance)
+              <select className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal" value={yearTo} onChange={(event) => setYearTo(Number(event.target.value))}>{Array.from({ length: 15 }, (_, index) => 2011 + index).map((year) => <option key={year} value={year}>{year}</option>)}</select>
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={generate.isPending || generateAndPublish.isPending || topic.trim().length < 3 || aiTitle.trim().length < 2 || yearFrom > yearTo} onClick={() => generate.mutate()}>
+            {generate.isPending ? "Generating validated questions… this can take a few minutes" : "Generate Full Practice Pack for Review"}
+          </Button>
+          <Button type="button" variant="outline" disabled={generate.isPending || generateAndPublish.isPending || topic.trim().length < 3 || aiTitle.trim().length < 2 || yearFrom > yearTo} onClick={() => generateAndPublish.mutate()}>
+            {generateAndPublish.isPending ? "Generating and publishing…" : "Generate & Publish Pack"}
+          </Button>
+          </div>
+        </section>
+      </AdminActionGate>
+    </div>
+  );
+}
+
+function MediaLibrary() {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const { data: access } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "manager" });
+  const canUpload = me?.role === "admin" || Boolean(access?.permissions?.media?.can_create);
+  const canDelete = me?.role === "admin" || Boolean(access?.permissions?.media?.can_delete);
+  const { data } = useQuery({ queryKey: ["admin", "media"], queryFn: () => apiGet<MediaFile[]>("/admin/media") });
+  const del = useMutation({ mutationFn: (id: string) => apiDelete(`/admin/media/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "media"] }) });
+  return (
+    <div className="space-y-4" data-testid="admin-media-library">
+      <div className="flex items-center justify-between">
+        <h2 className="font-heading text-2xl">Media library</h2>
+        {canUpload && <UploadButton testid="media-library-upload" label="Upload file" onUploaded={() => qc.invalidateQueries({ queryKey: ["admin", "media"] })} />}
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {data?.map((m) => (
+          <div key={m.id} className="space-y-2" data-testid={`media-item-${m.id}`}>
+            <MediaView item={{ kind: kindFromType(m.content_type), url: m.url, caption: m.original_filename }} />
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" className="flex-1" onClick={() => { void navigator.clipboard.writeText(m.url); toast.success("URL copied"); }}>Copy URL</Button>
+              {canDelete && <Button size="sm" variant="outline" className="text-rose-600" onClick={() => del.mutate(m.id)}><Trash2 className="size-4" /></Button>}
+            </div>
+          </div>
+        ))}
+        {data?.length === 0 && <p className="text-sm text-slate-400">No uploads yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+function AdminActionGate({ module, action, children }: { module: string; action: string; children: React.ReactNode }) {
+  const { data: me } = useMe();
+  const { data: access } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "manager" });
+  if (me?.role === "admin" || access?.permissions?.[module]?.[action]) return <>{children}</>;
+  return <div className={card + " text-sm text-slate-500"}>This role has view-only access to this module.</div>;
+}
+
+function DeskPostsTab() {
+  const { data: boards } = useQuery({ queryKey: ["boards"], queryFn: () => apiGet<Board[]>("/boards") });
+  if (!boards) return <PageLoader />;
+  const fields = postFields(boards.map((b) => b.id)).map((f) => (f.key === "board_id" ? { ...f, labels: Object.fromEntries(boards.map((b) => [b.id, b.name])) } : f));
+  const names = Object.fromEntries(boards.map((b) => [b.id, b.name]));
+  return <CrudSection collection="board_posts" title="Desk Posts (notifications)" fields={fields} display={(r) => ({ primary: String(r.title), secondary: `${names[String(r.board_id)] ?? "?"} · ${r.category} · ${r.last_date ? `last date ${r.last_date}` : ""}` })} />;
+}
+
+function BrandHeaderStudio() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [draft, setDraft] = useState<SiteSettings | null>(null);
+  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  const save = useMutation({
+    mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
+    onSuccess: () => {
+      toast.success("3D brand header and favicon saved");
+      void qc.invalidateQueries({ queryKey: ["site"] });
+    },
+    onError: () => toast.error("Could not save brand header settings"),
+  });
+  if (!draft) return <PageLoader />;
+  const config = draft.brand_header_config;
+  const update = (patch: Partial<BrandHeaderConfig>) => setDraft({
+    ...draft,
+    brand_name: patch.title_text ?? draft.brand_name,
+    brand_tag: patch.punchline_text ?? draft.brand_tag,
+    logo_url: patch.logo_image_url ?? draft.logo_url,
+    brand_header_config: { ...config, ...patch },
+  });
+  const colors = [
+    { key: "logo_gradient_1", label: "Logo box gradient 1" },
+    { key: "logo_gradient_2", label: "Logo box gradient 2" },
+    { key: "title_color", label: "Brand title" },
+    { key: "punchline_color", label: "Punchline" },
+    { key: "spotlight_color", label: "Hover spotlight" },
+  ] as const;
+  return (
+    <section className={`${card} space-y-5`} data-testid="brand-header-studio">
+      <div>
+        <h2 className="font-heading text-2xl font-bold">3D Brand Logo, Title, Punchline & Favicon Studio</h2>
+        <p className="mt-1 text-sm text-slate-500">Preview updates as you edit. Save to publish the header and synchronize the browser favicon.</p>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="space-y-1 text-xs font-semibold text-slate-600">Brand title text
+          <Input maxLength={80} value={config.title_text || draft.brand_name} onChange={(e) => update({ title_text: e.target.value })} data-testid="brand-header-title" />
+        </label>
+        <label className="space-y-1 text-xs font-semibold text-slate-600">Punchline / tagline
+          <Input maxLength={120} value={config.punchline_text || draft.brand_tag} onChange={(e) => update({ punchline_text: e.target.value })} data-testid="brand-header-punchline" />
+        </label>
+        <label className="space-y-1 text-xs font-semibold text-slate-600">3D logo monogram
+          <Input maxLength={4} value={config.monogram} onChange={(e) => update({ monogram: e.target.value })} data-testid="brand-header-monogram" />
+        </label>
+      </div>
+      <div className="grid gap-4 rounded-xl border border-slate-200 p-4 md:grid-cols-2">
+        <div className="space-y-2">
+          <label className="block space-y-1 text-xs font-semibold text-slate-600">Logo image URL<Input value={config.logo_image_url || draft.logo_url} onChange={(e) => update({ logo_image_url: e.target.value })} placeholder="https://... or /api/files/..." data-testid="brand-header-logo-url" /></label>
+          <div className="flex flex-wrap items-center gap-2">
+            <UploadButton accept="image/*" label={config.logo_image_url || draft.logo_url ? "Replace logo image" : "Upload logo image"} onUploaded={(file) => update({ logo_image_url: file.url })} />
+            {(config.logo_image_url || draft.logo_url) && <button type="button" className="text-xs font-semibold text-rose-600" onClick={() => update({ logo_image_url: "" })}>Remove logo image</button>}
+          </div>
+        </div>
+        <div className="space-y-2">
+          <label className="block space-y-1 text-xs font-semibold text-slate-600">Favicon URL (blank uses the logo image)<Input value={config.favicon_url} onChange={(e) => update({ favicon_url: e.target.value })} placeholder="https://... or /api/files/..." data-testid="brand-header-favicon-url" /></label>
+          <UploadButton accept="image/*" label={config.favicon_url ? "Replace favicon" : "Upload favicon"} onUploaded={(file) => update({ favicon_url: file.url })} />
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-xs font-semibold text-slate-600">3D logo animation style
+          <select className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" value={config.animation_style} onChange={(e) => update({ animation_style: e.target.value as BrandHeaderConfig["animation_style"] })} data-testid="brand-header-animation">
+            <option value="rotating-cube">3D Rotating Cube</option><option value="continuous-spin">3D Continuous Spin</option><option value="floating-orbit">3D Floating Orbit</option><option value="hover-tilt">3D Hover Tilt Only</option><option value="static">Static</option>
+          </select>
+        </label>
+        <label className="space-y-1 text-xs font-semibold text-slate-600">Brand text hover animation
+          <select className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" value={config.text_hover_animation} onChange={(e) => update({ text_hover_animation: e.target.value as BrandHeaderConfig["text_hover_animation"] })} data-testid="brand-header-hover">
+            <option value="cursor-spotlight">3D Cursor Spotlight Glow</option><option value="gradient-shimmer">Neon Gradient Shimmer</option><option value="pop-highlight">3D Pop & Highlight</option><option value="none">None</option>
+          </select>
+        </label>
+      </div>
+      <label className="block space-y-1 text-xs font-semibold text-slate-600">Animation speed: {config.animation_speed.toFixed(1)}×
+        <Input type="range" min={0.3} max={3} step={0.1} value={config.animation_speed} onChange={(e) => update({ animation_speed: Number(e.target.value) })} data-testid="brand-header-speed" />
+      </label>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {colors.map(({ key, label }) => <label key={key} className="space-y-1 text-xs font-semibold text-slate-600">{label}
+          <Input type="color" value={config[key]} onChange={(e) => update({ [key]: e.target.value })} />
+        </label>)}
+      </div>
+      <div className="flex min-h-24 items-center rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm" data-testid="brand-header-preview">
+        <Logo preview={draft} />
+      </div>
+      <Button type="button" disabled={save.isPending} onClick={() => save.mutate(draft)} data-testid="save-brand-header">
+        {save.isPending ? "Saving…" : "Save 3D Brand Header"}
+      </Button>
+    </section>
+  );
+}
+
+function ThemeStudio() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [draft, setDraft] = useState<SiteSettings | null>(null);
+  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  const save = useMutation({
+    mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
+    onSuccess: () => { toast.success("Theme & dynamic blocks saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+  });
+  if (!draft) return <PageLoader />;
+  const set = <K extends keyof SiteSettings>(key: K, value: SiteSettings[K]) => setDraft({ ...draft, [key]: value });
+  const id = () => crypto.randomUUID();
+  return (
+    <div className="space-y-5" data-testid="theme-studio">
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Live Color Palette</h3>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {([
+            ["primary_color", "Primary"], ["secondary_gradient_color", "Secondary"], ["navbar_background", "Navbar"], ["card_background", "Cards"],
+            ["accent_color", "Accent"], ["live_badge_color", "LIVE badge"], ["new_badge_color", "NEW badge"],
+          ] as const).map(([key, label]) => <label key={key} className="text-xs font-bold text-slate-600">{label}<Input type="color" value={String(draft[key])} onChange={(e) => set(key as never, e.target.value as never)} /></label>)}
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          <label className="text-xs font-bold">NEW text<Input value={draft.new_badge_text} onChange={(e) => set("new_badge_text", e.target.value)} /></label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.new_badge_visible} onChange={(e) => set("new_badge_visible", e.target.checked)} /> Show NEW badge</label>
+        </div>
+      </div>
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Hero Banners</h3>
+        {draft.hero_banners.map((b, i) => (
+          <div key={b.id} className="grid gap-2 rounded-xl border p-3 md:grid-cols-6">
+            <Input placeholder="Headline" value={b.headline} onChange={(e) => set("hero_banners", draft.hero_banners.map((x,j) => j===i ? {...x,headline:e.target.value}:x))} />
+            <Input placeholder="Subtext" value={b.subtext} onChange={(e) => set("hero_banners", draft.hero_banners.map((x,j) => j===i ? {...x,subtext:e.target.value}:x))} />
+            <Input placeholder="Media URL" value={b.media_url} onChange={(e) => set("hero_banners", draft.hero_banners.map((x,j) => j===i ? {...x,media_url:e.target.value}:x))} />
+            <Input placeholder="CTA text" value={b.cta_text} onChange={(e) => set("hero_banners", draft.hero_banners.map((x,j) => j===i ? {...x,cta_text:e.target.value}:x))} />
+            <Input placeholder="CTA link" value={b.cta_link} onChange={(e) => set("hero_banners", draft.hero_banners.map((x,j) => j===i ? {...x,cta_link:e.target.value}:x))} />
+            <button type="button" className="text-rose-600" onClick={() => set("hero_banners", draft.hero_banners.filter((_,j)=>j!==i))}><Trash2 className="mx-auto size-4" /></button>
+          </div>
+        ))}
+        <Button variant="outline" size="sm" onClick={() => set("hero_banners", [...draft.hero_banners,{id:id(),headline:"",subtext:"",media_url:"",media_type:"image",cta_text:"",cta_link:"",enabled:true,style_3d:true}])}><Plus className="size-4" /> Add banner</Button>
+      </div>
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Countdown & Top Ticker</h3>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.countdown.enabled} onChange={(e)=>set("countdown",{...draft.countdown,enabled:e.target.checked})}/> Enable countdown</label>
+        <div className="grid gap-2 md:grid-cols-3"><Input placeholder="Exam title" value={draft.countdown.title} onChange={(e)=>set("countdown",{...draft.countdown,title:e.target.value})}/><Input type="datetime-local" value={draft.countdown.target?.slice(0,16)} onChange={(e)=>set("countdown",{...draft.countdown,target:e.target.value?new Date(e.target.value).toISOString(): ""})}/><Input type="color" value={draft.countdown.banner_color} onChange={(e)=>set("countdown",{...draft.countdown,banner_color:e.target.value})}/></div>
+        {draft.ticker_items.map((item,i)=><div key={item.id} className="flex gap-2"><Input value={item.text} onChange={(e)=>set("ticker_items",draft.ticker_items.map((x,j)=>j===i?{...x,text:e.target.value}:x))}/><Input value={item.link} onChange={(e)=>set("ticker_items",draft.ticker_items.map((x,j)=>j===i?{...x,link:e.target.value}:x))}/><button className="text-rose-600" onClick={()=>set("ticker_items",draft.ticker_items.filter((_,j)=>j!==i))}><Trash2 className="size-4"/></button></div>)}
+        <Button variant="outline" size="sm" onClick={()=>set("ticker_items",[...draft.ticker_items,{id:id(),text:"",link:"",enabled:true}])}><Plus className="size-4"/> Add ticker item</Button>
+      </div>
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Promo / Media Blocks</h3>
+        {draft.promo_blocks.map((b,i)=><div key={b.id} className="grid gap-2 md:grid-cols-5"><Input placeholder="Title" value={b.title} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,title:e.target.value}:x))}/><Input placeholder="Media URL" value={b.media_url} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,media_url:e.target.value}:x))}/><Input placeholder="Link" value={b.link} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,link:e.target.value}:x))}/><label className="text-xs"><input type="checkbox" checked={b.enabled} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,enabled:e.target.checked}:x))}/> Enabled</label><button className="text-rose-600" onClick={()=>set("promo_blocks",draft.promo_blocks.filter((_,j)=>j!==i))}><Trash2 className="size-4"/></button></div>)}
+        <Button variant="outline" size="sm" onClick={()=>set("promo_blocks",[...draft.promo_blocks,{id:id(),title:"",type:"image",media_url:"",link:"",enabled:true}])}><Plus className="size-4"/> Add promo block</Button>
+      </div>
+      <Button onClick={() => save.mutate(draft)}>Save UI & Theme Studio</Button>
+    </div>
+  );
+}
+
+function LoginSliderStudio() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [draft, setDraft] = useState<SiteSettings | null>(null);
+  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  const save = useMutation({
+    mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
+    onSuccess: () => { toast.success("Login slider saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+  });
+  if (!draft) return <PageLoader />;
+  const slider = draft.login_slider;
+  const setSlider = (patch: Partial<typeof slider>) => setDraft({ ...draft, login_slider: { ...slider, ...patch } });
+  const setSlide = (i: number, patch: Partial<(typeof slider.slides)[number]>) => setSlider({ slides: slider.slides.map((s,j)=>j===i ? {...s,...patch}:s) });
+  const move = (i: number, delta: number) => {
+    const j=i+delta; if(j<0||j>=slider.slides.length)return;
+    const slides=[...slider.slides]; [slides[i],slides[j]]=[slides[j],slides[i]]; setSlider({slides});
+  };
+  return (
+    <div className="space-y-5" data-testid="login-slider-studio">
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Slider Settings</h3>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={slider.autoplay} onChange={(e)=>setSlider({autoplay:e.target.checked})}/> Autoplay</label>
+        <div className="grid gap-3 md:grid-cols-4"><label className="text-xs font-bold">Interval (seconds)<Input type="number" min={2} value={slider.interval_seconds} onChange={(e)=>setSlider({interval_seconds:Number(e.target.value)||5})}/></label><label className="text-xs font-bold">Gradient from<Input type="color" value={slider.gradient_from} onChange={(e)=>setSlider({gradient_from:e.target.value})}/></label><label className="text-xs font-bold">Gradient to<Input type="color" value={slider.gradient_to} onChange={(e)=>setSlider({gradient_to:e.target.value})}/></label><label className="text-xs font-bold">Overlay<Input type="color" value={slider.overlay_color} onChange={(e)=>setSlider({overlay_color:e.target.value})}/></label></div>
+        <div className="grid gap-3 md:grid-cols-2"><Input placeholder="Welcome title" value={slider.welcome_title} onChange={(e)=>setSlider({welcome_title:e.target.value})}/><Input placeholder="Welcome subtitle" value={slider.welcome_subtitle} onChange={(e)=>setSlider({welcome_subtitle:e.target.value})}/></div>
+      </div>
+      <div className="space-y-3">
+        {slider.slides.map((slide,i)=>(
+          <div key={slide.id} className={card + " grid gap-3 md:grid-cols-6"}>
+            <label className="text-xs font-bold">Active<input type="checkbox" checked={slide.active} onChange={(e)=>setSlide(i,{active:e.target.checked})}/></label>
+            <select value={slide.media_type} onChange={(e)=>setSlide(i,{media_type:e.target.value as "image"|"gif"|"video"})} className="h-9 rounded-lg border px-2 text-sm"><option value="image">Image</option><option value="gif">GIF</option><option value="video">Video</option></select>
+            <Input className="md:col-span-2" placeholder="Media URL" value={slide.media_url} onChange={(e)=>setSlide(i,{media_url:e.target.value})}/>
+            <UploadButton accept="image/*,video/mp4" label="Upload media" onUploaded={(f)=>setSlide(i,{media_url:f.url,media_type:/\.mp4($|\?)/i.test(f.url)?"video":/\.gif($|\?)/i.test(f.url)?"gif":"image"})}/>
+            <Input placeholder="Badge" value={slide.badge} onChange={(e)=>setSlide(i,{badge:e.target.value})}/>
+            <div className="flex gap-1"><Button type="button" size="sm" variant="outline" disabled={i===0} onClick={()=>move(i,-1)}>↑</Button><Button type="button" size="sm" variant="outline" disabled={i===slider.slides.length-1} onClick={()=>move(i,1)}>↓</Button><Button type="button" size="sm" variant="outline" onClick={()=>setSlider({slides:slider.slides.filter((_,j)=>j!==i)})}><Trash2 className="size-4"/></Button></div>
+            <Input className="md:col-span-3" placeholder="Headline" value={slide.headline} onChange={(e)=>setSlide(i,{headline:e.target.value})}/>
+            <Input className="md:col-span-3" placeholder="Subtitle" value={slide.subtitle} onChange={(e)=>setSlide(i,{subtitle:e.target.value})}/>
+            <Input className="md:col-span-3" placeholder="Highlight tag" value={slide.highlight} onChange={(e)=>setSlide(i,{highlight:e.target.value})}/>
+            {slide.media_url && <div className="md:col-span-3">{slide.media_type==="video" ? <video src={slide.media_url} muted controls className="h-24 w-full rounded-lg object-cover"/> : <img src={slide.media_url} alt="" className="h-24 w-full rounded-lg object-cover"/>}</div>}
+          </div>
+        ))}
+        {slider.slides.length < 5 && <Button type="button" variant="outline" onClick={()=>setSlider({slides:[...slider.slides,{id:crypto.randomUUID(),media_type:"image",media_url:"",badge:"",headline:"",subtitle:"",highlight:"",active:true}]})}><Plus className="size-4"/> Add slide</Button>}
+      </div>
+      <Button onClick={()=>save.mutate(draft)}>Save Login Slider & Showcase</Button>
+    </div>
+  );
+}
+
+function FooterStudio() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [draft, setDraft] = useState<SiteSettings | null>(null);
+  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  const save = useMutation({
+    mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
+    onSuccess: () => { toast.success("Footer & 3D glow saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+  });
+  if (!draft) return <PageLoader />;
+  const footer = draft.footer_config;
+  const setFooter = (patch: Partial<typeof footer>) => setDraft({ ...draft, footer_config: { ...footer, ...patch } });
+  const setColumn = (i: number, patch: Partial<(typeof footer.columns)[number]>) => setFooter({ columns: footer.columns.map((c,j)=>j===i?{...c,...patch}:c) });
+  const id=()=>crypto.randomUUID();
+  return (
+    <div className="space-y-5" data-testid="footer-studio">
+      <div className={card + " grid gap-3 md:grid-cols-4"}>
+        <h3 className="font-heading text-xl md:col-span-4">Watermark & 3D Glow</h3>
+        <Input placeholder="Watermark text" value={footer.watermark_text} onChange={(e)=>setFooter({watermark_text:e.target.value})}/>
+        <label className="text-xs font-bold">Glow 1<Input type="color" value={footer.glow_color_1} onChange={(e)=>setFooter({glow_color_1:e.target.value})}/></label>
+        <label className="text-xs font-bold">Glow 2<Input type="color" value={footer.glow_color_2} onChange={(e)=>setFooter({glow_color_2:e.target.value})}/></label>
+        <label className="text-xs font-bold">Watermark base<Input type="color" value={footer.watermark_color} onChange={(e)=>setFooter({watermark_color:e.target.value})}/></label>
+        <label className="text-xs font-bold">Watermark glow<Input type="color" value={footer.watermark_glow_color || footer.glow_color_1} onChange={(e)=>setFooter({watermark_glow_color:e.target.value})}/></label>
+        <label className="text-xs font-bold">3D depth<Input type="color" value={footer.depth_color} onChange={(e)=>setFooter({depth_color:e.target.value})}/></label>
+        <label className="text-xs font-bold">Grid<Input type="color" value={footer.grid_color} onChange={(e)=>setFooter({grid_color:e.target.value})}/></label>
+        <label className="text-xs font-bold">Background<Input type="color" value={footer.background_color} onChange={(e)=>setFooter({background_color:e.target.value})}/></label>
+        <label className="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" checked={footer.spotlight_enabled} onChange={(e)=>setFooter({spotlight_enabled:e.target.checked})}/> Cursor spotlight</label>
+      </div>
+      <div className={card + " grid gap-3 md:grid-cols-3"}>
+        <h3 className="font-heading text-xl md:col-span-3">Brand Column</h3>
+        <Input placeholder="Logo URL" value={footer.logo_url} onChange={(e)=>setFooter({logo_url:e.target.value})}/>
+        <Input placeholder="Brand title" value={footer.brand_title} onChange={(e)=>setFooter({brand_title:e.target.value})}/>
+        <Input placeholder="Subtitle" value={footer.subtitle} onChange={(e)=>setFooter({subtitle:e.target.value})}/>
+        <Input placeholder="Address / CIN" value={footer.address} onChange={(e)=>setFooter({address:e.target.value})}/>
+        <Input placeholder="Phone" value={footer.phone} onChange={(e)=>setFooter({phone:e.target.value})}/>
+        <Input placeholder="Support email" value={footer.support_email} onChange={(e)=>setFooter({support_email:e.target.value})}/>
+        <Input className="md:col-span-3" placeholder="Copyright text" value={footer.copyright_text} onChange={(e)=>setFooter({copyright_text:e.target.value})}/>
+      </div>
+      <div className="space-y-3">
+        {footer.columns.map((column,i)=>(
+          <div key={column.id} className={card + " space-y-2"}>
+            <div className="flex gap-2"><Input value={column.title} onChange={(e)=>setColumn(i,{title:e.target.value})}/><Button type="button" size="sm" variant="outline" onClick={()=>setFooter({columns:footer.columns.filter((_,j)=>j!==i)})}><Trash2 className="size-4"/></Button></div>
+            {column.links.map((link,j)=><div key={link.id} className="grid gap-2 md:grid-cols-[1fr_2fr_auto]"><Input value={link.label} onChange={(e)=>setColumn(i,{links:column.links.map((x,k)=>k===j?{...x,label:e.target.value}:x)})}/><Input value={link.url} onChange={(e)=>setColumn(i,{links:column.links.map((x,k)=>k===j?{...x,url:e.target.value}:x)})}/><button className="text-rose-600" onClick={()=>setColumn(i,{links:column.links.filter((_,k)=>k!==j)})}><Trash2 className="size-4"/></button></div>)}
+            <Button type="button" size="sm" variant="outline" onClick={()=>setColumn(i,{links:[...column.links,{id:id(),label:"",url:""}]})}><Plus className="size-4"/> Add link</Button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" onClick={()=>setFooter({columns:[...footer.columns,{id:id(),title:"",links:[]}]})}><Plus className="size-4"/> Add column</Button>
+      </div>
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Socials & Highlights</h3>
+        {footer.socials.map((social,i)=><div key={i} className="grid gap-2 md:grid-cols-[1fr_1fr_2fr_1fr_auto]">
+          <select value={social.icon || social.label} onChange={(e)=>setFooter({socials:footer.socials.map((x,j)=>j===i?{...x,icon:e.target.value,label:x.label||e.target.value}:x)})} className="h-9 rounded-lg border px-2 text-sm">
+            {["Facebook","Instagram","YouTube","Telegram","WhatsApp","X / Twitter"].map((name)=><option key={name}>{name}</option>)}
+          </select>
+          <Input value={social.label} placeholder="Label" onChange={(e)=>setFooter({socials:footer.socials.map((x,j)=>j===i?{...x,label:e.target.value}:x)})}/>
+          <Input value={social.url} placeholder="Profile URL" onChange={(e)=>setFooter({socials:footer.socials.map((x,j)=>j===i?{...x,url:e.target.value}:x)})}/>
+          <Input value={social.icon_url || ""} placeholder="Custom icon URL" onChange={(e)=>setFooter({socials:footer.socials.map((x,j)=>j===i?{...x,icon_url:e.target.value}:x)})}/>
+          <UploadButton accept="image/*" label="Upload icon" onUploaded={(f)=>setFooter({socials:footer.socials.map((x,j)=>j===i?{...x,icon_url:f.url}:x)})}/>
+          <button className="text-rose-600" onClick={()=>setFooter({socials:footer.socials.filter((_,j)=>j!==i)})}><Trash2 className="size-4"/></button>
+        </div>)}
+        <Button type="button" size="sm" variant="outline" onClick={()=>setFooter({socials:[...footer.socials,{label:"",url:"",icon:"",icon_url:""}]})}><Plus className="size-4"/> Add social</Button>
+        <Textarea value={footer.highlights.join("\n")} onChange={(e)=>setFooter({highlights:e.target.value.split("\n").filter(Boolean)})}/>
+      </div>
+      <Button onClick={()=>save.mutate(draft)}>Save Footer & 3D Glow</Button>
+    </div>
+  );
+}
+
+function AuthKeysStudio() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["auth-config"], queryFn: () => apiGet<Record<string, unknown>>("/admin/auth-config") });
+  const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
+  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  const save = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiPost<Record<string, unknown>>("/admin/auth-config", body),
+    onSuccess: () => { toast.success("Auth & messaging settings saved"); void qc.invalidateQueries({ queryKey: ["auth-config"] }); },
+  });
+  if (!draft) return <PageLoader />;
+  const set = (key: string, value: unknown) => setDraft({ ...draft, [key]: value });
+  const nested = (section: string, key: string, value: unknown) => set(section, { ...((draft[section] as Record<string, unknown>) || {}), [key]: value });
+  return (
+    <div className="space-y-5" data-testid="auth-keys-studio">
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">Environment Mode</h3>
+        <div className="flex gap-2">{["testing", "live"].map((mode)=><Button key={mode} type="button" variant={draft.mode===mode?"default":"outline"} onClick={()=>set("mode",mode)}>{mode==="testing"?"TESTING MODE":"LIVE PRODUCTION"}</Button>)}</div>
+      </div>
+      <div className={card + " grid gap-3 md:grid-cols-2"}>
+        <h3 className="font-heading text-xl md:col-span-2">Login Methods</h3>
+        {([["google_enabled","Google (Gmail)"],["email_password","Email Password"],["email_otp","Email OTP"],["sms_otp","Mobile SMS OTP"],["whatsapp_otp","WhatsApp OTP"]] as const).map(([key,label])=> <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(draft[key])} onChange={(e)=>set(key,e.target.checked)} /> {label}</label>)}
+      </div>
+      <div className={card + " grid gap-3 md:grid-cols-2"}>
+        <h3 className="font-heading text-xl md:col-span-2">Google OAuth</h3>
+        <Input placeholder="Google Client ID" value={String(draft.google_client_id || "")} onChange={(e)=>set("google_client_id",e.target.value)} />
+        <Input placeholder="Google Client Secret" type="password" value={String(draft.google_client_secret || "")} onChange={(e)=>set("google_client_secret",e.target.value)} />
+        <Input className="md:col-span-2" placeholder="Authorized Redirect URI" value={String(draft.google_redirect_uri || "")} onChange={(e)=>set("google_redirect_uri",e.target.value)} />
+      </div>
+      <div className={card + " grid gap-3 md:grid-cols-2"}>
+        <h3 className="font-heading text-xl md:col-span-2">SMTP Email</h3>
+        {([["host","SMTP Host"],["port","SMTP Port"],["user","SMTP Username"],["pass","SMTP Password"],["from_name","Sender Name"],["from_email","Sender Email"]] as const).map(([key,label])=><Input key={key} type={key==="pass"?"password":"text"} placeholder={label} value={String(((draft.smtp as Record<string,unknown>)||{})[key]||"")} onChange={(e)=>nested("smtp",key,e.target.value)} />)}
+      </div>
+      <div className={card + " grid gap-3 md:grid-cols-2"}>
+        <h3 className="font-heading text-xl md:col-span-2">SMS Provider</h3>
+        <Input placeholder="Provider" value={String(((draft.sms as Record<string,unknown>)||{})["provider"]||"")} onChange={(e)=>nested("sms","provider",e.target.value)} />
+        <Input placeholder="API Key / Auth Token" type="password" value={String(((draft.sms as Record<string,unknown>)||{})["api_key"]||"")} onChange={(e)=>nested("sms","api_key",e.target.value)} />
+        <Input placeholder="Sender ID / Template ID" value={String(((draft.sms as Record<string,unknown>)||{})["sender"]||"")} onChange={(e)=>nested("sms","sender",e.target.value)} />
+        <Button variant="outline" type="button" onClick={()=>toast.info("Save keys, then use live provider test endpoint.")}>Send Test SMS</Button>
+      </div>
+      <div className={card + " grid gap-3 md:grid-cols-2"}>
+        <h3 className="font-heading text-xl md:col-span-2">WhatsApp Provider</h3>
+        <Input placeholder="Provider" value={String(((draft.whatsapp as Record<string,unknown>)||{})["provider"]||"")} onChange={(e)=>nested("whatsapp","provider",e.target.value)} />
+        <Input placeholder="Access Token" type="password" value={String(((draft.whatsapp as Record<string,unknown>)||{})["token"]||"")} onChange={(e)=>nested("whatsapp","token",e.target.value)} />
+        <Input placeholder="Phone Number ID" value={String(((draft.whatsapp as Record<string,unknown>)||{})["phone_number_id"]||"")} onChange={(e)=>nested("whatsapp","phone_number_id",e.target.value)} />
+        <Input placeholder="OTP Template Name" value={String(((draft.whatsapp as Record<string,unknown>)||{})["template"]||"")} onChange={(e)=>nested("whatsapp","template",e.target.value)} />
+        <Button variant="outline" type="button" onClick={()=>toast.info("Save keys, then use live provider test endpoint.")}>Send Test WhatsApp</Button>
+      </div>
+      <div className={card + " flex flex-wrap gap-5"}>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(draft.welcome_email)} onChange={(e)=>set("welcome_email",e.target.checked)} /> Send Welcome Email</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(draft.welcome_whatsapp)} onChange={(e)=>set("welcome_whatsapp",e.target.checked)} /> Send WhatsApp / Exam Alert</label>
+      </div>
+      <Button onClick={()=>save.mutate(draft)}>Save Auth & Messaging Keys</Button>
+    </div>
+  );
+}
+
+function ExamNotificationsHeroStudio() {
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const [draft,setDraft]=useState<SiteSettings|null>(null);
+  useEffect(()=>{if(data&&!draft)setDraft(data)},[data,draft]);
+  const save=useMutation({mutationFn:(body:SiteSettings)=>apiPut<SiteSettings>("/admin/site-config",body),onSuccess:()=>{toast.success("Exam hero saved");void qc.invalidateQueries({queryKey:["site"]})}});
+  if(!draft)return <PageLoader />;
+  const hero=draft.exam_notifications_hero;
+  const set=(patch:Partial<typeof hero>)=>setDraft({...draft,exam_notifications_hero:{...hero,...patch}});
+  return (
+    <div className={card+" space-y-4"} data-testid="exam-notifications-hero-studio">
+      <h3 className="font-heading text-xl">Exam Notifications Hero Studio</h3>
+      <div className="grid gap-3 md:grid-cols-2"><Input placeholder="Hero title" value={hero.title} onChange={(e)=>set({title:e.target.value})}/><Input placeholder="Subtitle" value={hero.subtitle} onChange={(e)=>set({subtitle:e.target.value})}/><Input className="md:col-span-2" placeholder="Watermark text" value={hero.watermark_text} onChange={(e)=>set({watermark_text:e.target.value})}/></div>
+      <div className="grid gap-3 md:grid-cols-5"><label className="text-xs font-bold">Primary<Input type="color" value={hero.primary_color} onChange={(e)=>set({primary_color:e.target.value})}/></label><label className="text-xs font-bold">Secondary<Input type="color" value={hero.secondary_color} onChange={(e)=>set({secondary_color:e.target.value})}/></label><label className="text-xs font-bold">Text<Input type="color" value={hero.text_color} onChange={(e)=>set({text_color:e.target.value})}/></label><label className="text-xs font-bold">Spotlight<Input type="color" value={hero.spotlight_color} onChange={(e)=>set({spotlight_color:e.target.value})}/></label></div>
+      <div className="grid gap-3 md:grid-cols-3"><select value={hero.media_type} onChange={(e)=>set({media_type:e.target.value})} className="h-9 rounded-lg border px-2 text-sm"><option value="gradient">Gradient Only</option><option value="image">Image</option><option value="video">Video</option></select><Input placeholder="Media URL" value={hero.media_url} onChange={(e)=>set({media_url:e.target.value})}/><select value={hero.animation_style} onChange={(e)=>set({animation_style:e.target.value})} className="h-9 rounded-lg border px-2 text-sm"><option value="spotlight">3D Spotlight + Floating Particles</option><option value="wave">3D Wave Pulse</option><option value="parallax">Subtle Parallax Glow</option><option value="static">Static</option></select></div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={hero.cursor_glow_enabled} onChange={(e)=>set({cursor_glow_enabled:e.target.checked})}/> Cursor 3D glow enabled</label>
+      <Button onClick={()=>save.mutate(draft)}>Save Exam Notifications Hero</Button>
+    </div>
+  );
+}
+
+export default function Admin() {
+  const { data: me, isLoading } = useMe();
+  const [activeSection, setActiveSection] = useState("overview");
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ command: true });
+  const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "admin" || me?.role === "manager" });
+  if (isLoading) return <PageLoader label="Checking admin access" />;
+  if (!me) return <Navigate to="/login" replace />;
+  if (me.role !== "admin" && me.role !== "manager") {
+    return <div className={card + " text-center"} data-testid="admin-forbidden"><p className="font-heading text-xl">Admin access only.</p><p className="mt-1 text-sm text-slate-500">This account is not an admin.</p></div>;
+  }
+  const folders: { id: string; title: string; items: [string, string, string][] }[] = [
+    { id: "command", title: "Command & 360° Analytics", items: [["overview", "Overview", "overview"], ["radar", "Live World & India Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business, Revenue & Exam Analytics", "analytics"]] },
+    { id: "content", title: "Content & Exams", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Official Exam Eligibility Rules", "exam-notifications"], ["questions", "Questions", "tests"], ["tests", "Test Series", "tests"], ["mains", "Mains PYQ", "mains-material"], ["materials", "Study Material", "mains-material"], ["pdf", "PDF → Test Converter", "pdf-converter"]] },
+    { id: "commerce", title: "Billing, GST & Commerce", items: [["gst", "GST & Invoice Settings", "gst"], ["orders", "Orders & Invoices", "orders"], ["shipping", "Shipping & Delivery", "shipping"], ["courses", "Courses", "courses"], ["store", "Store (Books & Notes)", "store"]] },
+    { id: "theme", title: "UI, 3D Theme & Sliders", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
+    { id: "security", title: "Team Roles, Keys & Security", items: [["roles", "Role-Based Access & Staff Managers", "roles"], ["auth-keys", "Auth, OTP & Messaging Keys", "keys"], ["payments", "Payment Gateway Keys", "keys"], ["account", "Admin Password", "account"]] },
+  ];
+  const canView = (module: string) => me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
+  return (
+    <div className="space-y-6" data-testid="admin-page">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Control Panel</p>
+        <h1 className="mt-2 font-heading text-4xl tracking-tight">Admin</h1>
+        <p className="text-sm text-slate-500">Everything here goes live on the site instantly.</p>
+      </div>
+      <Tabs value={activeSection} onValueChange={setActiveSection} orientation="vertical">
+        <div className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
+          <TabsList className="flex h-auto w-full flex-col items-stretch justify-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-4" data-testid="admin-control-sidebar">
+            {folders.map((folder) => {
+              const items = folder.items.filter(([, , module]) => canView(module));
+              if (!items.length && me.role !== "admin") return null;
+              const expanded = Boolean(openFolders[folder.id]);
+              return <section key={folder.id} className="overflow-hidden rounded-xl border border-slate-100">
+                <button type="button" onClick={() => setOpenFolders({ ...openFolders, [folder.id]: !expanded })} className="flex w-full items-center gap-2 bg-slate-50 px-3 py-2.5 text-left text-xs font-bold text-slate-700 hover:bg-slate-100">
+                  {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}<Folder className="size-4 text-sky-600" /><span>{folder.title}</span>
+                </button>
+                {expanded && <div className="space-y-1 p-1.5">{items.map(([value, label]) => <TabsTrigger key={value} value={value} data-testid={`admin-tab-${value}`} className="w-full justify-start rounded-lg px-3 py-2 text-left text-xs data-[state=active]:bg-sky-50 data-[state=active]:text-sky-800">{label}</TabsTrigger>)}</div>}
+              </section>;
+            })}
+          </TabsList>
+          <div className="min-w-0">
+        <TabsContent value="overview" className="mt-6"><Overview /></TabsContent>
+        <TabsContent value="business" className="mt-6"><BusinessAnalytics /></TabsContent>
+        <TabsContent value="radar" className="mt-6"><Customer360 liveOnly /></TabsContent>
+        <TabsContent value="customers" className="mt-6"><Customer360 /></TabsContent>
+        <TabsContent value="gst" className="mt-6"><GstInvoiceStudio /></TabsContent>
+        <TabsContent value="roles" className="mt-6"><StaffRolesManager /></TabsContent>
+        <TabsContent value="theme-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><ThemeStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="brand-header" className="mt-6"><AdminActionGate module="theme" action="can_edit"><BrandHeaderStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="login-slider" className="mt-6"><AdminActionGate module="theme" action="can_edit"><LoginSliderStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="footer-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><FooterStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="exam-hero" className="mt-6"><AdminActionGate module="theme" action="can_edit"><ExamNotificationsHeroStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="auth-keys" className="mt-6"><AdminActionGate module="keys" action="can_manage_keys"><AuthKeysStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="site" className="mt-6"><AdminActionGate module="theme" action="can_edit"><SiteEditor /></AdminActionGate></TabsContent>
+        <TabsContent value="pdf" className="mt-6"><AdminActionGate module="pdf-converter" action="can_create"><PdfImporter /></AdminActionGate></TabsContent>
+        <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>
+        <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
+        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><TestEngineStudio /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
+        <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
+        <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}
+          preview={(r) => (r.url ? <MediaView item={{ kind: String(r.kind) === "article" ? "pdf" : String(r.kind), url: String(r.url), caption: "" }} /> : <span className="text-xs text-slate-400">Preview appears after you add a file or link</span>)} /></TabsContent>
+        <TabsContent value="desks" className="mt-6"><CrudSection collection="boards" title="Desks (duplicable sections)" fields={BOARD_FIELDS} rowActions={(r) => <DuplicateBoardButton id={r.id} />} display={(r) => ({ primary: String(r.name), secondary: `/desk/${r.slug} · ${(r.categories as string[]).length} boxes · ${r.show_in_nav ? "in menu" : "hidden"}` })} /></TabsContent>
+        <TabsContent value="desk_posts" className="mt-6"><DeskPostsTab /></TabsContent>
+        <TabsContent value="eligibility-rules" className="mt-6"><AdminActionGate module="exam-notifications" action="can_edit"><ExamEligibilityRulesAdmin /></AdminActionGate></TabsContent>
+        <TabsContent value="courses" className="mt-6"><PaymentStatus /><CrudSection collection="courses" title="Courses & Subscriptions" fields={COURSE_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ₹${r.price}${r.period ?? ""} · ${r.published ? "published" : "draft"}` })} /></TabsContent>
+        <TabsContent value="store" className="mt-6"><CrudSection collection="products" title="Store products (delivered)" fields={PRODUCT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ₹${r.price} · ${r.weight_grams} g · ${r.published ? "published" : "draft"}` })} /></TabsContent>
+        <TabsContent value="orders" className="mt-6"><OrdersAdmin /></TabsContent>
+        <TabsContent value="payments" className="mt-6"><PaymentSettingsPanel /></TabsContent>
+        <TabsContent value="shipping" className="mt-6"><AdminActionGate module="shipping" action="can_edit"><ShippingSettingsPanel /></AdminActionGate></TabsContent>
+        <TabsContent value="media" className="mt-6"><MediaLibrary /></TabsContent>
+        <TabsContent value="account" className="mt-6">
+          <div className={card + " max-w-md"} data-testid="admin-password-section">
+            <p className="font-heading text-xl">Change admin password</p>
+            <p className="mb-4 mt-1 text-sm text-slate-500" data-testid="admin-account-email">Signed in as {me.email}. Other devices will be logged out.</p>
+            <ChangePasswordForm />
+          </div>
+        </TabsContent>
+          </div>
+        </div>
+      </Tabs>
+    </div>
+  );
+}

@@ -1,0 +1,486 @@
+import { useRef, useState } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { motion } from "motion/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  BarChart3, Bell, BookOpen, BrainCircuit, ChevronDown, Flame, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu,
+  MessageCircle, Newspaper, PenLine, Phone, Settings, Smartphone, Target, Zap, ClipboardList, Bot, Megaphone,
+  Package, ShoppingBag,
+} from "lucide-react";
+import { Facebook, Instagram, Send, Youtube } from "lucide-react";
+import { useMe } from "@/hooks/useMe";
+import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
+import { useSite } from "@/hooks/useSite";
+import { useAlertFeed } from "@/hooks/useAccess";
+import { apiGet, apiPost } from "@/lib/api";
+import type { Board, BrandHeaderConfig, NavItem, SiteSettings } from "@/lib/types";
+import { endSession } from "@/lib/session";
+import { setLang, t, useLang } from "@/lib/lang";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+
+/** "Selected *है*" → the starred words render in the primary colour. */
+export function Accent({ text, className = "text-sky-500" }: { text: string; className?: string }) {
+  return <>{text.split(/(\*[^*]+\*)/g).map((p, i) => (p.startsWith("*") && p.endsWith("*") && p.length > 2 ? <span key={i} className={className}>{p.slice(1, -1)}</span> : p))}</>;
+}
+
+export const DEFAULT_NAV: NavItem[] = [
+  { label: "Dashboard", to: "/dashboard", group: "main", highlight: false, badge: "" },
+  { label: "Current Affairs", to: "/current-affairs", group: "main", highlight: false, badge: "LIVE" },
+  { label: "Test Series", to: "/test-series", group: "main", highlight: false, badge: "" },
+  { label: "Mains", to: "/mains-evaluator", group: "more", highlight: false, badge: "" },
+  { label: "PYQ Practice", to: "/pyq-practice", group: "more", highlight: false, badge: "" },
+  { label: "AI Examiner", to: "/ai-examiner", group: "more", highlight: false, badge: "" },
+  { label: "AI Mentor", to: "/ai-mentor", group: "more", highlight: false, badge: "" },
+  { label: "Material", to: "/study-material", group: "more", highlight: false, badge: "" },
+  { label: "Analytics", to: "/analytics", group: "more", highlight: false, badge: "" },
+  { label: "Exam Alerts", to: "/alerts", group: "more", highlight: false, badge: "" },
+];
+
+const ICONS: [string, typeof Bell][] = [
+  ["/dashboard", LayoutDashboard], ["/current-affairs", Newspaper], ["/desk", Megaphone], ["/test-series", Target],
+  ["/courses", GraduationCap], ["/store", ShoppingBag], ["/orders", Package], ["/mains", PenLine], ["/pyq", ClipboardList], ["/ai-examiner", BrainCircuit],
+  ["/ai-mentor", Bot], ["/study", BookOpen], ["/analytics", BarChart3], ["/alerts", Bell], ["/admin", Settings],
+];
+const iconFor = (to: string) => ICONS.find(([p]) => to.startsWith(p))?.[1] ?? Zap;
+const slug = (to: string) => to.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "home";
+
+/** The menu: admin's list from site settings, else defaults with nav-visible desks after Current Affairs. */
+export function useNavItems(): NavItem[] {
+  const { data: site } = useSite();
+  const { data: boards } = useQuery({ queryKey: ["boards"], queryFn: () => apiGet<Board[]>("/boards"), staleTime: 60_000 });
+  if (site?.nav_items?.length) return site.nav_items.filter((n) => n.group !== "hidden" && !["/courses", "/store"].includes(n.to));
+  const desks: NavItem[] = (boards ?? []).filter((b) => b.show_in_nav).map((b) => ({ label: b.name, to: `/desk/${b.slug}`, group: "main", highlight: false, badge: "NEW" }));
+  return [...DEFAULT_NAV.slice(0, 2), ...desks, ...DEFAULT_NAV.slice(2)].filter((n) => !["/courses", "/store"].includes(n.to));
+}
+
+function BrandSpotlightText({ text, color, glow, effect, testid }: {
+  text: string; color: string; glow: string; effect: BrandHeaderConfig["text_hover_animation"]; testid: string;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [spot, setSpot] = useState({ x: 50, y: 50 });
+  const [active, setActive] = useState(false);
+  const onMove = (event: React.MouseEvent<HTMLSpanElement>) => {
+    if (!ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
+  };
+  return (
+    <span
+      ref={ref}
+      onMouseMove={onMove}
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={() => setActive(false)}
+      className={`brand-hover-text brand-hover-${effect}`}
+      style={{ color, textShadow: `0 2px 0 ${glow}22` }}
+      data-testid={testid}
+    >
+      {text}
+      {effect === "cursor-spotlight" && (
+        <span
+          aria-hidden
+          className="brand-hover-spotlight"
+          style={{
+            opacity: active ? 1 : 0,
+            backgroundImage: `radial-gradient(circle 150px at ${spot.x}% ${spot.y}%, ${glow} 0%, ${color} 44%, transparent 82%)`,
+            WebkitTextStroke: `0.6px ${glow}`,
+            filter: `drop-shadow(0 0 8px ${glow})`,
+          }}
+        >{text}</span>
+      )}
+    </span>
+  );
+}
+
+export function Logo({ light = false, preview }: { light?: boolean; preview?: Pick<SiteSettings, "brand_name" | "brand_tag" | "logo_url" | "brand_header_config"> }) {
+  const { data: site } = useSite();
+  const settings = preview ?? site;
+  const header = settings?.brand_header_config;
+  const name = header?.title_text.trim() || settings?.brand_name || "KalamRobot";
+  const tagline = header?.punchline_text.trim() || settings?.brand_tag || "";
+  const image = header?.logo_image_url.trim() || settings?.logo_url || "";
+  const monogram = header?.monogram.trim() || name.slice(0, 1).toUpperCase();
+  const animation = header?.animation_style || "rotating-cube";
+  const gradient1 = header?.logo_gradient_1 || "#0EA5E9";
+  const gradient2 = header?.logo_gradient_2 || "#8B5CF6";
+  const speed = header?.animation_speed || 1;
+  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const onLogoMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (animation === "static") return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTilt({
+      x: ((event.clientY - rect.top) / rect.height - 0.5) * -26,
+      y: ((event.clientX - rect.left) / rect.width - 0.5) * 32,
+    });
+  };
+  const faces = ["front", "back", "right", "left", "top", "bottom"];
+  return (
+    <Link to="/" className="group flex min-w-0 items-center gap-3" data-testid="brand-logo" aria-label={`${name}${tagline ? ` — ${tagline}` : ""}`}>
+      <div
+        className="brand-logo-scene shrink-0"
+        onMouseMove={onLogoMove}
+        onMouseLeave={() => setTilt({ x: 0, y: 0 })}
+        style={{ transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)` }}
+        data-animation-style={animation}
+        aria-hidden="true"
+      >
+        <div className={`brand-logo-cube brand-logo-${animation}`} style={{ animationDuration: `${9 / Math.max(0.3, speed)}s` }}>
+          {faces.map((face, index) => (
+            <span key={face} className={`brand-logo-face brand-logo-face-${face}`} style={{ backgroundImage: `linear-gradient(145deg, ${gradient1}E8, ${gradient2}D8)` }}>
+              {image
+                ? <img src={image} alt="" className="size-7 rounded-lg object-contain" loading={index === 0 ? "eager" : "lazy"} />
+                : <span className="font-heading text-lg font-black text-white drop-shadow-lg">{monogram}</span>}
+            </span>
+          ))}
+        </div>
+      </div>
+      <span className="flex min-w-0 flex-col justify-center gap-1">
+        <BrandSpotlightText
+          text={name}
+          color={header?.title_color || (light ? "#FFFFFF" : "#0F172A")}
+          glow={header?.spotlight_color || "#22D3EE"}
+          effect={header?.text_hover_animation || "cursor-spotlight"}
+          testid="brand-name"
+        />
+        {tagline && <BrandSpotlightText
+          text={tagline}
+          color={header?.punchline_color || (light ? "#FDE68A" : "#B45309")}
+          glow={header?.spotlight_color || "#22D3EE"}
+          effect={header?.text_hover_animation || "cursor-spotlight"}
+          testid="brand-tag"
+        />}
+      </span>
+    </Link>
+  );
+}
+
+function SocialIcon({ social }: { social: { label: string; icon?: string; icon_url?: string } }) {
+  const key = (social.icon || social.label).toLowerCase();
+  if (social.icon_url) return <img src={social.icon_url} alt={social.label} className="h-5 w-5 object-contain" />;
+  if (key.includes("facebook")) return <Facebook className="size-5" />;
+  if (key.includes("instagram")) return <Instagram className="size-5" />;
+  if (key.includes("youtube")) return <Youtube className="size-5" />;
+  if (key.includes("telegram")) return <Send className="size-5" />;
+  if (key.includes("whatsapp")) return <MessageCircle className="size-5" />;
+  return <span className="text-xs font-black">{social.label.slice(0, 2).toUpperCase()}</span>;
+}
+
+function NavPill({ item }: { item: NavItem }) {
+  const lang = useLang();
+  const Icon = iconFor(item.to);
+  return (
+    <NavLink to={item.to} data-testid={`nav-link-${slug(item.to)}`} className="relative">
+      {({ isActive }) => (
+        <span className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-[13px] font-semibold transition-colors ${
+          isActive ? "text-sky-700" : item.highlight ? "text-white" : "text-slate-600 hover:text-slate-900"}`}>
+          {isActive && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-full bg-sky-100/90 ring-1 ring-sky-200" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+          {item.highlight && !isActive && <span className="absolute inset-0 animate-[shimmer_3s_linear_infinite] rounded-full bg-[linear-gradient(110deg,var(--color-sky-600),var(--color-emerald-600),var(--color-sky-600))] bg-[length:200%_100%] shadow-md shadow-sky-600/30" />}
+          <Icon className="relative size-4" />
+          <span className="relative">{t(item.label, lang)}</span>
+          {item.badge && (
+            <span className={`relative rounded px-1 text-[9px] font-black leading-4 ${item.badge === "LIVE" ? "animate-pulse bg-rose-600 text-white" : "bg-amber-400 text-slate-900"}`}>{item.badge}</span>
+          )}
+        </span>
+      )}
+    </NavLink>
+  );
+}
+
+function DesktopNav() {
+  const { data: me } = useMe();
+  const { data: site } = useSite();
+  const { pathname } = useLocation();
+  const lang = useLang();
+  const examHelp = [
+    { label: "Mains PYQ Practice", to: "/pyq-practice", Icon: ClipboardList },
+    { label: "AI Examiner", to: "/ai-examiner", Icon: BrainCircuit },
+    { label: "AI Mentor", to: "/ai-mentor", Icon: Bot },
+    { label: "Study Material", to: "/study-material", Icon: BookOpen },
+  ];
+  const authenticated = [
+    { label: "Dashboard", to: "/dashboard" },
+    { label: "Analytics", to: "/analytics" },
+    { label: "Exam Alerts", to: "/alerts" },
+  ];
+  return (
+    <nav className="hidden items-center gap-1 rounded-full border border-slate-200/80 bg-white/75 p-1 shadow-[0_10px_35px_-18px_rgba(15,23,42,.45)] backdrop-blur-xl lg:flex" data-testid="desktop-nav">
+      <NavLink to="/current-affairs" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-current-affairs">
+        Current Affairs
+        <span className="relative flex items-center gap-1 rounded-full bg-rose-600 px-1.5 py-0.5 text-[8px] font-black text-white shadow-[0_0_12px_rgba(225,29,72,.75)]">
+          <span className="absolute size-2 animate-ping rounded-full bg-rose-300" /><span className="relative size-1.5 rounded-full bg-white" />LIVE
+        </span>
+      </NavLink>
+      <NavLink to="/desk/exam-notifications" className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
+        Exam Notifications
+        {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
+      </NavLink>
+      <NavLink to="/test-series" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Test Series</NavLink>
+      <DropdownMenu>
+        <DropdownMenuTrigger data-testid="nav-exam-help" className="flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 outline-none hover:bg-sky-50">
+          Exam Help <ChevronDown className="size-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-64 rounded-2xl border-white/60 bg-white/90 p-2 shadow-[0_24px_60px_-20px_rgba(15,23,42,.55)] backdrop-blur-xl">
+          {examHelp.map(({ label, to, Icon }) => (
+            <DropdownMenuItem key={to} render={<Link to={to} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-sky-50"><span className="flex size-8 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-violet-500 text-white shadow-md"><Icon className="size-4" /></span>{label}</Link>} />
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {me && authenticated.map((item) => (
+        <NavLink key={item.to} to={item.to} className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{item.label}</NavLink>
+      ))}
+      {me?.role === "admin" && <NavLink to="/admin" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Admin</NavLink>}
+    </nav>
+  );
+}
+
+function MobileNav({ onNavigate }: { onNavigate: () => void }) {
+  const { data: me } = useMe();
+  const { data: site } = useSite();
+  const all = [
+    { label: "Current Affairs", to: "/current-affairs" },
+    { label: `Exam Notifications${site?.new_badge_visible ? ` ${site.new_badge_text || "NEW"}` : ""}`, to: "/desk/exam-notifications" },
+    { label: "Test Series", to: "/test-series" },
+    { label: "Mains PYQ Practice", to: "/pyq-practice" },
+    { label: "AI Examiner", to: "/ai-examiner" },
+    { label: "AI Mentor", to: "/ai-mentor" },
+    { label: "Study Material", to: "/study-material" },
+    ...(me ? [{ label: "Dashboard", to: "/dashboard" }, { label: "Analytics", to: "/analytics" }, { label: "Exam Alerts", to: "/alerts" }] : []),
+    ...(me?.role === "admin" ? [{ label: "Admin", to: "/admin" }] : []),
+  ];
+  return (
+    <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
+      {all.map((item) => (
+        <NavLink key={item.to} to={item.to} onClick={onNavigate} data-testid={`mobile-nav-${slug(item.to)}`}
+          className={({ isActive }) => `flex flex-col items-start gap-2 rounded-2xl border p-3 text-sm font-semibold transition-colors ${isActive ? "border-sky-300 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+          <Zap className="size-5 text-sky-600" />{item.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+export function LangToggle() {
+  const lang = useLang();
+  return (
+    <button data-testid="lang-toggle" onClick={() => setLang(lang === "hi" ? "en" : "hi")} title="Hindi Medium mode"
+      className="flex items-center rounded-full border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
+      <span className={`rounded-full px-2 py-1 transition-colors ${lang === "en" ? "bg-sky-600 text-white" : "text-slate-500"}`}>EN</span>
+      <span className={`rounded-full px-2 py-1 transition-colors ${lang === "hi" ? "bg-sky-600 text-white" : "text-slate-500"}`}>हिं</span>
+    </button>
+  );
+}
+
+function AlertBell() {
+  const { data } = useAlertFeed();
+  const qc = useQueryClient();
+  const unread = data?.unread ?? 0;
+  return (
+    <Popover onOpenChange={(o) => { if (o && unread) void apiPost("/alerts/seen").then(() => qc.invalidateQueries({ queryKey: ["alerts", "feed"] })); }}>
+      <PopoverTrigger data-testid="header-alert-bell" className="relative flex size-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition-colors hover:text-sky-700">
+        <Bell className={`size-4 ${unread ? "animate-[wiggle_1.2s_ease-in-out_infinite]" : ""}`} />
+        {unread > 0 && <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white" data-testid="header-alert-count">{unread}</span>}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0" data-testid="alert-popover">
+        <div className="flex items-center justify-between border-b px-4 py-3"><p className="font-heading text-base font-bold">Exam alerts</p><Link to="/alerts" className="text-xs font-semibold text-sky-700">Manage</Link></div>
+        <ul className="max-h-80 divide-y overflow-y-auto">
+          {(data?.items ?? []).slice(0, 8).map((a) => (
+            <li key={a.post.id}><Link to={`/desk/${a.board_slug}/${a.post.id}`} className={`block px-4 py-2.5 text-sm hover:bg-slate-50 ${a.unread ? "bg-sky-50/60" : ""}`}>
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-600">{a.post.org} · {a.post.category}</span>
+              <span className="mt-0.5 block font-medium text-slate-800">{a.post.title}</span></Link></li>
+          ))}
+          {!data?.items.length && <li className="px-4 py-6 text-center text-sm text-slate-500">Follow exams like UPSC or SSC to get alerts here. <Link to="/alerts" className="font-semibold text-sky-700">Choose exams</Link></li>}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function UserArea() {
+  const { data: me } = useMe();
+  const [pwOpen, setPwOpen] = useState(false);
+  if (!me) {
+    return (
+      <div className="flex items-center gap-2">
+        <Link to="/login" data-testid="header-login-button" className="rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition-transform hover:-translate-y-0.5">Login</Link>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <AlertBell />
+      <DropdownMenu>
+        <DropdownMenuTrigger data-testid="header-user-menu" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">
+          <span className="flex size-8 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 font-heading text-sm font-bold text-white">{me.name.slice(0, 1).toUpperCase()}</span>
+          <span className="hidden items-center gap-2 text-xs font-bold sm:flex">
+            <span className="flex items-center gap-0.5 text-orange-600" data-testid="header-streak-pill"><Flame className="size-3.5" />{me.streak_count}</span>
+            <span className="flex items-center gap-0.5 text-emerald-700" data-testid="header-xp-pill"><Zap className="size-3.5" />{me.xp.toLocaleString("en-IN")}</span>
+          </span>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem render={<Link to="/alerts" data-testid="menu-alerts"><Bell className="size-4" /> Exam Alerts</Link>} />
+          <DropdownMenuItem render={<Link to="/analytics"><BarChart3 className="size-4" /> Analytics</Link>} />
+          {me.role === "admin" && <DropdownMenuItem render={<Link to="/admin" data-testid="menu-admin"><Settings className="size-4" /> Admin panel</Link>} />}
+          <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change password</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem data-testid="header-logout-button" variant="destructive" onClick={() => void endSession("/")}><LogOut className="size-4" /> Log out</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+    </div>
+  );
+}
+
+export function SiteHeader() {
+  const [open, setOpen] = useState(false);
+  const { data: site } = useSite();
+  return (
+    <div className="sticky top-0 z-50" data-testid="site-header">
+      {site?.header_ticker && (
+        <div className="overflow-hidden bg-gradient-to-r from-slate-950 via-sky-950 to-slate-950 py-1.5 text-xs font-medium text-white" data-testid="header-ticker">
+          <div className="flex w-max animate-[ticker_40s_linear_infinite] gap-16 whitespace-nowrap">
+            {[0, 1, 2].map((k) => <span key={k}>{site.header_ticker}</span>)}
+          </div>
+        </div>
+      )}
+      <header className="relative flex min-h-16 items-center justify-between gap-3 px-4 py-2 backdrop-blur-xl sm:px-6" style={{ background: `${site?.navbar_background || "#FFFFFF"}D9` }}>
+        <div className="min-w-0 max-w-[42vw] shrink-0 lg:max-w-[360px]"><Logo /></div>
+        <DesktopNav />
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="hidden sm:block"><LangToggle /></div>
+          <UserArea />
+          <Sheet open={open} onOpenChange={setOpen}>
+            <SheetTrigger data-testid="header-mobile-menu" className="rounded-full border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="size-5" /></SheetTrigger>
+            <SheetContent side="right" className="w-80 overflow-y-auto p-5">
+              <SheetTitle><Logo /></SheetTitle>
+              <div className="mt-4 sm:hidden"><LangToggle /></div>
+              <MobileNav onNavigate={() => setOpen(false)} />
+            </SheetContent>
+          </Sheet>
+        </div>
+        <span className="absolute inset-x-0 bottom-0 h-[2px] animate-[shimmer_6s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--color-sky-500),var(--color-emerald-500),#f59e0b,transparent)] bg-[length:200%_100%]" />
+      </header>
+    </div>
+  );
+}
+
+export function SiteFooter() {
+  const { data: site } = useSite();
+  const footer = site?.footer_config;
+  const footerRef = useRef<HTMLElement>(null);
+  const [spot, setSpot] = useState({ x: 50, y: 50 });
+  const onMove = (event: React.MouseEvent<HTMLElement>) => {
+    if (!footer?.spotlight_enabled || !footerRef.current) return;
+    const rect = footerRef.current.getBoundingClientRect();
+    setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
+  };
+  if (!footer) return null;
+  const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
+  return (
+    <footer ref={footerRef} onMouseMove={onMove} className="relative isolate overflow-hidden border-t border-white/10 pt-14" style={{ background: footer.background_color, color: footer.text_color }} data-testid="site-footer">
+      <div className="pointer-events-none absolute inset-0 opacity-80" style={{ background: footer.spotlight_enabled ? `radial-gradient(circle 280px at ${spot.x}% ${spot.y}%, ${footer.glow_color_1}55, ${footer.glow_color_2}22 32%, transparent 68%)` : "none" }} />
+      {footer.spotlight_enabled && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-[260px]"
+          style={{
+            backgroundImage: `linear-gradient(${footer.grid_color}2A 1px, transparent 1px), linear-gradient(90deg, ${footer.grid_color}2A 1px, transparent 1px)`,
+            backgroundSize: "28px 28px",
+            maskImage: `radial-gradient(circle 190px at ${spot.x}% ${spot.y}% , black 0, transparent 72%)`,
+            WebkitMaskImage: `radial-gradient(circle 190px at ${spot.x}% ${spot.y}% , black 0, transparent 72%)`,
+            opacity: 0.65,
+          }}
+        />
+      )}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-8 overflow-hidden text-center font-heading text-[16vw] font-black leading-none tracking-tighter [transform-style:preserve-3d]" data-testid="footer-watermark">
+        <span
+          className="block opacity-10"
+          style={{
+            WebkitTextStroke: `1px ${footer.watermark_color}`,
+            color: `${footer.watermark_color}26`,
+            textShadow: `8px 10px 0 ${footer.depth_color}55, 16px 20px 28px ${footer.depth_color}99`,
+          }}
+        >
+          {footer.watermark_text}
+        </span>
+        {footer.spotlight_enabled && (
+          <span
+            className="footer-watermark-glow absolute inset-0 block"
+            style={{
+              color: "transparent",
+              WebkitBackgroundClip: "text",
+              backgroundClip: "text",
+              backgroundImage: `radial-gradient(circle 210px at ${spot.x}% ${spot.y}%, ${footer.glow_color_1} 0%, ${footer.glow_color_2} 38%, transparent 72%)`,
+              WebkitMaskImage: `radial-gradient(circle 190px at ${spot.x}% ${spot.y}%, black 0%, rgba(0,0,0,.95) 38%, transparent 72%)`,
+              maskImage: `radial-gradient(circle 190px at ${spot.x}% ${spot.y}%, black 0%, rgba(0,0,0,.95) 38%, transparent 72%)`,
+              WebkitTextStroke: `1px ${footer.watermark_glow_color || footer.glow_color_1}`,
+              textShadow: `0 0 18px ${footer.watermark_glow_color || footer.glow_color_1}, 12px 16px 34px ${footer.glow_color_2}`,
+              transform: "translateZ(18px)",
+            }}
+          >
+            {footer.watermark_text}
+          </span>
+        )}
+      </div>
+      <div className="relative z-10 mx-auto grid max-w-7xl gap-10 px-4 pb-12 sm:px-8 md:grid-cols-[1.35fr_repeat(3,1fr)_1.15fr]">
+        <div className="space-y-4">
+          {footer.logo_url ? <img src={footer.logo_url} alt={footer.brand_title} className="h-14 rounded-xl object-contain" /> : <div className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-violet-500 font-heading text-xl font-bold text-white">{footer.brand_title.slice(0,1)}</div>}
+          <h2 className="font-heading text-2xl font-bold">{footer.brand_title}</h2>
+          <p className="text-sm opacity-75">{footer.subtitle}</p>
+          {footer.address && <p className="text-xs opacity-65">{footer.address}</p>}
+          {footer.phone && <a href={`tel:${footer.phone}`} className="block text-sm opacity-90">{footer.phone}</a>}
+          {footer.support_email && <a href={`mailto:${footer.support_email}`} className="block text-sm opacity-90">{footer.support_email}</a>}
+        </div>
+        {footer.columns.slice(0,4).map((column) => (
+          <div key={column.id} className="space-y-3">
+            <h3 className="text-xs font-black uppercase tracking-[0.18em] text-sky-300">{column.title}</h3>
+            <div className="space-y-2">{column.links.map((link)=>(link.url.startsWith("/") ? <Link key={link.id} to={link.url} className="block text-sm opacity-75 transition-all hover:translate-x-1 hover:opacity-100">{link.label}</Link> : <a key={link.id} href={link.url} target="_blank" rel="noreferrer" className="block text-sm opacity-75 transition-all hover:translate-x-1 hover:opacity-100">{link.label}</a>))}</div>
+          </div>
+        ))}
+        <div className="space-y-4">
+          <h3 className="text-xs font-black uppercase tracking-[0.18em] text-violet-300">Highlights</h3>
+          <div className="flex flex-wrap gap-2">{footer.highlights.map((item,i)=><span key={i} className="rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs backdrop-blur">{item}</span>)}</div>
+          <div className="grid grid-cols-5 gap-2">{footer.socials.map((social,i)=><a key={i} href={social.url || "#"} target="_blank" rel="noreferrer" title={social.label} className="flex aspect-square items-center justify-center rounded-xl border border-white/15 bg-white/5 text-white shadow-[0_12px_30px_-18px_rgba(56,189,248,.9)] transition-transform hover:-translate-y-1 hover:rotate-3"><SocialIcon social={social} /></a>)}</div>
+        </div>
+      </div>
+      <div className="relative z-10 border-t border-white/10">
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
+          <div className="flex flex-wrap gap-4">{(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}</div>
+        </div>
+      </div>
+    </footer>
+  );
+}
+
+export default function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-svh bg-[#F8FAFC] text-slate-900">
+      <SiteHeader />
+      <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-8">{children}</main>
+      <SiteFooter />
+    </div>
+  );
+}
+
+export function PageLoader({ label = "Loading" }: { label?: string }) {
+  return (
+    <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3" data-testid="page-loader">
+      <div className="size-8 animate-spin rounded-full border-[3px] border-sky-200 border-t-sky-600" />
+      <p className="text-sm text-slate-500">{label}</p>
+    </div>
+  );
+}
+
+export function OfflineNotice({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm" data-testid="offline-notice">
+      <p className="font-heading text-xl text-slate-900">{title}</p>
+      <p className="mt-2 text-sm text-slate-500">{hint}</p>
+    </div>
+  );
+}

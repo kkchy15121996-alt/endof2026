@@ -1,0 +1,271 @@
+"""Auth routes: signup / login / logout / me — httpOnly cookie sessions."""
+
+import hashlib
+import logging
+import os
+import secrets
+import uuid
+from html import escape
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+
+from lib.auth import (
+    COOKIE_NAME,
+    add_xp,
+    create_session,
+    current_user,
+    destroy_session,
+    hash_password,
+    require_user,
+    role_of,
+    set_session_cookie,
+    touch_activity,
+    verify_password,
+)
+from lib.db import db
+from emailer import send_email
+from models.auth import ForgotPassword, PasswordChange, ResetPassword, UserCreate, UserLogin, UserOut
+from pydantic import BaseModel
+from auth_providers import get_auth_config, send_otp, verify_otp
+
+router = APIRouter(prefix="/auth")
+logger = logging.getLogger(__name__)
+RESET_MINUTES = 30
+
+
+class SendOtpIn(BaseModel):
+    channel: str
+    target: str
+
+
+class VerifyOtpIn(BaseModel):
+    channel: str
+    target: str
+    otp: str
+    name: str = ""
+
+
+class GoogleAuthIn(BaseModel):
+    credential: str = ""
+
+
+async def _record_auth_event(user: dict, event_type: str, request: Request) -> None:
+    now = datetime.now(timezone.utc)
+    await db.user_activities.insert_one({
+        "id": str(uuid.uuid4()), "user_id": user["id"], "event_type": event_type,
+        "page": "/login", "duration_seconds": 0,
+        "metadata": {"user_agent": request.headers.get("user-agent", "")[:300]},
+        "created_at": now,
+    })
+    await db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now, "last_seen_at": now}})
+
+
+@router.post("/send-otp")
+async def send_auth_otp(body: SendOtpIn):
+    config = await get_auth_config(db)
+    enabled = {
+        "email": config.get("email_otp", True),
+        "sms": config.get("sms_otp", True),
+        "whatsapp": config.get("whatsapp_otp", True),
+    }
+    if not enabled.get(body.channel.lower(), False):
+        raise HTTPException(403, f"{body.channel} OTP is disabled")
+    return await send_otp(db, body.channel, body.target, config)
+
+
+@router.post("/verify-otp", response_model=UserOut)
+async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Response):
+    await verify_otp(db, body.channel, body.target, body.otp)
+    channel = body.channel.lower()
+    target = body.target.strip().lower() if channel == "email" else body.target.strip()
+    lookup = {"email": target} if channel == "email" else {"mobile": target}
+    doc = await db.users.find_one(lookup)
+    if not doc:
+        doc = {
+            "id": str(uuid.uuid4()),
+            "name": body.name.strip() or ("Aspirant"),
+            "email": target if channel == "email" else f"{channel}-{target}@local.invalid",
+            "mobile": target if channel in {"sms", "whatsapp"} else "",
+            "password_hash": "",
+            "created_at": datetime.now(timezone.utc),
+            "signup_source": {"email": "Email OTP", "sms": "Mobile OTP", "whatsapp": "WhatsApp OTP"}.get(channel, "OTP"),
+            "streak_count": 0,
+            "streak_last": None,
+            "xp": 0,
+        }
+        await db.users.insert_one(doc)
+    set_session_cookie(response, await create_session(doc["id"]))
+    await _record_auth_event(doc, "login", request)
+    return _out(doc)
+
+
+@router.post("/google", response_model=UserOut)
+async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
+    config = await get_auth_config(db)
+    if not config.get("google_enabled", True):
+        raise HTTPException(403, "Google login is disabled")
+    if config.get("mode", "testing") == "testing":
+        email = "test@gmail.com"
+        name = "Google Test User"
+    else:
+        if not config.get("google_client_id"):
+            raise HTTPException(503, "Google Client ID is not configured")
+        if not body.credential:
+            raise HTTPException(422, "Google credential is required")
+        import httpx
+        async with httpx.AsyncClient(timeout=15) as client:
+            token_response = await client.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential})
+        if token_response.is_error:
+            raise HTTPException(401, "Invalid Google credential")
+        claims = token_response.json()
+        if claims.get("aud") != config["google_client_id"]:
+            raise HTTPException(401, "Google credential audience mismatch")
+        email = str(claims.get("email", "")).lower()
+        name = str(claims.get("name", "") or "Google User")
+        if not email:
+            raise HTTPException(401, "Google credential has no email")
+    doc = await db.users.find_one({"email": email})
+    if not doc:
+        doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "streak_count": 0, "streak_last": None, "xp": 0}
+        await db.users.insert_one(doc)
+    set_session_cookie(response, await create_session(doc["id"]))
+    await _record_auth_event(doc, "login", request)
+    return _out(doc)
+
+
+def _out(doc: dict) -> UserOut:
+    return UserOut(
+        id=doc["id"],
+        name=doc["name"],
+        email=doc["email"],
+        streak_count=doc.get("streak_count", 0),
+        streak_last=doc.get("streak_last"),
+        xp=doc.get("xp", 0),
+        role=role_of(doc),
+        created_at=doc.get("created_at") or datetime.now(timezone.utc),
+    )
+
+
+@router.post("/signup", response_model=UserOut)
+async def signup(input: UserCreate, request: Request, response: Response):
+    config = await get_auth_config(db)
+    if not config.get("email_password", True):
+        raise HTTPException(403, "Email/password signup is disabled")
+    if len(input.password) < 8:
+        raise HTTPException(status_code=422, detail="password must be at least 8 characters")
+    email = input.email.lower()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=409, detail="an account with this email already exists")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": input.name.strip() or "Aspirant",
+        "email": email,
+        "password_hash": hash_password(input.password),
+        "created_at": datetime.now(timezone.utc),
+        "signup_source": "Email",
+        "streak_count": 0,
+        "streak_last": None,
+        "xp": 0,
+    }
+    await db.users.insert_one(doc)
+    set_session_cookie(response, await create_session(doc["id"]))
+    await _record_auth_event(doc, "signup", request)
+    return _out(doc)
+
+
+@router.post("/login", response_model=UserOut)
+async def login(input: UserLogin, request: Request, response: Response):
+    config = await get_auth_config(db)
+    if not config.get("email_password", True):
+        raise HTTPException(403, "Email/password login is disabled")
+    doc = await db.users.find_one({"email": input.email.strip().lower()})
+    if not doc or not verify_password(input.password, doc.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="invalid email or password")
+    await touch_activity(doc)  # a returning login keeps the streak alive
+    set_session_cookie(response, await create_session(doc["id"]))
+    await _record_auth_event(doc, "login", request)
+    return _out(doc)
+
+
+@router.post("/logout")
+async def logout(request: Request, response: Response):
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        await destroy_session(token)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@router.post("/change-password")
+async def change_password(input: PasswordChange, request: Request, user: dict = Depends(require_user)):
+    if not verify_password(input.current_password, user.get("password_hash", "")):
+        raise HTTPException(status_code=400, detail="current password is incorrect")
+    if len(input.new_password) < 8:
+        raise HTTPException(status_code=422, detail="new password must be at least 8 characters")
+    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(input.new_password)}})
+    # sign out every other device; keep this one
+    await db.sessions.delete_many({"user_id": user["id"], "token": {"$ne": request.cookies.get(COOKIE_NAME)}})
+    return {"ok": True}
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@router.post("/forgot-password")
+async def forgot_password(input: ForgotPassword):
+    """Always answers ok, so the response never reveals whether an email has an account."""
+    now = datetime.now(timezone.utc)
+    user = await db.users.find_one({"email": input.email.lower()})
+    base = (os.environ.get("APP_URL") or "").rstrip("/")
+    if not user or not base.startswith("https://"):
+        return {"ok": True}
+    # one reset email per account per minute
+    if await db.password_resets.find_one({"user_id": user["id"], "created_at": {"$gt": now - timedelta(minutes=1)}}):
+        return {"ok": True}
+    token = secrets.token_urlsafe(32)
+    await db.password_resets.insert_one({
+        "token_hash": _token_hash(token), "user_id": user["id"], "created_at": now,
+        "expires_at": now + timedelta(minutes=RESET_MINUTES), "used": False,
+    })
+    site = await db.site_settings.find_one({"key": "main"}, {"brand_name": 1}) or {}
+    brand = site.get("brand_name") or "KalamRobot"
+    url = f"{base}/reset-password?token={token}"
+    html = (
+        '<table role="presentation" width="100%" style="background:#f8fafc"><tr><td style="padding:24px;font-family:Arial,sans-serif">'
+        f'<h2 style="margin:0 0 12px;color:#0f172a">Reset your {escape(brand)} password</h2>'
+        f'<p style="margin:0 0 18px;color:#334155">Hi {escape(user.get("name", "there"))}, use the button below to choose a new password. '
+        f'The link works once and expires in {RESET_MINUTES} minutes.</p>'
+        f'<a href="{escape(url)}" style="background:#0284c7;color:#fff;padding:10px 20px;border-radius:999px;text-decoration:none">Choose a new password</a>'
+        f'<p style="font-size:12px;color:#94a3b8;margin-top:24px">If you did not ask for this, ignore this email and your password stays the same. '
+        f'Sent by {escape(brand)}.</p>'
+        '</td></tr></table>'
+    )
+    try:
+        await send_email(to=[user["email"]], subject=f"Reset your {brand} password", html=html, from_name=brand)
+    except Exception as exc:  # never leak send failures (or account existence) to the caller
+        logger.warning("password reset email failed: %s", exc)
+    return {"ok": True}
+
+
+@router.post("/reset-password")
+async def reset_password(input: ResetPassword):
+    if len(input.new_password) < 8:
+        raise HTTPException(status_code=422, detail="new password must be at least 8 characters")
+    now = datetime.now(timezone.utc)
+    # atomic single-use claim
+    rec = await db.password_resets.find_one_and_update(
+        {"token_hash": _token_hash(input.token), "used": False, "expires_at": {"$gt": now}},
+        {"$set": {"used": True, "used_at": now}},
+    )
+    if not rec:
+        raise HTTPException(status_code=400, detail="this reset link is invalid or has expired — request a new one")
+    await db.users.update_one({"id": rec["user_id"]}, {"$set": {"password_hash": hash_password(input.new_password)}})
+    await db.sessions.delete_many({"user_id": rec["user_id"]})  # sign out everywhere
+    return {"ok": True}
+
+
+@router.get("/me", response_model=UserOut | None)
+async def me(user: dict | None = Depends(current_user)):
+    return _out(user) if user else None  # 200 + null when signed out: public pages stay error-free
