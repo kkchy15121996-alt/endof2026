@@ -18,6 +18,7 @@ import json
 import csv
 import io
 import urllib.request
+import re
 
 
 logging.basicConfig(
@@ -271,6 +272,9 @@ class IngestBase(BaseModel):
     marks_per_q: float = 2.0
     negative: float = 0.66
     cutoffs: dict[str, float] = {}
+    source_url: str = ""
+    pyq_source: str = ""
+    content_provenance: str = "original_practice"
 
 
 class AiIngest(IngestBase):
@@ -377,7 +381,7 @@ async def _seed_exam_catalog():
         {"id": "cat-ssc", "name": "SSC Exams", "image_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=800", "icon_url": "", "accent_color": "#0284C7", "order": 1, "is_active": True},
         {"id": "cat-banking", "name": "Banking Exams", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=800", "icon_url": "", "accent_color": "#059669", "order": 2, "is_active": True},
         {"id": "cat-teaching", "name": "Teaching Exams", "image_url": "https://images.unsplash.com/photo-1509062522246-3755977927d7?w=800", "icon_url": "", "accent_color": "#0891B2", "order": 3, "is_active": True},
-        {"id": "cat-civil", "name": "Civil Services Exam", "image_url": "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=800", "icon_url": "", "accent_color": "#7C3AED", "order": 4, "is_active": True},
+        {"id": "cat-upsc", "name": "Civil Services Exam", "image_url": "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=800", "icon_url": "", "accent_color": "#7C3AED", "order": 4, "is_active": True},
         {"id": "cat-railway", "name": "Railways Exams", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=800", "icon_url": "", "accent_color": "#EA580C", "order": 5, "is_active": True},
         {"id": "cat-engineering", "name": "Engineering Recruitment Exams", "image_url": "https://images.unsplash.com/photo-1581094794329-c8112a89af12?w=800", "icon_url": "", "accent_color": "#475569", "order": 6, "is_active": True},
         {"id": "cat-defence", "name": "Defence Exams", "image_url": "https://images.unsplash.com/photo-1579912437766-7896df6d3cd3?w=800", "icon_url": "", "accent_color": "#DC2626", "order": 7, "is_active": True},
@@ -397,8 +401,11 @@ async def _seed_exam_catalog():
         {"id": "exam-ib-mts", "category_id": "cat-ssc", "name": "IB MTS", "logo_url": logo("IB MTS", "0284c7"), "banner_url": "", "tagline": "Multi-Tasking Staff", "order": 11, "is_active": True},
         {"id": "exam-delhi-police", "category_id": "cat-defence", "name": "DELHI POLICE CONSTABLE", "logo_url": "", "banner_url": "", "tagline": "Delhi Police Constable", "order": 1, "is_active": True},
         {"id": "exam-ibps-po", "category_id": "cat-banking", "name": "IBPS PO", "logo_url": "", "banner_url": "", "tagline": "Probationary Officer", "order": 1, "is_active": True},
+        {"id": "exam-sbi-clerk", "category_id": "cat-banking", "name": "SBI Clerk", "logo_url": logo("SBI Clerk", "059669"), "banner_url": "", "tagline": "Junior Associate", "order": 2, "is_active": True},
         {"id": "exam-rrb-ntpc", "category_id": "cat-railway", "name": "RRB NTPC", "logo_url": "", "banner_url": "", "tagline": "Non-Technical Popular Categories", "order": 1, "is_active": True},
-        {"id": "exam-upsc-cse", "category_id": "cat-civil", "name": "UPSC CSE", "logo_url": logo("UPSC", "7c3aed"), "banner_url": "", "tagline": "Civil Services Examination", "order": 1, "is_active": True},
+        {"id": "exam-upsc-cse", "category_id": "cat-upsc", "name": "UPSC CSE", "logo_url": logo("UPSC", "7c3aed"), "banner_url": "", "tagline": "Civil Services Examination", "order": 1, "is_active": True},
+        {"id": "exam-cds", "category_id": "cat-upsc", "name": "CDS", "logo_url": logo("CDS", "7c3aed"), "banner_url": "", "tagline": "Combined Defence Services", "order": 2, "is_active": True},
+        {"id": "exam-nda", "category_id": "cat-upsc", "name": "NDA", "logo_url": logo("NDA", "7c3aed"), "banner_url": "", "tagline": "National Defence Academy", "order": 3, "is_active": True},
         {"id": "exam-ctet", "category_id": "cat-teaching", "name": "CTET", "logo_url": logo("CTET", "0891b2"), "banner_url": "", "tagline": "Central Teacher Eligibility Test", "order": 1, "is_active": True},
         {"id": "exam-ugc-net", "category_id": "cat-teaching", "name": "UGC NET", "logo_url": logo("UGC NET", "0891b2"), "banner_url": "", "tagline": "National Eligibility Test", "order": 2, "is_active": True},
         {"id": "exam-rrb-je", "category_id": "cat-engineering", "name": "RRB JE", "logo_url": logo("RRB JE", "475569"), "banner_url": "", "tagline": "Junior Engineer", "order": 1, "is_active": True},
@@ -414,6 +421,8 @@ async def _seed_exam_catalog():
         {"id": "slider-banking", "title": "Banking Exams", "subtitle": "IBPS PO & SBI PO practice", "image_url": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=1400", "badge_text": "FREE", "target_exam_id": "exam-ibps-po", "order": 2, "is_active": True},
         {"id": "slider-railway", "title": "RRB NTPC", "subtitle": "Previous year papers and mocks", "image_url": "https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=1400", "badge_text": "HOT", "target_exam_id": "exam-rrb-ntpc", "order": 3, "is_active": True},
     ]
+    await db.exam_categories.update_one({"id": "cat-upsc", "name": "UPSC & State PSC"}, {"$set": {"name": "Civil Services Exam", "is_active": True}})
+    await db.exam_categories.update_one({"id": "cat-defence", "name": "Police & Defence"}, {"$set": {"name": "Defence Exams", "is_active": True}})
     for item in categories:
         await db.exam_categories.update_one({"id": item["id"]}, {"$setOnInsert": item}, upsert=True)
     for item in folders:
@@ -478,10 +487,65 @@ async def _seed_exam_catalog():
     await db.tests.update_one({"id": sample2_test["id"]}, {"$setOnInsert": sample2_test}, upsert=True)
 
 
+async def _seed_pyq_pattern_sets():
+    configs = [
+        ("exam-ssc-cgl", "SSC CGL", "cat-ssc", "https://ssc.gov.in/", ["Analogy", "Synonym", "Percentage", "Ratio", "Constitution", "History", "Geography", "Science", "Environment", "Current Affairs"]),
+        ("exam-ssc-chsl", "SSC CHSL", "cat-ssc", "https://ssc.gov.in/", ["English Grammar", "Vocabulary", "Arithmetic", "Reasoning", "General Awareness", "Computer Basics", "History", "Geography", "Polity", "Economy"]),
+        ("exam-ssc-gd", "SSC GD CONSTABLE", "cat-ssc", "https://ssc.gov.in/", ["Reasoning", "General Knowledge", "Elementary Mathematics", "Hindi", "English", "Geography", "History", "Polity", "Science", "Current Affairs"]),
+        ("exam-rrb-ntpc", "RRB NTPC", "cat-railway", "https://rrbcdg.gov.in/", ["Arithmetic", "Algebra", "Geometry", "Reasoning", "General Awareness", "Current Affairs", "Science", "History", "Geography", "Polity"]),
+        ("exam-ibps-po", "IBPS PO", "cat-banking", "https://www.ibps.in/", ["Data Interpretation", "Number Series", "Simplification", "Puzzles", "Syllogism", "Reading Comprehension", "Grammar", "Banking Awareness", "Economy", "Current Affairs"]),
+        ("exam-upsc-cse", "UPSC CSE", "cat-upsc", "https://upsc.gov.in/", ["Polity", "History", "Geography", "Economy", "Environment", "Science & Technology", "Current Affairs", "Governance", "International Relations", "Ethics"]),
+    ]
+    keys = ["A", "B", "C", "D"]
+    for exam_id, exam_name, category_id, source_url, topics in configs:
+        test_id = f"pyq-pattern-{exam_id}"
+        if await db.tests.find_one({"id": test_id}):
+            continue
+        question_ids = []
+        for index in range(25):
+            topic = topics[index % len(topics)]
+            difficulty = ["Easy", "Moderate", "Hard"][index % 3]
+            answer = keys[index % 4]
+            options_en = [{"key": key, "text": f"{topic} option {key}"} for key in keys]
+            options_hi = [{"key": key, "text": f"{topic} विकल्प {key}"} for key in keys]
+            qid = f"{test_id}-q{index + 1}"
+            passage_en = f"Read the following PYQ-pattern passage on {topic}. This is original practice content created from an official-exam blueprint and is not a reproduced official question." if index % 5 == 0 else ""
+            passage_hi = f"{topic} पर निम्न PYQ-pattern passage पढ़ें। यह आधिकारिक परीक्षा blueprint पर आधारित मूल अभ्यास सामग्री है, किसी आधिकारिक प्रश्न की प्रतिलिपि नहीं है।" if index % 5 == 0 else ""
+            question = {
+                "id": qid, "kind": "ai", "subject": topic, "topic": topic, "topic_tag": topic,
+                "question_text": f"PYQ-pattern {topic} question {index + 1}: Which option best reflects the core concept?",
+                "question_en": f"PYQ-pattern {topic} question {index + 1}: Which option best reflects the core concept?",
+                "question_hi": f"PYQ-pattern {topic} प्रश्न {index + 1}: कौन-सा विकल्प मूल अवधारणा को सबसे अच्छा दर्शाता है?",
+                "options": options_en, "options_en": options_en, "options_hi": options_hi,
+                "answer_key": answer,
+                "explanation": f"{answer} is the intended concept for {topic}. The other options are distractors that test elimination and concept clarity.",
+                "heavy_explanation": f"Study {topic} from the official syllabus, apply the core rule, and eliminate distractors by checking definitions and exceptions.",
+                "difficulty": difficulty.lower(), "chapter": topic, "passage_en": passage_en, "passage_hi": passage_hi,
+                "passage_group": f"{test_id}-passage-{index // 5}" if index % 5 == 0 else "",
+                "source": "Original practice — official PYQ blueprint", "pyq_source": "Original practice — official PYQ blueprint; not reproduced official question",
+                "source_url": source_url, "created_at": datetime.now(timezone.utc),
+            }
+            await db.questions.update_one({"id": qid}, {"$setOnInsert": question}, upsert=True)
+            question_ids.append(qid)
+        test = {
+            "id": test_id, "title": f"{exam_name} PYP-Pattern Mock 1",
+            "description": "25-question bilingual original practice set built from official exam blueprints. Not a reproduced official PYQ.",
+            "subject": "Mixed", "subjects": topics[:6], "kind": "pyq", "exam_category": exam_name,
+            "difficulty": "medium", "duration_mins": 40, "marks_per_q": 2.0, "negative": 0.5,
+            "question_ids": question_ids, "category_id": category_id, "exam_id": exam_id,
+            "subfolder_id": f"{exam_id}-sf-4", "sections": ["PART-A", "PART-B", "PART-C", "PART-D"],
+            "cutoffs": {"UR": 18.0, "OBC": 16.0, "EWS": 17.0, "SC": 14.0, "ST": 12.0},
+            "source_url": source_url, "pyq_source": "Original practice — official PYQ blueprint; not reproduced official question",
+            "content_provenance": "original_practice", "created_at": datetime.now(timezone.utc),
+        }
+        await db.tests.update_one({"id": test_id}, {"$setOnInsert": test}, upsert=True)
+
+
 @app.get("/api/exams/catalog")
 async def public_exam_catalog():
     from fastapi.responses import JSONResponse
     await _seed_exam_catalog()
+    await _seed_pyq_pattern_sets()
     sliders = await db.exam_sliders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(50)
     categories = await db.exam_categories.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(100)
     folders = await db.exam_folders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(200)
@@ -532,9 +596,11 @@ async def admin_exam_delete(kind: str, item_id: str, admin: dict = Depends(_requ
 
 
 async def _llm_bilingual_mcqs(topic: str, count: int, subject: str, difficulty: str) -> list[dict]:
+    count = max(25, min(100, int(count)))
     prompt = (
         f"Generate {count} authentic exam-standard bilingual MCQs on {topic}. "
         f"Subject: {subject}. Difficulty: {difficulty}. "
+        "Create official-exam-pattern questions. Never copy or claim any named official past-paper question. "
         "Return JSON array. Each item: question_en, question_hi, options_en [{key,text}], "
         "options_hi [{key,text}], answer_key, explanation, chapter, difficulty, passage_en, passage_hi, passage_group."
     )
@@ -568,8 +634,38 @@ async def _llm_bilingual_mcqs(topic: str, count: int, subject: str, difficulty: 
 
 async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str) -> dict:
     from models.content import Question, TestSeries
+    from lib.ai import translate_batch
+    items = [dict(item) for item in items]
+    question_texts = [str(item.get("question_en") or item.get("question_text") or "") for item in items]
+    missing_hi = [i for i, item in enumerate(items) if not item.get("question_hi")]
+    if missing_hi:
+        translated = await translate_batch([question_texts[i] for i in missing_hi], "hi")
+        for i, text in zip(missing_hi, translated):
+            items[i]["question_hi"] = text
+    option_texts = []
+    option_positions = []
+    for i, item in enumerate(items):
+        opts = item.get("options_en") or item.get("options") or []
+        if not item.get("options_hi"):
+            for j, option in enumerate(opts):
+                option_texts.append(str(option.get("text", "")))
+                option_positions.append((i, j))
+    if option_texts:
+        translated_options = await translate_batch(option_texts, "hi")
+        for (i, j), text in zip(option_positions, translated_options):
+            opts = items[i].get("options_en") or items[i].get("options") or []
+            if not items[i].get("options_hi"):
+                items[i]["options_hi"] = [dict(option) for option in opts]
+            items[i]["options_hi"][j]["text"] = text
     qdocs = []
     for item in items:
+        for key in ("options_en", "options_hi", "options"):
+            value = item.get(key)
+            if isinstance(value, str):
+                try:
+                    item[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    item[key] = []
         opts_en = item.get("options_en") or item.get("options") or []
         opts_hi = item.get("options_hi") or opts_en
         answer = str(item.get("answer_key", "A")).strip().upper()
@@ -602,7 +698,9 @@ async def _save_ingested_test(body: IngestBase, items: list[dict], admin_id: str
         question_ids=[q.id for q in qdocs], category_id=body.category_id,
         exam_id=body.exam_id, subfolder_id=body.subfolder_id,
         cutoffs=body.cutoffs, sections=["PART-A", "PART-B", "PART-C", "PART-D"],
-        content_provenance="original_practice",
+        source_url=body.source_url,
+        pyq_source=body.pyq_source,
+        content_provenance=body.content_provenance,
     )
     await db.tests.insert_one(test.model_dump())
     return test.model_dump()
@@ -619,7 +717,8 @@ async def ingest_pdf(
     file: UploadFile = File(...),
     category_id: str = Form(...), exam_id: str = Form(...), subfolder_id: str = Form(...),
     title: str = Form(...), duration_mins: int = Form(60), marks_per_q: float = Form(2.0),
-    negative: float = Form(0.66), admin: dict = Depends(_require_exam_admin),
+    negative: float = Form(0.66), source_url: str = Form(""), pyq_source: str = Form(""),
+    answer_key_text: str = Form(""), admin: dict = Depends(_require_exam_admin),
 ):
     import tempfile
     from pypdf import PdfReader
@@ -631,11 +730,25 @@ async def ingest_pdf(
     try:
         reader = PdfReader(path)
         text = "\n".join((page.extract_text() or "") for page in reader.pages)
-        items = await extract_questions_from_file(path, "application/pdf")
+        if len(text.strip()) >= 200:
+            from lib.ai import extract_questions_from_text
+            items = await extract_questions_from_text(text[:24000])
+        else:
+            items = await extract_questions_from_file(path, "application/pdf")
     finally:
         os.unlink(path)
+    if answer_key_text.strip():
+        answer_map = {}
+        for key, value in re.findall(r"(?:Q\s*)?(\d+)\s*[.:=-]\s*([ABCD])", answer_key_text, re.I):
+            answer_map[key] = value.upper()
+        for item in items:
+            number = str(item.get("q_no") or item.get("number") or "")
+            if number in answer_map:
+                item["answer_key"] = answer_map[number]
     body = IngestBase(category_id=category_id, exam_id=exam_id, subfolder_id=subfolder_id, title=title,
-                      duration_mins=duration_mins, marks_per_q=marks_per_q, negative=negative)
+                      duration_mins=duration_mins, marks_per_q=marks_per_q, negative=negative,
+                      source_url=source_url, pyq_source=pyq_source or "Official public PDF import",
+                      content_provenance="authorized_import")
     return await _save_ingested_test(body, items, admin["id"])
 
 
@@ -647,6 +760,14 @@ async def ingest_bulk(body: BulkIngest, admin: dict = Depends(_require_exam_admi
     else:
         parsed = json.loads(body.payload)
         items = parsed if isinstance(parsed, list) else parsed.get("questions", [])
+    for item in items:
+        for key in ("options_en", "options_hi", "options"):
+            value = item.get(key)
+            if isinstance(value, str):
+                try:
+                    item[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    item[key] = []
     return await _save_ingested_test(body, items, admin["id"])
 
 

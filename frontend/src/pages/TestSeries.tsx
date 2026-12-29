@@ -116,7 +116,8 @@ export default function TestSeries() {
   const selectedExamData = (catalog.data?.folders ?? []).find((exam) => exam.id === selectedExam);
   const categoryFolders = (catalog.data?.folders ?? []).filter((exam) => exam.category_id === selectedCategory);
   const visibleFolders = categoryFolders.filter((exam) => `${exam.name} ${exam.tagline}`.toLowerCase().includes(catalogSearch.toLowerCase()));
-  const examSubfolders = (catalog.data?.subfolders ?? []).filter((item) => item.exam_id === selectedExam);
+  const examSubfolders = (catalog.data?.subfolders ?? []).filter((item) => item.exam_id === selectedExam).sort((a, b) =>
+    (a.name.includes("Previous") ? -1 : 0) - (b.name.includes("Previous") ? -1 : 0));
   const catalogTests = catalog.data?.tests ?? tests.data ?? [];
   const visibleCatalogTests = catalogTests.filter((test) =>
     (!selectedExam || test.exam_id === selectedExam)

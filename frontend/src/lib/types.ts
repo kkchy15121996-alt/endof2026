@@ -118,6 +118,8 @@ export interface TestSeriesOut {
   exam_id?: string;
   subfolder_id?: string;
   sections?: string[];
+  source_url?: string;
+  pyq_source?: string;
 }
 
 export interface TestDetail {

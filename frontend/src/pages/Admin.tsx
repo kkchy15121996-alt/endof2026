@@ -498,12 +498,15 @@ function ExamCatalogManager() {
   const [kind, setKind] = useState("sliders");
   const [jsonText, setJsonText] = useState("{}");
   const [ingestTab, setIngestTab] = useState("ai");
-  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 } });
-  const [ai, setAi] = useState({ topic: "SSC CGL General Intelligence", subject: "Mixed", difficulty: "Moderate", count: 20 });
+  const [base, setBase] = useState({ category_id: "cat-ssc", exam_id: "exam-ssc-cgl", subfolder_id: "exam-ssc-cgl-sf-1", title: "SSC CGL AI Mock", duration_mins: 60, marks_per_q: 2, negative: 0.5, cutoffs: { UR: 0, OBC: 0, EWS: 0, SC: 0, ST: 0 }, source_url: "", pyq_source: "", content_provenance: "original_practice" });
+  const [ai, setAi] = useState({ topic: "SSC CGL General Intelligence", subject: "Mixed", difficulty: "Moderate", count: 25 });
   const [bulk, setBulk] = useState({ format: "json", payload: '[{"question_en":"Sample?","question_hi":"उदाहरण?","options_en":[{"key":"A","text":"One"},{"key":"B","text":"Two"},{"key":"C","text":"Three"},{"key":"D","text":"Four"}],"options_hi":[{"key":"A","text":"एक"},{"key":"B","text":"दो"},{"key":"C","text":"तीन"},{"key":"D","text":"चार"}],"answer_key":"A","explanation":"Sample","chapter":"General"}]' });
   const [apiUrl, setApiUrl] = useState("");
   const [apiPushPayload, setApiPushPayload] = useState('{"questions":[]}');
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [pyqSource, setPyqSource] = useState("");
+  const [answerKeyText, setAnswerKeyText] = useState("");
   const list = useQuery({ queryKey: ["admin", "exam-catalog", kind], queryFn: () => apiGet<Record<string, unknown>[]>(`/admin/exams/${kind}`) });
   const save = useMutation({
     mutationFn: async () => {
@@ -524,6 +527,7 @@ function ExamCatalogManager() {
       form.append("file", pdfFile);
       form.append("category_id", base.category_id); form.append("exam_id", base.exam_id); form.append("subfolder_id", base.subfolder_id);
       form.append("title", base.title); form.append("duration_mins", String(base.duration_mins)); form.append("marks_per_q", String(base.marks_per_q)); form.append("negative", String(base.negative));
+      form.append("source_url", sourceUrl); form.append("pyq_source", pyqSource); form.append("answer_key_text", answerKeyText);
       const response = await fetch(`${API_BASE}/admin/tests/ingest/pdf`, { method: "POST", headers: await getAuthHeaders(), body: form, credentials: "include" });
       if (!response.ok) throw new Error(`PDF ingest failed (${response.status})`);
       return response.json();
@@ -551,8 +555,8 @@ function ExamCatalogManager() {
           <Input placeholder="Sub-folder ID" value={base.subfolder_id} onChange={(e)=>setBase({...base,subfolder_id:e.target.value})}/>
           <Input placeholder="Test title" value={base.title} onChange={(e)=>setBase({...base,title:e.target.value})}/>
         </div>
-        {ingestTab==="ai" && <div className="mt-4 space-y-3"><Input placeholder="Topic" value={ai.topic} onChange={(e)=>setAi({...ai,topic:e.target.value})}/><div className="grid gap-3 sm:grid-cols-3"><Input placeholder="Subject" value={ai.subject} onChange={(e)=>setAi({...ai,subject:e.target.value})}/><Input placeholder="Difficulty" value={ai.difficulty} onChange={(e)=>setAi({...ai,difficulty:e.target.value})}/><Input type="number" placeholder="Count" value={ai.count} onChange={(e)=>setAi({...ai,count:Number(e.target.value)})}/></div><Button onClick={()=>aiIngest.mutate()}>{aiIngest.isPending?"Generating":"Generate Bilingual Test"}</Button></div>}
-        {ingestTab==="pdf" && <div className="mt-4 space-y-3"><input type="file" accept=".pdf,application/pdf" onChange={(e)=>setPdfFile(e.target.files?.[0] || null)}/><Button onClick={()=>pdfIngest.mutate()}>{pdfIngest.isPending?"Extracting":"Extract PDF to Test"}</Button></div>}
+        {ingestTab==="ai" && <div className="mt-4 space-y-3"><Input placeholder="Topic" value={ai.topic} onChange={(e)=>setAi({...ai,topic:e.target.value})}/><div className="grid gap-3 sm:grid-cols-3"><Input placeholder="Subject" value={ai.subject} onChange={(e)=>setAi({...ai,subject:e.target.value})}/><Input placeholder="Difficulty" value={ai.difficulty} onChange={(e)=>setAi({...ai,difficulty:e.target.value})}/><Input type="number" min={25} max={100} placeholder="Count (25–100)" value={ai.count} onChange={(e)=>setAi({...ai,count:Number(e.target.value)})}/></div><Input placeholder="Official source URL (optional)" value={base.source_url} onChange={(e)=>setBase({...base,source_url:e.target.value})}/><Input placeholder="PYQ source tag (optional)" value={base.pyq_source} onChange={(e)=>setBase({...base,pyq_source:e.target.value})}/><Button onClick={()=>aiIngest.mutate()}>{aiIngest.isPending?"Generating":"Generate 25–100 Bilingual PYQ-Pattern Test"}</Button></div>}
+        {ingestTab==="pdf" && <div className="mt-4 space-y-3"><input type="file" accept=".pdf,application/pdf" onChange={(e)=>setPdfFile(e.target.files?.[0] || null)}/><Input placeholder="Official source URL (ssc.gov.in / upsc.gov.in / rrbcdg.gov.in)" value={sourceUrl} onChange={(e)=>setSourceUrl(e.target.value)}/><Input placeholder="PYQ source tag (exam / year / shift)" value={pyqSource} onChange={(e)=>setPyqSource(e.target.value)}/><Textarea placeholder="Optional answer key text (e.g. 1:A 2:B 3:C)" value={answerKeyText} onChange={(e)=>setAnswerKeyText(e.target.value)}/><Button onClick={()=>pdfIngest.mutate()}>{pdfIngest.isPending?"Extracting":"Extract Official PDF to Bilingual Test"}</Button></div>}
         {ingestTab==="bulk" && <div className="mt-4 space-y-3"><select value={bulk.format} onChange={(e)=>setBulk({...bulk,format:e.target.value})} className="h-10 rounded-lg border px-3"><option>json</option><option>csv</option></select><Textarea className="min-h-44 font-mono text-xs" value={bulk.payload} onChange={(e)=>setBulk({...bulk,payload:e.target.value})}/><div className="flex gap-2"><Button onClick={()=>bulkIngest.mutate()}>Import Bulk Test</Button><Button variant="outline" onClick={downloadTemplate}>Download Sample JSON</Button></div></div>}
         {ingestTab==="api" && <div className="mt-4 space-y-3"><Input placeholder="External JSON feed URL" value={apiUrl} onChange={(e)=>setApiUrl(e.target.value)}/><Textarea className="min-h-32 font-mono text-xs" value={apiPushPayload} onChange={(e)=>setApiPushPayload(e.target.value)} placeholder="Push JSON payload"/><div className="flex gap-2"><Button onClick={()=>apiIngest.mutate()}>{apiIngest.isPending?"Syncing":"Pull External API"}</Button><Button variant="outline" onClick={()=>apiPush.mutate()}>{apiPush.isPending?"Pushing":"Push JSON Feed"}</Button></div></div>}
       </div>

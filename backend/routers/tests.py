@@ -47,6 +47,8 @@ def _out(doc: dict) -> TestSeriesOut:
         exam_id=doc.get("exam_id", ""),
         subfolder_id=doc.get("subfolder_id", ""),
         sections=doc.get("sections", []),
+        source_url=doc.get("source_url", ""),
+        pyq_source=doc.get("pyq_source", ""),
     )
 
 

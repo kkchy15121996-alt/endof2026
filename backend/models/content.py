@@ -179,6 +179,8 @@ class TestSeries(BaseModel):
     owner_id: str | None = None  # set for a student's personal revision test (hidden from catalog)
     course_id: str = ""  # set → only buyers of that course can open it
     cutoffs: dict[str, float] = {}
+    source_url: str = ""
+    pyq_source: str = ""
     category_id: str = ""
     exam_id: str = ""
     subfolder_id: str = ""
@@ -204,6 +206,12 @@ class TestSeriesOut(BaseModel):
     question_count: int
     course_id: str = ""
     locked: bool = False
+    category_id: str = ""
+    exam_id: str = ""
+    subfolder_id: str = ""
+    sections: list[str] = []
+    source_url: str = ""
+    pyq_source: str = ""
 
 
 class TestDetail(BaseModel):
