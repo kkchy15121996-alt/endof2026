@@ -221,7 +221,10 @@ export default function TestSeries() {
             <p className="px-2 pb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Specific Exam</p>
             {(catalog.data?.folders ?? []).filter((folder) => folder.category_id === selectedCategory).map((folder) => (
               <button key={folder.id} onMouseEnter={() => hoverSelect("exam", folder.id)} onClick={() => pin("exam", folder.id)} className={`group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ${selectedExam === folder.id ? "ring-2 ring-indigo-500 bg-indigo-50/80 text-indigo-900" : "hover:bg-slate-50"}`}>
-                {folder.logo_url ? <img src={folder.logo_url} alt="" className="size-10 rounded-full border object-cover transition-transform duration-300 group-hover:scale-105"/> : <span className="size-10 rounded-full bg-sky-100"/>}
+                <span className={`exam-logo-badge relative flex size-10 shrink-0 overflow-hidden rounded-full border border-slate-100 bg-sky-100 transition-all duration-300 ease-out group-hover:ring-2 group-hover:ring-indigo-500/40 group-hover:shadow-md ${selectedExam === folder.id ? "is-active ring-2 ring-indigo-500/40 shadow-md" : ""}`}>
+                  {folder.logo_url ? <img src={folder.logo_url} alt="" className={`size-full object-cover transition-transform duration-300 ease-out group-hover:scale-110 ${selectedExam === folder.id ? "scale-110" : ""}`}/> : <span className="size-full rounded-full bg-sky-100"/>}
+                  <span aria-hidden="true" className="exam-logo-sheen"/>
+                </span>
                 <span className="flex-1 text-sm font-bold">{folder.name}</span><ChevronRight className="size-4"/>
               </button>
             ))}
@@ -241,7 +244,10 @@ export default function TestSeries() {
           </div>
           <div className="min-w-[320px] rounded-2xl border border-slate-200 bg-white p-3 p-2 -m-2 text-slate-900">
             <div className="mb-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3">
-              {selectedExamData?.logo_url ? <img src={selectedExamData.logo_url} alt="" className="size-10 rounded-full object-cover"/> : <span className="size-10 rounded-full bg-sky-100"/>}
+              <span className="exam-logo-badge is-active relative flex size-10 shrink-0 overflow-hidden rounded-full border border-slate-100 bg-sky-100 ring-2 ring-indigo-500/40 shadow-md">
+                {selectedExamData?.logo_url ? <img src={selectedExamData.logo_url} alt="" className="size-full scale-110 object-cover transition-transform duration-300 ease-out"/> : <span className="size-full rounded-full bg-sky-100"/>}
+                <span aria-hidden="true" className="exam-logo-sheen"/>
+              </span>
               <div className="min-w-0 flex-1"><p className="truncate text-xs font-black uppercase tracking-wider text-sky-700">{selectedExamData?.name || "Exam"}</p><p className="truncate text-sm font-bold">{selectedSubfolderData?.name || selectedNodeData?.name || "All Tests"}</p></div>
               <span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-black text-indigo-700">{filteredBranchTests.length} tests</span>
             </div>

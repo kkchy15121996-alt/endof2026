@@ -10,6 +10,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@keyframes examLogoSheen {
+    0% { opacity: 0; transform: translateX(-150%) skewX(-18deg); }
+    22% { opacity: .9; }
+    100% { opacity: 0; transform: translateX(150%) skewX(-18deg); }
+}
+.exam-logo-badge {
+    isolation: isolate;
+}
+.exam-logo-sheen {
+    position: absolute;
+    inset: -35%;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(110deg, transparent 38%, rgba(255,255,255,.95) 50%, rgba(186,230,253,.65) 55%, transparent 68%);
+    transform: translateX(-150%) skewX(-18deg);
+}
+.group:hover .exam-logo-sheen,
+.exam-logo-badge.is-active .exam-logo-sheen {
+    animation: examLogoSheen .65s ease-out;
+}
+
 html.night-dim {
     filter: sepia(.08) saturate(.82) brightness(.82) contrast(.94);
     background: #17140f;

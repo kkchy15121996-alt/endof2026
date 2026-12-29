@@ -304,8 +304,11 @@ function DesktopNav() {
                 <div className="mb-4 flex items-center gap-3"><span className="h-1 w-8 rounded-full" style={{ background: activeCategoryData?.accent_color || "#0284C7" }}/><h3 className="font-heading text-xl font-bold">{activeCategoryData?.name || "Exams"}</h3></div>
                 <div className="grid grid-cols-3 gap-3">
                   {folders.map((folder) => (
-                    <Link key={folder.id} to={`/test-series?exam=${examSlug(folder.name)}`} onMouseEnter={() => hoverExam(folder.id)} onClick={() => { pinExam(folder.id); setExamsOpen(false); }} className="flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
-                      {folder.logo_url ? <img src={folder.logo_url} alt="" className="size-10 shrink-0 rounded-full border border-slate-100 object-cover"/> : <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-black text-sky-700">{folder.name.slice(0,2)}</span>}
+                    <Link key={folder.id} to={`/test-series?exam=${examSlug(folder.name)}`} onMouseEnter={() => hoverExam(folder.id)} onClick={() => { pinExam(folder.id); setExamsOpen(false); }} className="group flex items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
+                      <span className={`exam-logo-badge relative flex size-10 shrink-0 overflow-hidden rounded-full border border-slate-100 bg-sky-100 transition-all duration-300 ease-out group-hover:ring-2 group-hover:ring-indigo-500/40 group-hover:shadow-md ${activeExamId === folder.id ? "is-active ring-2 ring-indigo-500/40 shadow-md" : ""}`}>
+                        {folder.logo_url ? <img src={folder.logo_url} alt="" className={`size-full object-cover transition-transform duration-300 ease-out group-hover:scale-110 ${activeExamId === folder.id ? "scale-110" : ""}`}/> : <span className="flex size-full items-center justify-center text-xs font-black text-sky-700">{folder.name.slice(0,2)}</span>}
+                        <span aria-hidden="true" className="exam-logo-sheen"/>
+                      </span>
                       <span className="min-w-0 flex-1 text-xs font-bold leading-tight text-slate-800">{folder.name}</span><ChevronRight className="size-4 shrink-0 text-slate-400"/>
                     </Link>
                   ))}
