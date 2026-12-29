@@ -238,6 +238,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     motivational_quotes: list[str] | None = None
     allow_pause_test_default: bool | None = None
     allow_early_submit_default: bool | None = None
+    ui_studio: dict | None = None
 
 
 class TestAnalyticsSubmit(BaseModel):
@@ -355,6 +356,10 @@ class ReelIn(BaseModel):
     teacher_brand: str = ""
     teacher_logo_url: str = ""
     teacher_channel_url: str = ""
+    audio_url: str = ""
+    audio_title: str = ""
+    custom_cta_label: str = ""
+    custom_cta_url: str = ""
     status: str = "pending"
 
 
@@ -435,6 +440,19 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "motivational_quotes": [],
     "allow_pause_test_default": True,
     "allow_early_submit_default": True,
+    "ui_studio": {
+        "preset": "Apple Alabaster",
+        "primary_accent": "#4F46E5",
+        "secondary_accent": "#059669",
+        "reels_stage_bg": "#020617",
+        "reels_pill_bg": "#020617",
+        "reels_pill_text": "#FFFFFF",
+        "card_border": "#E2E8F0",
+        "layout": "Instagram 9:16 Full-Bleed",
+        "animation_intensity": "Dynamic Glow",
+        "default_ambient_music_url": "",
+        "lighting_default": "Day",
+    },
 }
 
 

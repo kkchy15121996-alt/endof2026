@@ -16,6 +16,19 @@ export interface PublicSiteSettings {
   android_apk_url: string;
   play_store_url: string;
   motivational_quotes?: string[];
+  ui_studio?: {
+    preset: string;
+    primary_accent: string;
+    secondary_accent: string;
+    reels_stage_bg: string;
+    reels_pill_bg: string;
+    reels_pill_text: string;
+    card_border: string;
+    layout: string;
+    animation_intensity: string;
+    default_ambient_music_url: string;
+    lighting_default: string;
+  };
 }
 
 export function usePublicSiteSettings() {

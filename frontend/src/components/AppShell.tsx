@@ -270,12 +270,12 @@ function DesktopNav() {
           <span className="absolute size-2 animate-ping rounded-full bg-rose-300" /><span className="relative size-1.5 rounded-full bg-white" />LIVE
         </span>
       </NavLink>
-      <NavLink to="/desk/exam-notifications" className="order-2 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
+      <NavLink to="/desk/exam-notifications" className="order-1 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
         Exam Notifications
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
       </NavLink>
       <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Reels</NavLink>
-      <div className="order-1 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
+      <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
           if (!pinnedCategory && !pinnedExam) setExamsOpen(false);
@@ -286,7 +286,7 @@ function DesktopNav() {
           <button type="button" onClick={() => setExamsOpen((open) => !open)} className="rounded-full p-2 text-slate-700 hover:bg-sky-50" data-testid="nav-exams-dropdown" aria-label="Open exam mega dropdown"><ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></button>
         </div>
         {examsOpen && (
-          <div className="absolute left-1/2 top-full z-[70] w-[940px] -translate-x-[45%] rounded-2xl border border-slate-200 bg-white p-2 -m-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="exams-mega-dropdown">
+          <div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="exams-mega-dropdown">
             <div className="grid grid-cols-[280px_1fr]">
               <div className="border-r border-slate-100 p-3">
                 <p className="px-3 py-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Exam Categories</p>
