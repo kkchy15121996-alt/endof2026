@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BookOpen, BrainCircuit, ChevronDown, ChevronRight, Flame, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu,
+  BarChart3, Bell, BookOpen, BrainCircuit, ChevronDown, ChevronRight, Flame, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu, Moon, Sun,
   MessageCircle, Newspaper, PenLine, Phone, Settings, Smartphone, Target, Zap, ClipboardList, Bot, Megaphone,
   Package, ShoppingBag,
 } from "lucide-react";
@@ -462,6 +462,16 @@ function UserArea() {
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const { data: site } = useSite();
+  const [nightDim, setNightDim] = useState(() => {
+    const saved = window.localStorage.getItem("kapaglobal-night-dim");
+    if (saved !== null) return saved === "1";
+    const hour = new Date().getHours();
+    return hour >= 22 || hour < 5 || (hour === 5 && new Date().getMinutes() < 30);
+  });
+  useEffect(() => {
+    document.documentElement.classList.toggle("night-dim", nightDim);
+    window.localStorage.setItem("kapaglobal-night-dim", nightDim ? "1" : "0");
+  }, [nightDim]);
   return (
     <div className="sticky top-0 z-50" data-testid="site-header">
       {site?.header_ticker && (
@@ -475,6 +485,7 @@ export function SiteHeader() {
         <div className="min-w-0 max-w-[42vw] shrink-0 lg:max-w-[360px]"><Logo /></div>
         <DesktopNav />
         <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => setNightDim((value) => !value)} className="hidden items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 sm:flex" title="Eye-Care Night Dim">{nightDim ? <Sun className="size-4"/> : <Moon className="size-4"/>}{nightDim ? "Day" : "Night"}</button>
           <div className="hidden sm:block"><LangToggle /></div>
           <UserArea />
           <div className="hidden 2xl:block"><InstallAppButton compact /></div>

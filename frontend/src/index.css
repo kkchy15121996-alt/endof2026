@@ -10,6 +10,22 @@
 
 @custom-variant dark (&:is(.dark *));
 
+html.night-dim {
+    filter: sepia(.08) saturate(.82) brightness(.82) contrast(.94);
+    background: #17140f;
+}
+html.night-dim body {
+    background: #17140f;
+}
+html.night-dim .bg-white,
+html.night-dim [class*="bg-white"] {
+    background-color: #f7f1e6 !important;
+}
+html.night-dim .text-slate-900,
+html.night-dim .text-slate-800 {
+    color: #29251f !important;
+}
+
 @theme inline {
     --font-heading: 'Lora Variable', serif;
     --font-sans: 'DM Sans Variable', sans-serif;

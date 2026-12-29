@@ -274,6 +274,25 @@ class ExamNodeIn(BaseModel):
     is_active: bool = True
 
 
+class ExamSettingIn(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    exam_id: str
+    exam_name: str
+    exam_date: str = ""
+    default_cohort_size: int = 1000
+
+
+class TargetExamItem(BaseModel):
+    exam_id: str
+    exam_name: str
+    exam_date: str = ""
+    category_target: str = ""
+
+
+class TargetExamsIn(BaseModel):
+    target_exams: list[TargetExamItem]
+
+
 class IngestBase(BaseModel):
     category_id: str
     exam_id: str
@@ -381,6 +400,7 @@ EXAM_COLLECTIONS = {
     "folders": ("exam_folders", ExamFolderIn),
     "subfolders": ("test_subfolders", TestSubfolderIn),
     "nodes": ("exam_nodes", ExamNodeIn),
+    "settings": ("exam_settings", ExamSettingIn),
 }
 
 
@@ -577,10 +597,11 @@ async def public_exam_catalog():
     folders = await db.exam_folders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(200)
     subfolders = await db.test_subfolders.find({}, {"_id": 0}).sort("order", 1).to_list(500)
     nodes = await db.exam_nodes.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(1000)
+    settings = await db.exam_settings.find({}, {"_id": 0}).to_list(500)
     tests = await db.tests.find({"exam_id": {"$exists": True}}, {"_id": 0}).sort("created_at", -1).to_list(500)
     for test in tests:
         test["question_count"] = len(test.get("question_ids", []))
-    return JSONResponse(jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "nodes": nodes, "tests": tests}), headers={"Cache-Control": "no-store"})
+    return JSONResponse(jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "nodes": nodes, "settings": settings, "tests": tests}), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/admin/exams/{kind}")
@@ -1174,6 +1195,46 @@ async def download_android_app():
 @app.post("/api/app/download-hit")
 async def record_android_app_download_hit():
     return {"apk_download_count": await _increment_apk_downloads()}
+
+
+@app.get("/api/user/target-exams")
+async def get_target_exams(user: dict = Depends(_require_user)):
+    doc = await db.user_target_exams.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    return {"target_exams": doc.get("target_exams", [])}
+
+
+@app.put("/api/user/target-exams")
+async def put_target_exams(body: TargetExamsIn, user: dict = Depends(_require_user)):
+    values = [item.model_dump() for item in body.target_exams]
+    await db.user_target_exams.update_one(
+        {"user_id": user["id"]},
+        {"$set": {"target_exams": values, "updated_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return {"target_exams": values}
+
+
+@app.get("/api/user/daily-missions")
+async def get_daily_missions(user: dict = Depends(_require_user)):
+    attempts = await db.test_attempts.find({"user_id": user["id"]}).sort("submitted_at", -1).to_list(20)
+    weak: dict[str, int] = {}
+    wrong_ids: list[str] = []
+    for attempt in attempts:
+        for item in attempt.get("review", []):
+            question = item.get("question", {})
+            chapter = question.get("chapter") or question.get("topic") or question.get("topic_tag") or "General"
+            if item.get("correct") is False and item.get("selected"):
+                weak[chapter] = weak.get(chapter, 0) + 1
+                wrong_ids.append(question.get("id", ""))
+    weak_sorted = sorted(weak.items(), key=lambda item: -item[1])
+    chapter = weak_sorted[0][0] if weak_sorted else "Number Series"
+    leak = weak_sorted[0][1] if weak_sorted else 8
+    missions = [
+        {"id": "weak-chapter", "title": f"Plug your {leak}-mark leak in {chapter}", "detail": f"10 Qs • 8 mins • target {chapter}", "action": "Start Chapter Drill", "href": "/test-series"},
+        {"id": "silly-mistakes", "title": "Re-attempt 5 silly mistakes from your last test", "detail": "Review the exact trap, then solve the same pattern again", "action": "Open Wrong Questions", "href": "/test-series"},
+        {"id": "speed-drill", "title": "Attempt 1 sectional speed drill", "detail": "Beat your average pace by 10% in a 15-minute sprint", "action": "Launch Speed Drill", "href": "/test-series"},
+    ]
+    return {"missions": missions, "wrong_question_ids": [q for q in wrong_ids if q][:5]}
 
 
 @app.post("/api/revision/mistakes")
