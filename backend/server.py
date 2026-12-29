@@ -130,6 +130,7 @@ async def lifespan(app: FastAPI):
     await _run_startup_function("lib.orders", "seed_store_samples")
     await _run_startup_function("exam_rules", "ensure_exam_rule_catalog")
     await _run_startup_action(_auto_seed_all)
+    await _run_startup_action(_seed_reels)
 
     async def start_notification_sync():
         from lib.notif import sync_loop
@@ -365,6 +366,11 @@ class PartnerCreateIn(BaseModel):
 
 
 class ReelCommentIn(BaseModel):
+    text: str
+
+
+class ReelReplyIn(BaseModel):
+    comment_index: int
     text: str
 
 
@@ -1586,11 +1592,12 @@ async def _seed_reels():
         return
     now = datetime.now(timezone.utc)
     samples = [
-        {"id":"reel-pib-1","title":"PIB: New SSC exam alert","summary":"SSC has released a fresh schedule update. Check the official notice before planning your next mock.","category":"Exam Alerts","exam_tags":["SSC"],"media_type":"youtube_short","video_url":"https://youtube.com/shorts/dQw4w9WgXcQ","thumbnail_url":"https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=600","source_name":"PIB India","source_url":"https://pib.gov.in","teacher_name":"KapaGlobal Desk","teacher_brand":"KapaGlobal Exam News","teacher_logo_url":"","teacher_channel_url":"https://kapaglobal.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
-        {"id":"reel-polity-1","title":"Article 14 in 45 seconds","summary":"Equality before law and equal protection explained with the exact exam trap.","category":"Polity & Economy","exam_tags":["SSC","UPSC"],"media_type":"youtube_short","video_url":"https://youtu.be/dQw4w9WgXcQ","thumbnail_url":"https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=600","source_name":"Constitution of India","source_url":"https://legislative.gov.in","teacher_name":"Sharma Sir","teacher_brand":"GS by Sharma Sir","teacher_logo_url":"","teacher_channel_url":"https://youtube.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
-        {"id":"reel-trick-1","title":"Number Series: 3-second elimination","summary":"Spot the second-level difference before you calculate. A 10-second SSC shortcut.","category":"Maths/Reasoning Tricks","exam_tags":["SSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4","thumbnail_url":"https://images.unsplash.com/photo-1509228468518-180dd4864904?w=600","source_name":"Partner Teacher Name","source_url":"https://kapaglobal.in","teacher_name":"Ravi Sir","teacher_brand":"Reasoning Rush","teacher_logo_url":"","teacher_channel_url":"https://youtube.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
-        {"id":"reel-current-1","title":"Today’s current affair: one-minute recap","summary":"A crisp exam-linked recap with the exact why-it-matters angle.","category":"Current Affairs","exam_tags":["UPSC","SSC","Banking"],"media_type":"youtube_short","video_url":"https://youtube.com/shorts/dQw4w9WgXcQ","thumbnail_url":"https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=600","source_name":"The Hindu","source_url":"https://thehindu.com","teacher_name":"Neha Ma'am","teacher_brand":"Current Affairs by Neha","teacher_logo_url":"","teacher_channel_url":"https://youtube.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
-        {"id":"reel-motiv-1","title":"Rank pressure: reset in 60 seconds","summary":"Your next attempt is not a verdict. It is a data point. Reset, revise, return.","category":"Motivational","exam_tags":["SSC","UPSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4","thumbnail_url":"https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600","source_name":"KapaGlobal Mentor","source_url":"https://kapaglobal.in","teacher_name":"KapaGlobal Mentor","teacher_brand":"Exam Mindset","teacher_logo_url":"","teacher_channel_url":"https://kapaglobal.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-pib-1","title":"PIB: New SSC exam alert","summary":"SSC has released a fresh schedule update. Check the official notice before planning your next mock.","category":"Exam Alerts","exam_tags":["SSC"],"media_type":"youtube_short","video_url":"https://www.youtube.com/@PIBIndia","thumbnail_url":"https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=600","source_name":"PIB India","source_url":"https://pib.gov.in","teacher_name":"KapaGlobal Desk","teacher_brand":"KapaGlobal Exam News","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@PIBIndia","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-polity-1","title":"Article 14 in 45 seconds","summary":"Equality before law and equal protection explained with the exact exam trap.","category":"Polity & Economy","exam_tags":["SSC","UPSC"],"media_type":"youtube_short","video_url":"https://www.youtube.com/@UPSCOfficial","thumbnail_url":"https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=600","source_name":"Constitution of India","source_url":"https://legislative.gov.in","teacher_name":"Sharma Sir","teacher_brand":"GS by Sharma Sir","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@UPSCOfficial","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-trick-1","title":"Number Series: 3-second elimination","summary":"Spot the second-level difference before you calculate. A 10-second SSC shortcut.","category":"Maths/Reasoning Tricks","exam_tags":["SSC","Railways","Banking"],"media_type":"youtube_short","video_url":"https://www.youtube.com/@SSCOfficial","thumbnail_url":"https://images.unsplash.com/photo-1509228468518-180dd4864904?w=600","source_name":"SSC","source_url":"https://ssc.gov.in","teacher_name":"Ravi Sir","teacher_brand":"Reasoning Rush","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@SSCOfficial","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-current-1","title":"Today’s current affair: one-minute recap","summary":"A crisp exam-linked recap with the exact why-it-matters angle.","category":"Current Affairs","exam_tags":["UPSC","SSC","Banking"],"media_type":"youtube_short","video_url":"https://www.youtube.com/@PIBIndia","thumbnail_url":"https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=600","source_name":"The Hindu","source_url":"https://thehindu.com","teacher_name":"Neha Ma'am","teacher_brand":"Current Affairs by Neha","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@PIBIndia","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-motiv-1","title":"Rank pressure: reset in 60 seconds","summary":"Your next attempt is not a verdict. It is a data point. Reset, revise, return.","category":"Motivational","exam_tags":["SSC","UPSC","Railways","Banking"],"media_type":"youtube_short","video_url":"https://www.youtube.com/@PIBIndia","thumbnail_url":"https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600","source_name":"KapaGlobal Mentor","source_url":"https://kapaglobal.in","teacher_name":"KapaGlobal Mentor","teacher_brand":"Exam Mindset","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@PIBIndia","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-nta-1","title":"NTA exam update: official notice check","summary":"Before you plan your date, open the exact official notice and verify the schedule.","category":"Exam Alerts","exam_tags":["NTA","CUET","JEE Main","NEET"],"media_type":"youtube_short","video_url":"https://www.youtube.com/@NTAOfficial","thumbnail_url":"https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=600","source_name":"NTA","source_url":"https://www.nta.ac.in","teacher_name":"KapaGlobal Desk","teacher_brand":"NTA Exam Updates","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@NTAOfficial","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
     ]
     await db.exam_reels.insert_many(samples)
 
@@ -1628,11 +1635,73 @@ async def reel_comment(reel_id: str, body: ReelCommentIn, user: dict = Depends(_
     return comment
 
 
+async def _require_partner_or_admin(request: Request) -> dict:
+    user = await _require_user(request)
+    if user.get("partner_id"):
+        return user
+    if str(user.get("email","")).lower() == "kkchy15121996@gmail.com" and user.get("is_verified") is True and user.get("email_verified") is True:
+        return user
+    raise HTTPException(status_code=403, detail="partner or admin access only")
+
+
+@app.post("/api/reels/{reel_id}/reply")
+async def reel_reply(reel_id: str, body: ReelReplyIn, user: dict = Depends(_require_partner_or_admin)):
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    comments = reel.get("comments", [])
+    if body.comment_index < 0 or body.comment_index >= len(comments):
+        raise HTTPException(404, "comment not found")
+    comments[body.comment_index]["teacher_reply"] = body.text.strip()
+    comments[body.comment_index]["teacher_reply_badge"] = "Teacher Reply"
+    await db.exam_reels.update_one({"id": reel_id}, {"$set": {"comments": comments}})
+    return comments[body.comment_index]
+
+
 @app.post("/api/reels/{reel_id}/share")
 async def reel_share(reel_id: str):
     await db.exam_reels.update_one({"id": reel_id}, {"$inc": {"shares_count": 1}})
     reel = await db.exam_reels.find_one({"id": reel_id}, {"shares_count": 1})
     return {"shares_count": int(reel.get("shares_count", 0)) if reel else 0}
+
+
+@app.get("/api/user/followed-teachers")
+async def get_followed_teachers(user: dict = Depends(_require_user)):
+    doc = await db.user_followed_teachers.find_one({"user_id": user["id"]}) or {}
+    return {"followed_teachers": doc.get("followed_teachers", [])}
+
+
+@app.put("/api/user/followed-teachers")
+async def put_followed_teachers(body: dict, user: dict = Depends(_require_user)):
+    teachers = body.get("followed_teachers", [])
+    if not isinstance(teachers, list):
+        raise HTTPException(422, "followed_teachers must be an array")
+    await db.user_followed_teachers.update_one({"user_id": user["id"]}, {"$set": {"followed_teachers": teachers}}, upsert=True)
+    return {"followed_teachers": teachers}
+
+
+@app.post("/api/reels/{reel_id}/quiz")
+async def reel_quiz(reel_id: str, user: dict = Depends(_require_user)):
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    category = reel.get("category", "")
+    questions = await db.questions.find({"subject": {"$regex": category.split()[0], "$options": "i"}}).to_list(30)
+    if len(questions) < 5:
+        questions = await db.questions.find({}).to_list(30)
+    if len(questions) < 5:
+        raise HTTPException(422, "not enough verified questions for this reel quiz")
+    from models.content import TestSeries
+    test = TestSeries(
+        title=f"5-Q Reel Quiz · {reel.get('title','Exam Reel')}",
+        description="Five-question quick quiz generated from the reel's exam topic.",
+        subject="Mixed", subjects=["Mixed"], kind="revision", exam_category="Reel Quiz",
+        difficulty="medium", duration_mins=10, marks_per_q=2.0, negative=0.5,
+        question_ids=[q["id"] for q in questions[:5]], owner_id=user["id"],
+        content_provenance="original_practice",
+    )
+    await db.tests.insert_one(test.model_dump())
+    return {"test_id": test.id}
 
 
 @app.post("/api/partner/reels")
