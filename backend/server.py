@@ -371,6 +371,7 @@ def _exam_doc(model: BaseModel) -> dict:
 
 
 async def _seed_exam_catalog():
+    # Seed missing defaults only; setOnInsert preserves every admin-edited category/folder/logo.
     has_categories = await db.exam_categories.count_documents({}) > 0
     categories = [
         {"id": "cat-ssc", "name": "SSC Exams", "image_url": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=800", "icon_url": "", "accent_color": "#0284C7", "order": 1, "is_active": True},
