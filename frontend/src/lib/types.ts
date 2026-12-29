@@ -119,6 +119,9 @@ export interface TestSeriesOut {
   subfolder_id?: string;
   node_id?: string;
   sections?: string[];
+  exam_template?: "NTA_JEE_NEET" | "SSC_TCS" | "BANKING_IBPS";
+  marks_correct?: number;
+  marks_wrong?: number;
   sectional_timer_enabled?: boolean;
   section_durations?: Record<string, number>;
   sectional_switching_allowed?: boolean;
@@ -369,6 +372,16 @@ export interface BrandHeaderConfig {
 
 export interface SiteSettings {
   brand_name: string;
+  cbt_theme?: {
+    header_bg: string;
+    header_text: string;
+    answered_color: string;
+    not_answered_color: string;
+    marked_color: string;
+    save_btn_color: string;
+    submit_btn_color: string;
+    cbt_font_family: string;
+  };
   brand_tag: string;
   logo_url: string;
   brand_header_config: BrandHeaderConfig;

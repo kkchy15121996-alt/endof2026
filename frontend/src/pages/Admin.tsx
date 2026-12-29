@@ -88,6 +88,9 @@ const TEST_FIELDS: Field[] = [
   { key: "marks_per_q", label: "Marks per question", type: "number" },
   { key: "negative", label: "Negative per wrong", type: "number" },
   { key: "question_ids", label: "Question ids (one per line — copy from Questions tab)", type: "ids" },
+  { key: "exam_template", label: "Exam template", type: "select", choices: ["NTA_JEE_NEET", "SSC_TCS", "BANKING_IBPS"] },
+  { key: "marks_correct", label: "Marks correct", type: "number" },
+  { key: "marks_wrong", label: "Marks wrong / negative", type: "number" },
   { key: "sectional_timer_enabled", label: "Sectional timer enabled", type: "bool" },
   { key: "section_durations", label: "Section durations JSON (PART-A:20)", type: "text" },
   { key: "sectional_switching_allowed", label: "Free section switching", type: "bool" },
@@ -606,12 +609,17 @@ function TestCutoffEditor() {
 function ExamEngineRulesEditor() {
   const qc = useQueryClient();
   const tests = useQuery({ queryKey: ["admin", "engine-tests"], queryFn: () => apiGet<Record<string, unknown>[]>("/admin/content/tests") });
+  const site = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
   const [testId, setTestId] = useState("");
-  const [rules, setRules] = useState({ sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true });
+  const [rules, setRules] = useState({ exam_template: "NTA_JEE_NEET", marks_correct: 2, marks_wrong: 0.5, sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true });
+  const [theme, setTheme] = useState({ header_bg:"#0c4a6e",header_text:"#ffffff",answered_color:"#16a34a",not_answered_color:"#dc2626",marked_color:"#7c3aed",save_btn_color:"#15803d",submit_btn_color:"#0284c7",cbt_font_family:"Inter" });
   const selected = (tests.data ?? []).find((test) => test.id === testId);
   useEffect(() => {
     if (!selected) return;
     setRules({
+      exam_template: String(selected.exam_template || "NTA_JEE_NEET"),
+      marks_correct: Number(selected.marks_correct ?? selected.marks_per_q ?? 2),
+      marks_wrong: Number(selected.marks_wrong ?? selected.negative ?? 0.5),
       sectional_timer_enabled: Boolean(selected.sectional_timer_enabled),
       section_durations: JSON.stringify(selected.section_durations || { "PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20 }),
       sectional_switching_allowed: selected.sectional_switching_allowed !== false,
@@ -622,8 +630,14 @@ function ExamEngineRulesEditor() {
       enforce_fullscreen: selected.enforce_fullscreen !== false,
     });
   }, [selected]);
+  useEffect(() => {
+    if (site.data?.cbt_theme) setTheme({ ...theme, ...site.data.cbt_theme });
+  }, [site.data?.cbt_theme]);
   const save = useMutation({
     mutationFn: () => apiPut(`/admin/tests/${testId}`, {
+      exam_template: rules.exam_template,
+      marks_correct: rules.marks_correct,
+      marks_wrong: rules.marks_wrong,
       sectional_timer_enabled: rules.sectional_timer_enabled,
       section_durations: JSON.parse(rules.section_durations),
       sectional_switching_allowed: rules.sectional_switching_allowed,
@@ -635,16 +649,29 @@ function ExamEngineRulesEditor() {
     }),
     onSuccess: () => { toast.success("Exam engine rules saved"); void qc.invalidateQueries({ queryKey: ["admin", "engine-tests"] }); },
   });
+  const saveTheme = useMutation({
+    mutationFn: () => apiPut<SiteSettings>("/admin/site-config", { ...site.data!, cbt_theme: theme }),
+    onSuccess: () => { toast.success("CBT visual theme saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+  });
   const toggle = (key: keyof typeof rules) => setRules({ ...rules, [key]: !rules[key] });
   return (
     <section className={card + " space-y-4"} data-testid="exam-engine-rules">
       <h2 className="font-heading text-xl">Exam Engine & Timer Rules</h2>
       <select value={testId} onChange={(e) => setTestId(e.target.value)} className="h-10 w-full rounded-lg border px-3 text-sm"><option value="">Select test</option>{(tests.data ?? []).map((test) => <option key={String(test.id)} value={String(test.id)}>{String(test.title)}</option>)}</select>
       {testId && <>
+        <div className="grid gap-3 sm:grid-cols-3"><label className="text-sm font-semibold">Exam template<select value={rules.exam_template} onChange={(e)=>setRules({...rules,exam_template:e.target.value})} className="mt-1 h-10 w-full rounded-lg border px-2"><option>NTA_JEE_NEET</option><option>SSC_TCS</option><option>BANKING_IBPS</option></select></label><label className="text-sm font-semibold">Marks correct<input type="number" step="0.25" value={rules.marks_correct} onChange={(e)=>setRules({...rules,marks_correct:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label><label className="text-sm font-semibold">Marks wrong<input type="number" step="0.25" value={rules.marks_wrong} onChange={(e)=>setRules({...rules,marks_wrong:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label></div>
         <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
         <Textarea value={rules.section_durations} onChange={(e)=>setRules({...rules,section_durations:e.target.value})} placeholder='{"PART-A":20,"PART-B":20}'/>
         <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Engine Rules"}</Button>
       </>}
+      <div className="border-t pt-4">
+        <h3 className="font-semibold">Global CBT Visual Theme</h3>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {(["header_bg","header_text","answered_color","not_answered_color","marked_color","save_btn_color","submit_btn_color"] as const).map((key)=><label key={key} className="text-xs font-semibold">{key.replace(/_/g," ")}<input type="color" value={theme[key]} onChange={(e)=>setTheme({...theme,[key]:e.target.value})} className="mt-1 h-10 w-full border"/></label>)}
+          <label className="text-xs font-semibold">Font<select value={theme.cbt_font_family} onChange={(e)=>setTheme({...theme,cbt_font_family:e.target.value})} className="mt-1 h-10 w-full rounded-lg border px-2"><option>Inter</option><option>Arial / Institutional</option><option>Noto Sans Devanagari</option><option>Georgia Serif</option></select></label>
+        </div>
+        <Button disabled={!site.data || saveTheme.isPending} onClick={()=>saveTheme.mutate()} className="mt-3">{saveTheme.isPending?"Saving…":"Save CBT Theme"}</Button>
+      </div>
     </section>
   );
 }

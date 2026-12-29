@@ -83,7 +83,7 @@ export default function App() {
       <Route path="/pyq-practice" element={<AppShell><PyqPractice /></AppShell>} />
       <Route path="/test-series" element={<AppShell><TestSeries /></AppShell>} />
       <Route path="/tests" element={<AppShell><TestSeries /></AppShell>} />
-      <Route path="/test-series/:testId" element={<AppShell><TestTake /></AppShell>} />
+      <Route path="/test-series/:testId" element={<TestTake />} />
       <Route path="/reels" element={<Reels />} />
       <Route path="/partner" element={<AppShell><RequirePartner><Partner /></RequirePartner></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />

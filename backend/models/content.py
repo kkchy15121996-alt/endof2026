@@ -194,6 +194,9 @@ class TestSeries(BaseModel):
     shuffle_options: bool = False
     enable_onscreen_calculator: bool = False
     enforce_fullscreen: bool = True
+    exam_template: str = "NTA_JEE_NEET"
+    marks_correct: float = 2.0
+    marks_wrong: float = 0.5
     created_at: datetime = Field(default_factory=_now)
 
     @field_validator("section_durations", mode="before")
@@ -239,6 +242,9 @@ class TestSeriesOut(BaseModel):
     shuffle_options: bool = False
     enable_onscreen_calculator: bool = False
     enforce_fullscreen: bool = True
+    exam_template: str = "NTA_JEE_NEET"
+    marks_correct: float = 2.0
+    marks_wrong: float = 0.5
     source_url: str = ""
     pyq_source: str = ""
 
@@ -864,6 +870,16 @@ class SiteSettings(BaseModel):
     banners: list[Banner] = []
     stats: list[Stat] = []
     testimonials: list[Testimonial] = []
+    cbt_theme: dict[str, str] = {
+        "header_bg": "#0c4a6e",
+        "header_text": "#ffffff",
+        "answered_color": "#16a34a",
+        "not_answered_color": "#dc2626",
+        "marked_color": "#7c3aed",
+        "save_btn_color": "#15803d",
+        "submit_btn_color": "#0284c7",
+        "cbt_font_family": "Inter",
+    }
 
 
 class MediaFile(BaseModel):
