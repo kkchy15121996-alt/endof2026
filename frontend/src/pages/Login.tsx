@@ -29,6 +29,7 @@ type PublicSettings = {
 };
 type Mode = "login" | "signup";
 type Method = "phone" | "email" | "password";
+type PortalIntent = "student" | "partner" | "admin";
 type OtpChannel = "sms" | "whatsapp" | "email";
 const SUPER_ADMIN_EMAIL = "kkchy15121996@gmail.com";
 
@@ -59,6 +60,7 @@ export default function Login() {
       : DEFAULT_AUTH_STAGE.side_highlights,
   };
   const [mode, setMode] = useState<Mode>("login");
+  const [portalIntent,setPortalIntent]=useState<PortalIntent>(()=>{const intent=new URLSearchParams(window.location.search).get("role");return intent==="partner"?"partner":intent==="admin"?"admin":"student"});
   const [method, setMethod] = useState<Method>("phone");
   const [methodTouched, setMethodTouched] = useState(false);
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("whatsapp");
@@ -102,9 +104,11 @@ export default function Login() {
 
   const finish = (session: AuthResponse, message: string) => {
     const isAdmin = session.user.role === "admin" || session.user.is_admin;
+    const isPartner = session.user.role === "partner";
     beginSession(session);
+    if(portalIntent==="partner"&&!isPartner&&!isAdmin)toast.message("This account has not been activated for the Partner Portal yet.");
     toast.success(isAdmin ? "Super Admin access confirmed" : message);
-    navigate(isAdmin ? "/admin" : "/dashboard");
+    navigate(isAdmin ? "/admin" : isPartner ? "/partner" : "/dashboard");
   };
   const otpAddress = method === "phone" ? (() => { const digits = target.replace(/\D/g, ""); return digits.startsWith("91") ? `+${digits}` : `+91${digits}`; })() : target.trim();
   const authPost = <T,>(path: string, body: unknown) => apiAuthPost<T>(path, body, setAuthConnectionState);
@@ -241,6 +245,7 @@ export default function Login() {
       <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="font-heading text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white">{loginTitle}</h1><p className="mt-0.5 text-xs leading-tight text-slate-500 dark:text-slate-400">{stage.login_subtitle}</p></div><Link to="/" aria-label="Home" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">Home <X className="size-3"/></Link></header>
 
       <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
+      {mode==="login"&&<div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-indigo-100 bg-indigo-50/70 p-1" aria-label="Choose portal"><button type="button" onClick={()=>setPortalIntent("student")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="student"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Student</button><button type="button" onClick={()=>setPortalIntent("partner")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="partner"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Partner / Vendor</button><button type="button" onClick={()=>{setPortalIntent("admin");setEmail(SUPER_ADMIN_EMAIL);setMethod("password")}} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="admin"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Super Admin</button></div>}
 
       {googleClientId && <div className="space-y-2">
         {googleEnabled

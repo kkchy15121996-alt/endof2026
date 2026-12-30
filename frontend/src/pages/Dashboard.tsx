@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Activity, ArrowRight, Check, ChevronDown, Flame, FolderOpen, Play, Share2, Target, Trophy } from "lucide-react";
+import { Activity, ArrowRight, Check, ChevronDown, Coins, Flame, FolderOpen, Play, Share2, Target, Trophy } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
@@ -103,6 +103,7 @@ function FolderFrame({
 
 export default function Dashboard() {
   const { data: me } = useMe();
+  const wallet=useQuery({queryKey:["coins","wallet","dashboard"],queryFn:()=>apiGet<{wallet:{balance:number};analytics:{rupees_saved:number}}>("/wallet"),enabled:!!me,staleTime:30_000});
   const [searchParams] = useSearchParams();
   const catalog = useQuery({ queryKey: ["exams", "catalog", "command"], queryFn: () => apiGet<Catalog>("/exams/catalog") });
   const targets = useQuery({ queryKey: ["user", "target-exams"], queryFn: () => apiGet<{ target_exams: TargetExam[] }>("/user/target-exams") });
@@ -271,6 +272,7 @@ export default function Dashboard() {
           <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-bold text-indigo-700"><Target className="size-3" />{selectedTarget?.exam_name || "Choose target exam"}</span>
         </div>
         <div className="flex items-center gap-2">
+          <Link to="/wallet" data-testid="dashboard-kapacoins" className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] font-black text-amber-900 hover:bg-amber-100"><Coins className="size-3.5" />{wallet.data?.wallet.balance ?? 0} Coins<span className="hidden md:inline"> · ₹{(wallet.data?.analytics.rupees_saved ?? 0).toFixed(0)} saved</span></Link>
           <span className="rounded-xl bg-amber-50 px-2.5 py-2 text-[10px] font-black text-amber-800"><Trophy className="mr-1 inline size-3.5" />{latestDetail?.rank ? `AIR #${latestDetail.rank}` : "AIR —"}</span>
           <span className="rounded-xl bg-orange-50 px-2.5 py-2 text-[10px] font-black text-orange-700"><Flame className="mr-1 inline size-3.5" />{me?.streak_count || 0}</span>
         </div>

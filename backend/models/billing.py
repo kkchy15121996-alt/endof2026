@@ -17,10 +17,12 @@ class BillingConfig(BaseModel):
 
 class CheckoutIn(BaseModel):
     course_id: str
+    coins_to_apply: int = Field(default=0, ge=0, le=1000000)
+    checkout_id: str = Field(default="", max_length=120)
 
 
 class CheckoutOut(BaseModel):
-    mode: str  # order | subscription | demo
+    mode: str  # order | subscription | demo | coins
     key_id: str
     order_id: str = ""
     subscription_id: str = ""
@@ -30,6 +32,9 @@ class CheckoutOut(BaseModel):
     description: str
     prefill_name: str = ""
     prefill_email: str = ""
+    original_amount: int = 0
+    coins_used: int = 0
+    coin_discount_paise: int = 0
 
 
 class DemoConfirmIn(BaseModel):

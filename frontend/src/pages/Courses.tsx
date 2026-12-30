@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { toast } from "sonner";
-import { Check, Sparkles } from "lucide-react";
+import { Check, Coins, Sparkles } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import type { BillingConfig, Block, Course } from "@/lib/types";
 import { MediaView, youtubeEmbed } from "@/components/Media";
@@ -21,15 +21,18 @@ export function CourseGrid() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
+  const [coinEnabled,setCoinEnabled]=useState<Record<string,boolean>>({});
+  const [coinChoice,setCoinChoice]=useState<Record<string,number>>({});
+  const wallet=useQuery({queryKey:["coins","wallet","courses"],queryFn:()=>apiGet<{wallet:{balance:number};rules:{coin_to_inr_rate:number;max_coin_discount_pct:number}}>("/wallet"),enabled:!!me,staleTime:30_000});
   const owned = new Set(access?.course_ids ?? []);
 
-  async function onBuy(c: Course) {
+  async function onBuy(c: Course, coinsToApply=0) {
     if (!me) { toast("Sign in first to enrol"); navigate("/login"); return; }
     if (c.ships_kit && c.kind !== "subscription") { navigate(`/checkout?course=${c.id}`); return; }
     if (!billing?.enabled) { toast("Online payments are not set up yet — contact us to enrol."); return; }
     setBusy(c.id);
     try {
-      if (await buyCourse(c, qc, site?.brand_name ?? "KalamRobot", site?.primary_color ?? "#0284C7")) navigate("/my-courses");
+      if (await buyCourse(c, qc, site?.brand_name ?? "KalamRobot", site?.primary_color ?? "#0284C7", coinsToApply)) navigate("/my-courses");
     } catch (err) {
       toast.error(errDetail(err, "Could not start checkout"));
     } finally {
@@ -52,10 +55,11 @@ export function CourseGrid() {
               {c.mrp > c.price && <span className="ml-2 text-sm text-slate-400 line-through">₹{c.mrp.toLocaleString("en-IN")}</span>}</p>
             <ul className="mt-4 flex-1 space-y-2 text-sm">{c.features.map((f) => <li key={f} className="flex gap-2"><Check className="size-4 shrink-0 text-emerald-600" />{f}</li>)}</ul>
             {c.video_url && youtubeEmbed(c.video_url) && <div className="mt-4"><MediaView item={{ kind: "video", url: c.video_url, caption: "Demo lecture" }} /></div>}
+            {!owned.has(c.id) && c.kind !== "subscription" && (wallet.data?.wallet.balance ?? 0) > 0 && <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3"><label className="flex items-center gap-2 text-xs font-black text-amber-950"><input type="checkbox" checked={Boolean(coinEnabled[c.id])} onChange={e=>setCoinEnabled({...coinEnabled,[c.id]:e.target.checked})}/><Coins className="size-4"/>Apply KapaCoins at checkout</label>{coinEnabled[c.id]&&<div className="mt-2"><input aria-label={`KapaCoins for ${c.title}`} type="range" min="0" max={Math.min(wallet.data?.wallet.balance??0,Math.floor(c.price*(wallet.data?.rules.max_coin_discount_pct??50)/100/(wallet.data?.rules.coin_to_inr_rate||1)))} value={Math.min(coinChoice[c.id]??0,Math.min(wallet.data?.wallet.balance??0,Math.floor(c.price*(wallet.data?.rules.max_coin_discount_pct??50)/100/(wallet.data?.rules.coin_to_inr_rate||1))))} onChange={e=>setCoinChoice({...coinChoice,[c.id]:Number(e.target.value)})} className="w-full accent-amber-600"/><p className="flex justify-between text-[10px] text-amber-900"><span>{coinChoice[c.id]??0} coins · ₹{((coinChoice[c.id]??0)*(wallet.data?.rules.coin_to_inr_rate??1)).toFixed(2)} savings</span><span>Balance {wallet.data?.wallet.balance??0}</span></p></div>}</div>}
             {owned.has(c.id) ? (
               <Link to="/my-courses" data-testid={`course-open-${c.id}`} className="mt-6 rounded-full bg-emerald-600 py-3 text-center font-semibold text-white transition-transform hover:-translate-y-0.5">Open course</Link>
             ) : (
-              <button data-testid={`course-buy-${c.id}`} disabled={busy === c.id} onClick={() => void onBuy(c)}
+              <button data-testid={`course-buy-${c.id}`} disabled={busy === c.id} onClick={() => void onBuy(c,coinEnabled[c.id]?(coinChoice[c.id]??0):0)}
                 className="mt-6 rounded-full bg-sky-600 py-3 font-semibold text-white transition-[transform,background-color] hover:-translate-y-0.5 hover:bg-sky-700 disabled:opacity-60">
                 {busy === c.id ? "Opening checkout…" : c.kind === "subscription" ? "Subscribe" : "Buy course"}
               </button>

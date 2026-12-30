@@ -32,8 +32,13 @@ export function errDetail(err: unknown, fallback = "Something went wrong"): stri
 }
 
 /** Resolves true once the server has verified the payment and unlocked the course. */
-export async function buyCourse(course: Course, qc: QueryClient, brand: string, color: string): Promise<boolean> {
-  const co = await apiPost<CheckoutOut>("/billing/checkout", { course_id: course.id });
+export async function buyCourse(course: Course, qc: QueryClient, brand: string, color: string, coinsToApply = 0): Promise<boolean> {
+  const co = await apiPost<CheckoutOut>("/billing/checkout", { course_id: course.id, coins_to_apply: coinsToApply, checkout_id: globalThis.crypto?.randomUUID?.() || `course-${course.id}-${Date.now()}` });
+  if (co.mode === "coins") {
+    toast.success(`${course.title} unlocked with ${co.coins_used} KapaCoins`);
+    await qc.invalidateQueries();
+    return true;
+  }
   if (co.mode === "demo") {  // admin runs Razorpay on the dummy test key: simulated payment, no money moves
     await apiPost<MyAccess>("/billing/demo-confirm", { order_id: co.order_id });
     toast.success(`DEMO payment done — ${course.title} unlocked (no real money moved)`);

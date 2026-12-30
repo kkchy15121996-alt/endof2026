@@ -29,6 +29,8 @@ import Store from "@/pages/Store";
 import Checkout from "@/pages/Checkout";
 import Wallet from "@/pages/Wallet";
 import Offers from "@/pages/Offers";
+import BrandStorefront from "@/pages/BrandStorefront";
+import PartnerApply from "@/pages/PartnerApply";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
 import { apiPost, wakeBackend } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
@@ -106,6 +108,8 @@ export default function App() {
       <Route path="/reels" element={<Reels />} />
       <Route path="/wallet" element={<AppShell><RequireAuth><Wallet /></RequireAuth></AppShell>} />
       <Route path="/offers" element={<AppShell><Offers /></AppShell>} />
+      <Route path="/offers/brand/:brandSlug" element={<AppShell><BrandStorefront /></AppShell>} />
+      <Route path="/partner/apply" element={<AppShell><PartnerApply /></AppShell>} />
       <Route path="/teacher/:slug" element={<CreatorHub />} />
       <Route path="/partner" element={<AppShell><RequirePartner><Partner /></RequirePartner></AppShell>} />
       <Route path="/saas" element={<AppShell><Saas /></AppShell>} />

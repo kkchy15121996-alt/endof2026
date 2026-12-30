@@ -553,8 +553,8 @@ export interface Course {
 // models/billing.py
 export interface BillingConfig { enabled: boolean; key_id: string; mode: "" | "test" | "live"; demo: boolean; webhook: boolean }
 export interface CheckoutOut {
-  mode: "order" | "subscription" | "demo"; key_id: string; order_id: string; subscription_id: string; amount: number; currency: string;
-  name: string; description: string; prefill_name: string; prefill_email: string;
+  mode: "order" | "subscription" | "demo" | "coins"; key_id: string; order_id: string; subscription_id: string; amount: number; currency: string;
+  name: string; description: string; prefill_name: string; prefill_email: string; original_amount: number; coins_used: number; coin_discount_paise: number;
 }
 export interface EntitlementOut { course_id: string; course_title: string; kind: string; active: boolean; cancelled: boolean; expires_at: string | null }
 export interface AiUsage { mains_used: number; mains_limit: number; mentor_used: number; mentor_limit: number }

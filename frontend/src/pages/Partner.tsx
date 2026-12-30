@@ -7,12 +7,13 @@ import YoutubeReelImporter from "@/components/YoutubeReelImporter";
 import PartnerReelsAnalytics from "@/components/PartnerReelsAnalytics";
 import PartnerQuizInspector from "@/components/PartnerQuizInspector";
 import PartnerOffersAnalytics from "@/components/PartnerOffersAnalytics";
+import PartnerCommerce from "@/components/PartnerCommerce";
 import SaasOnboardingForm from "@/components/SaasOnboardingForm";
 import SectionGuideDock from "@/components/SectionGuideDock";
 import CreatorFolderManager from "@/components/CreatorFolderManager";
 import CreatorChannelEditor from "@/components/CreatorChannelEditor";
 import { toast } from "sonner";
-import { Activity, ArrowUpRight, BadgeCheck, BookOpen, CirclePlay, FolderTree, LayoutDashboard, Plus, Radio, Sparkles, Wallet, Youtube } from "lucide-react";
+import { Activity, ArrowUpRight, BadgeCheck, BookOpen, CirclePlay, FolderTree, LayoutDashboard, Plus, Radio, Sparkles, Store, Wallet, Youtube } from "lucide-react";
 
 type PartnerQuizQuestion = { id?: string; question_en:string; question_hi:string; options_en:{key:string;text:string}[]; options_hi:{key:string;text:string}[]; answer_key:string; explanation_en:string; explanation_hi:string };
 type Reel = { id:string; title:string; video_url:string; media_type:string; status:string; likes_count:number; comments:{text:string}[]; shares_count:number; teacher_slug?:string; quiz_questions?:PartnerQuizQuestion[]; quiz_verification_status?:string; quiz_duration_minutes?:number };
@@ -22,6 +23,7 @@ const tabs = [
   { id:"quiz", label:"AI Quiz Verifier", icon:Sparkles },
   { id:"analytics", label:"Studio Analytics", icon:Activity },
   { id:"offers", label:"Offers, Traffic & Commission", icon:Activity },
+  { id:"storefront", label:"Storefront & Affiliate Sync", icon:Store },
   { id:"blog", label:"Blog & Payouts", icon:BookOpen },
 ] as const;
 type TabId = (typeof tabs)[number]["id"];
@@ -66,6 +68,7 @@ export default function Partner() {
 
       {tab==="analytics"&&<PartnerReelsAnalytics/>}
       {tab==="offers"&&<PartnerOffersAnalytics/>}
+      {tab==="storefront"&&<PartnerCommerce/>}
 
       {tab==="blog"&&<section className="grid gap-5 xl:grid-cols-[1.15fr_.85fr]"><div className={cardClass}><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><BookOpen className="size-5"/></span><div><h2 className="font-heading text-xl font-black">Blog & study articles</h2><p className="text-sm text-slate-500">Publish exam strategies, notes and useful references.</p></div></div><div className="mt-4 grid gap-3 sm:grid-cols-2"><input className={inputClass} value={article.title} onChange={e=>setArticle({...article,title:e.target.value})} placeholder="Article title"/><input className={inputClass} value={article.subject} onChange={e=>setArticle({...article,subject:e.target.value})} placeholder="Subject"/><input className={`${inputClass} sm:col-span-2`} value={article.summary} onChange={e=>setArticle({...article,summary:e.target.value})} placeholder="Short summary"/><textarea className="min-h-36 rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 sm:col-span-2" value={article.content} onChange={e=>setArticle({...article,content:e.target.value})} placeholder="Study notes / article body"/><input className={`${inputClass} sm:col-span-2`} value={article.source_url} onChange={e=>setArticle({...article,source_url:e.target.value})} placeholder="Optional reference URL"/></div><button type="button" disabled={publishArticle.isPending||!article.title.trim()||!article.content.trim()} onClick={()=>publishArticle.mutate()} className="mt-4 rounded-full bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{publishArticle.isPending?"Publishing…":"Publish article"}</button><div className="mt-5 flex flex-wrap gap-2">{articles.data?.articles.map(item=><span key={item.id} className="rounded-full border bg-slate-50 px-3 py-1.5 text-xs font-semibold">{item.subject} · {item.title}</span>)}</div></div><div className="space-y-5"><div className={cardClass}><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-2xl bg-emerald-50 text-emerald-700"><Wallet className="size-5"/></span><div><h2 className="font-heading text-xl font-black">Payouts</h2><p className="text-sm text-slate-500">Your creator earnings and payout setup.</p></div></div><div className="mt-5 rounded-2xl bg-slate-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Estimated revenue share</p><p className="mt-1 text-3xl font-black">₹{(summary.views*0.045).toFixed(2)}</p><p className="mt-1 text-xs text-slate-500">Final balance is calculated from verified reel views and the platform revenue split.</p></div><button type="button" onClick={()=>setShowSaas(v=>!v)} className="mt-4 w-full rounded-xl border px-4 py-3 text-sm font-bold hover:bg-slate-50">White-label domain & plans</button>{showSaas&&<div className="mt-4"><SaasOnboardingForm/></div>}</div><div className={`${cardClass} flex items-center gap-3`}><LayoutDashboard className="size-5 text-indigo-600"/><p className="text-sm text-slate-600">Your public channel is live at <Link className="font-bold text-indigo-700" to={`/teacher/${creatorSlug}`}>/teacher/{creatorSlug}</Link></p></div></div></section>}
       <SectionGuideDock sectionKey={`partner-${tab}`} />

@@ -23,6 +23,8 @@ DEFAULT_RULES = {
     "daily_streak_coins": 5,
     "partner_offer_min_coins": 10,
     "partner_offer_max_coins": 500,
+    "referral_visit_coins": 2,
+    "referral_conversion_coins": 10,
 }
 
 DEFAULT_CATEGORIES = [
@@ -96,11 +98,11 @@ async def _award(user_id: str, amount: int, activity: str, source: str, event_ke
     return entry
 
 
-async def _spend(user_id: str, amount: int, activity: str, source: str, event_key: str):
+async def _spend(user_id: str, amount: int, activity: str, source: str, event_key: str, partner_id: str = ""):
     if amount <= 0:
         raise HTTPException(422, "Coin amount must be positive")
     try:
-        await db.coin_ledger.insert_one({"id": _id(), "user_id": user_id, "delta": -amount, "activity": activity, "source": source, "event_key": event_key, "created_at": _now()})
+        await db.coin_ledger.insert_one({"id": _id(), "user_id": user_id, "delta": -amount, "activity": activity, "source": source, "event_key": event_key, "partner_id": partner_id, "created_at": _now()})
     except DuplicateKeyError:
         raise HTTPException(409, "This redemption was already processed")
     result = await db.coin_wallets.update_one({"user_id": user_id, "balance": {"$gte": amount}}, {"$inc": {"balance": -amount, "lifetime_redeemed": amount}})
@@ -130,7 +132,17 @@ async def get_wallet(user: dict = Depends(require_user)):
     wallet = await _wallet(uid)
     entries = await db.coin_ledger.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(500)
     rules = await _settings()
-    return {"wallet": {"balance": wallet.get("balance", 0), "lifetime_earned": wallet.get("lifetime_earned", 0), "lifetime_redeemed": wallet.get("lifetime_redeemed", 0), "rupee_value": round(wallet.get("balance", 0) * rules["coin_to_inr_rate"], 2)}, "ledger": entries, "rules": rules}
+    breakdown = {"Reels": 0, "CBT Tests": 0, "Offers": 0, "Referrals": 0, "Other": 0}
+    saved_coins = 0
+    for entry in entries:
+        source = str(entry.get("source", ""))
+        delta = int(entry.get("delta", 0))
+        if delta > 0:
+            group = "Reels" if source in {"reel_watch", "reel_quiz"} else "CBT Tests" if source in {"mock_test", "test"} else "Offers" if source.startswith(("partner_offer", "offer")) else "Referrals" if source.startswith("referral") else "Other"
+            breakdown[group] += delta
+        if delta < 0:
+            saved_coins += abs(delta)
+    return {"wallet": {"balance": wallet.get("balance", 0), "lifetime_earned": wallet.get("lifetime_earned", 0), "lifetime_redeemed": wallet.get("lifetime_redeemed", 0), "rupee_value": round(wallet.get("balance", 0) * rules["coin_to_inr_rate"], 2)}, "ledger": entries, "rules": rules, "analytics": {"earned_by_category": [{"category": key, "coins": value} for key, value in breakdown.items() if value], "rupees_saved": round(saved_coins * float(rules["coin_to_inr_rate"]), 2)}}
 
 
 @public.post("/wallet/earn")

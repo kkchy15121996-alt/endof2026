@@ -131,6 +131,7 @@ async def lifespan(app: FastAPI):
     )
     await _run_startup_function("routers.notifications", "ensure_defaults")
     await _run_startup_function("routers.coins", "ensure_defaults")
+    await _run_startup_function("routers.commerce", "ensure_defaults")
     await _run_startup_function("lib.auth", "seed_admin")
     await _run_startup_function("lib.orders", "seed_store_samples")
     await _run_startup_function("exam_rules", "ensure_exam_rule_catalog")
@@ -165,6 +166,10 @@ async def lifespan(app: FastAPI):
     app.state.guardian_sync_task = _start_background_task(
         app, "Guardian sync", _guardian_sync_loop()
     )
+    async def start_affiliate_catalog_sync():
+        from routers.commerce import sync_loop
+        app.state.affiliate_catalog_sync_task = _start_background_task(app, "affiliate catalog auto-sync", sync_loop())
+    await _run_startup_action(start_affiliate_catalog_sync)
     yield
     for task in app.state.startup_tasks:
         if not task.done():
@@ -612,7 +617,7 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "platform_rpm_inr": 45.0,
     "partner_revenue_share_pct": 60.0,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
-    "coin_economy": {"coin_to_inr_rate": 1.0, "max_coin_discount_pct": 50, "reel_watch_coins": 2, "quiz_complete_coins": 10, "mock_test_coins": 25, "daily_streak_coins": 5, "partner_offer_min_coins": 10, "partner_offer_max_coins": 500},
+    "coin_economy": {"coin_to_inr_rate": 1.0, "max_coin_discount_pct": 50, "reel_watch_coins": 2, "quiz_complete_coins": 10, "mock_test_coins": 25, "daily_streak_coins": 5, "partner_offer_min_coins": 10, "partner_offer_max_coins": 500, "referral_visit_coins": 2, "referral_conversion_coins": 10},
     "section_guides": {},
     "auth_stage": {
         "style": "minimal_gradient",
@@ -3839,6 +3844,7 @@ from routers.sarkari_result import router as sarkari_result_router
 from routers.enterprise import admin_router as enterprise_admin_router, invoice_router, track_router
 from routers.eligibility import admin_router as eligibility_admin_router, router as eligibility_router
 from routers.coins import admin as coin_admin_router, partner as coin_partner_router, public as coin_public_router
+from routers.commerce import admin as commerce_admin_router, partner as commerce_partner_router, public as commerce_public_router
 
 for resource_router in (
     auth_router, content_router, questions_router,
@@ -3850,6 +3856,7 @@ for resource_router in (
     sarkari_result_router, enterprise_admin_router, invoice_router, track_router,
     eligibility_router, eligibility_admin_router,
     coin_public_router, coin_partner_router, coin_admin_router,
+    commerce_public_router, commerce_partner_router, commerce_admin_router,
 ):
     api_router.include_router(resource_router)
 
