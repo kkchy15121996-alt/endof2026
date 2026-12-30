@@ -1219,11 +1219,19 @@ function ThemeStudio() {
 function LoginSliderStudio() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
+  const { data: publicSettings } = useQuery({ queryKey: ["auth-stage-settings"], queryFn: () => apiGet<{ auth_stage?: { style?: string; background_image_url?: string; default_tab?: string } }>("/site-settings") });
   const [draft, setDraft] = useState<SiteSettings | null>(null);
+  const [authStage, setAuthStage] = useState({ style: "minimal_gradient", background_image_url: "", default_tab: "login" });
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
+  useEffect(() => { if (publicSettings?.auth_stage) setAuthStage({ style: publicSettings.auth_stage.style || "minimal_gradient", background_image_url: publicSettings.auth_stage.background_image_url || "", default_tab: publicSettings.auth_stage.default_tab || "login" }); }, [publicSettings?.auth_stage]);
   const save = useMutation({
     mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
     onSuccess: () => { toast.success("Login slider saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+  });
+  const saveAuthStage = useMutation({
+    mutationFn: () => apiPut("/admin/site-settings", { auth_stage: authStage }),
+    onSuccess: () => { toast.success("Login outer stage saved"); void qc.invalidateQueries({ queryKey: ["auth-stage-settings"] }); void qc.invalidateQueries({ queryKey: ["public-auth-settings"] }); },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save login stage"),
   });
   if (!draft) return <PageLoader />;
   const slider = draft.login_slider;
@@ -1235,6 +1243,11 @@ function LoginSliderStudio() {
   };
   return (
     <div className="space-y-5" data-testid="login-slider-studio">
+      <div className={card + " space-y-3"}>
+        <div><h3 className="font-heading text-xl">Centered Login Card · Outer Stage</h3><p className="mt-1 text-xs text-slate-500">Controls the background surrounding the compact login card and its initial tab.</p></div>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">Stage style<select value={authStage.style} onChange={event=>setAuthStage({...authStage,style:event.target.value})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="minimal_gradient">Clean Minimal Gradient</option><option value="exam_stats">Subtle Exam Stats Pill</option><option value="custom_image">Custom Background Image / Banner URL</option></select></label><label className="text-xs font-bold">Default login tab<select value={authStage.default_tab} onChange={event=>setAuthStage({...authStage,default_tab:event.target.value})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="login">Login</option><option value="signup">Sign Up</option></select></label>{authStage.style==="custom_image"&&<label className="text-xs font-bold sm:col-span-2">Background image URL<Input value={authStage.background_image_url} onChange={event=>setAuthStage({...authStage,background_image_url:event.target.value})} placeholder="https://… or /uploads/banner.webp"/></label>}</div>
+        <Button type="button" disabled={saveAuthStage.isPending} onClick={()=>saveAuthStage.mutate()}>{saveAuthStage.isPending?"Saving…":"Save Outer Stage"}</Button>
+      </div>
       <div className={card + " space-y-3"}>
         <h3 className="font-heading text-xl">Slider Settings</h3>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={slider.autoplay} onChange={(e)=>setSlider({autoplay:e.target.checked})}/> Autoplay</label>

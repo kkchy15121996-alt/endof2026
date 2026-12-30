@@ -260,6 +260,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     partner_revenue_share_pct: float | None = Field(default=None, ge=0, le=100)
     reel_quiz_config: dict | None = None
     section_guides: dict | None = None
+    auth_stage: dict | None = None
 
 
 class TenantCreateIn(BaseModel):
@@ -516,6 +517,7 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "partner_revenue_share_pct": 60.0,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
     "section_guides": {},
+    "auth_stage": {"style": "minimal_gradient", "background_image_url": "", "default_tab": "login"},
 }
 
 
@@ -1668,6 +1670,23 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for section guide editing")
+    if "auth_stage" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for auth stage settings")
+        stage = updates["auth_stage"]
+        if not isinstance(stage, dict):
+            raise HTTPException(status_code=422, detail="auth_stage must be an object")
+        style = str(stage.get("style", "minimal_gradient"))
+        default_tab = str(stage.get("default_tab", "login"))
+        if style not in {"minimal_gradient", "exam_stats", "custom_image"}:
+            raise HTTPException(status_code=422, detail="auth_stage.style must be minimal_gradient, exam_stats, or custom_image")
+        if default_tab not in {"login", "signup"}:
+            raise HTTPException(status_code=422, detail="auth_stage.default_tab must be login or signup")
+        image_url = str(stage.get("background_image_url", "")).strip()[:2000]
+        if style == "custom_image" and image_url and not image_url.lower().startswith(("https://", "/")):
+            raise HTTPException(status_code=422, detail="auth_stage background image must be an HTTPS or site-relative URL")
+        updates["auth_stage"] = {"style": style, "background_image_url": image_url, "default_tab": default_tab}
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         return _public_site_settings_response(doc, await _apk_download_count())

@@ -1,289 +1,90 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ArrowRight, Check, LockKeyhole, Mail, MessageCircle, Smartphone, UserRound } from "lucide-react";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Flame, Target } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { apiGet, ApiError, apiPost } from "@/lib/api";
-import type { SiteSettings } from "@/lib/types";
-import { motion } from "motion/react";
 import { beginSession } from "@/lib/session";
 import type { AuthResponse } from "@/lib/types";
-import { Logo, SiteFooter } from "@/components/AppShell";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-function errorMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    const body = err.body as { detail?: unknown } | null;
+type AuthStage = { style: "minimal_gradient" | "exam_stats" | "custom_image"; background_image_url: string; default_tab: "login" | "signup" };
+type PublicSettings = { brand_name?: string; logo_url?: string; auth_stage?: Partial<AuthStage> };
+type Mode = "login" | "signup";
+type Method = "phone" | "email" | "password";
+type OtpChannel = "sms" | "whatsapp" | "email";
+const DEFAULT_STAGE: AuthStage = { style: "minimal_gradient", background_image_url: "", default_tab: "login" };
+
+function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const body = error.body as { detail?: unknown } | null;
     if (typeof body?.detail === "string") return body.detail;
-    if (Array.isArray(body?.detail) && body.detail.length > 0) {
-      const first = body.detail[0] as { msg?: string };
-      return first.msg ?? "Invalid input";
-    }
+    if (Array.isArray(body?.detail) && body.detail.length) return String((body.detail[0] as { msg?: string }).msg || "Invalid input");
   }
-  return "Something went wrong — try again";
+  return error instanceof Error ? error.message : "Something went wrong — please try again";
 }
 
-const DEFAULT_LOGIN_SLIDES = [
-  { id: "live-current-affairs", media_type: "image" as const, media_url: "", badge: "LIVE CURRENT AFFAIRS", headline: "News that matters for exams.", subtitle: "Priority-filtered daily updates, explainers and linked questions.", highlight: "Updated continuously", active: true },
-  { id: "real-time-alerts", media_type: "image" as const, media_url: "", badge: "REAL-TIME EXAM ALERTS", headline: "Never miss an important update.", subtitle: "Track jobs, admit cards, results and admissions in one desk.", highlight: "One tap follows", active: true },
-  { id: "ai-mentor", media_type: "image" as const, media_url: "", badge: "AI MENTOR & MAINS", headline: "Mains evaluation in minutes.", subtitle: "Rubrics, examiner insights and an always-on AI mentor.", highlight: "7-point rubric", active: true },
-  { id: "test-series", media_type: "image" as const, media_url: "", badge: "ALL-INDIA TEST SERIES", headline: "Practice under real exam pressure.", subtitle: "Timed mocks, instant analysis and performance trends.", highlight: "Live rankings", active: true },
-];
-
-function LoginShowcase() {
-  const { data: site } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site"), retry: false });
-  const config = site?.login_slider;
-  const slides = (config?.slides?.length ? config.slides : DEFAULT_LOGIN_SLIDES).filter((slide) => slide.active);
-  const [index, setIndex] = useState(0);
-  useEffect(() => setIndex((i) => (slides.length ? i % slides.length : 0)), [slides.length]);
-  useEffect(() => {
-    if (!config?.autoplay || slides.length < 2) return;
-    const timer = window.setInterval(() => setIndex((i) => (i + 1) % slides.length), (config.interval_seconds || 5) * 1000);
-    return () => window.clearInterval(timer);
-  }, [config?.autoplay, config?.interval_seconds, slides.length]);
-  const slide = slides[index] || slides[0];
-  if (!slide) return null;
-  const previous = () => setIndex((i) => (i - 1 + slides.length) % slides.length);
-  const next = () => setIndex((i) => (i + 1) % slides.length);
-  return (
-    <div className="relative h-full min-h-[560px] overflow-hidden text-white" style={{ background: `linear-gradient(135deg, ${config?.gradient_from || "#0F172A"}, ${config?.gradient_to || "#0369A1"})` }}>
-      {slide.media_url && slide.media_type === "video" ? (
-        <video key={slide.media_url} src={slide.media_url} autoPlay muted loop playsInline className="absolute inset-0 h-full w-full object-cover" />
-      ) : slide.media_url ? (
-        <img key={slide.media_url} src={slide.media_url} alt="" className="absolute inset-0 h-full w-full object-cover" />
-      ) : (
-        <div className="absolute inset-0 opacity-80" style={{ background: `radial-gradient(circle at 20% 25%, ${config?.gradient_to || "#38BDF8"} 0, transparent 28%), radial-gradient(circle at 78% 68%, #A855F7 0, transparent 30%), linear-gradient(145deg, transparent, ${config?.overlay_color || "#0F172A"} 78%)` }} />
-      )}
-      <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/25 to-transparent" />
-      <motion.div key={slide.id} initial={{ opacity: 0, x: 35, scale: 0.97 }} animate={{ opacity: 1, x: 0, scale: 1 }} transition={{ duration: 0.55 }} className="absolute inset-x-0 bottom-0 p-8 sm:p-12">
-        <div className="mb-5 w-fit rounded-full border border-white/30 bg-white/15 px-3 py-1 text-[11px] font-black tracking-[0.16em] backdrop-blur-xl shadow-[0_12px_35px_-15px_rgba(255,255,255,.8)]">{slide.badge}</div>
-        <h2 className="max-w-xl font-heading text-4xl font-bold leading-tight sm:text-5xl">{slide.headline}</h2>
-        <p className="mt-4 max-w-xl text-base text-sky-50 sm:text-lg">{slide.subtitle}</p>
-        {slide.highlight && <span className="mt-5 inline-block rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-sm font-bold backdrop-blur-xl">{slide.highlight}</span>}
-      </motion.div>
-      <button type="button" onClick={previous} aria-label="Previous slide" className="absolute left-4 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-white/15 backdrop-blur-xl"><ChevronLeft /></button>
-      <button type="button" onClick={next} aria-label="Next slide" className="absolute right-4 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-white/15 backdrop-blur-xl"><ChevronRight /></button>
-      <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 gap-2">
-        {slides.map((item, i) => <button key={item.id} onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} className={`h-1.5 rounded-full transition-all ${i === index ? "w-8 bg-white" : "w-2 bg-white/50"}`} />)}
-      </div>
-    </div>
-  );
-}
+function GoogleMark() { return <svg aria-hidden="true" viewBox="0 0 48 48" className="size-4"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.25 5.48-4.73 7.18l7.26 5.63c4.24-3.91 6.68-9.67 6.68-17.28Z"/><path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.76-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.87.93 7.53 2.56 10.78l7.97-6.19Z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.79l-7.26-5.63c-2.02 1.35-4.61 2.15-8.64 2.15-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 43.62 14.62 48 24 48Z"/></svg>; }
 
 export default function Login() {
   const navigate = useNavigate();
-  const { data: site } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site"), retry: false });
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [signupName, setSignupName] = useState("");
-  const [signupEmail, setSignupEmail] = useState("");
-  const [signupPassword, setSignupPassword] = useState("");
-  const [otpChannel, setOtpChannel] = useState<"email" | "sms" | "whatsapp">("email");
-  const [otpTarget, setOtpTarget] = useState("");
-  const [otpCode, setOtpCode] = useState("");
+  const { data: settings } = useQuery({ queryKey: ["public-auth-settings"], queryFn: () => apiGet<PublicSettings>(`/site-settings?t=${Date.now()}`), retry: false });
+  const stage: AuthStage = { ...DEFAULT_STAGE, ...(settings?.auth_stage || {}) };
+  const [mode, setMode] = useState<Mode>("login");
+  const [method, setMethod] = useState<Method>("phone");
+  const [otpChannel, setOtpChannel] = useState<OtpChannel>("whatsapp");
+  const [target, setTarget] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
+  const [resendSeconds, setResendSeconds] = useState(0);
   const [testingOtp, setTestingOtp] = useState("");
-  const sendOtp = useMutation({
-    mutationFn: () => apiPost<{ ok: boolean; mode: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpTarget }),
-    onSuccess: (data) => {
-      setOtpSent(true);
-      setTestingOtp(data.testing_otp || "");
-      toast.success(data.testing_otp ? `Testing OTP: ${data.testing_otp}` : "OTP sent");
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const verifyOtp = useMutation({
-    mutationFn: () => apiPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpTarget, otp: otpCode }),
-    onSuccess: (session) => {
-      beginSession(session);
-      toast.success("Signed in successfully");
-      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const google = useMutation({
-    mutationFn: () => apiPost<AuthResponse>("/auth/google", {}),
-    onSuccess: (session) => {
-      beginSession(session);
-      toast.success("Signed in with Google");
-      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const demo = useMutation({
-    mutationFn: () => apiPost<AuthResponse>("/auth/demo"),
-    onSuccess: (session) => {
-      beginSession(session);
-      toast.success(`Welcome back, ${session.user.name}!`);
-      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
+  const [modeTouched, setModeTouched] = useState(false);
+  const otpInput = useRef<HTMLInputElement | null>(null);
+  useEffect(() => { if (settings?.auth_stage?.default_tab && !modeTouched) setMode(settings.auth_stage.default_tab); }, [settings?.auth_stage?.default_tab, modeTouched]);
+  useEffect(() => { if (resendSeconds <= 0) return; const timer = window.setInterval(() => setResendSeconds(value => Math.max(0, value - 1)), 1000); return () => window.clearInterval(timer); }, [resendSeconds]);
 
-  const login = useMutation({
-    mutationFn: (body: { email: string; password: string }) => apiPost<AuthResponse>("/auth/login", body),
-    onSuccess: (session) => {
-      beginSession(session);
-      toast.success(`Welcome back, ${session.user.name}!`);
-      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
+  const finish = (session: AuthResponse, message: string) => { beginSession(session); toast.success(message); navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard"); };
+  const otpAddress = method === "phone" ? (() => { const digits = target.replace(/\D/g, ""); return digits.startsWith("91") ? `+${digits}` : `+91${digits}`; })() : target.trim();
+  const sendOtp = useMutation({ mutationFn: () => apiPost<{ ok: boolean; mode: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { setOtpSent(true); setTestingOtp(data.testing_otp || ""); setOtp(""); setResendSeconds(45); toast.success(data.testing_otp ? `Testing OTP: ${data.testing_otp}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
+  const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => apiPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
+  const google = useMutation({ mutationFn: () => apiPost<AuthResponse>("/auth/google", {}), onSuccess: session => finish(session, "Signed in with Google"), onError: error => toast.error(errorMessage(error)) });
+  const login = useMutation({ mutationFn: () => apiPost<AuthResponse>("/auth/login", { email: email.trim(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
+  const signup = useMutation({ mutationFn: () => apiPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
 
-  const signup = useMutation({
-    mutationFn: (body: { name: string; email: string; password: string }) =>
-      apiPost<AuthResponse>("/auth/register", body),
-    onSuccess: (session) => {
-      beginSession(session);
-      toast.success(`Welcome to KalamRobot, ${session.user.name}! Day 1 of 365 starts now.`);
-      navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard");
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
+  const setAuthMode = (next: Mode) => { setModeTouched(true); setMode(next); setOtpSent(false); setOtp(""); };
+  const setAuthMethod = (next: Method) => { setMethod(next); setOtpSent(false); setOtp(""); if (next === "email") setOtpChannel("email"); else if (next === "phone" && otpChannel === "email") setOtpChannel("whatsapp"); };
+  const background = stage.style === "custom_image" && stage.background_image_url
+    ? { backgroundImage: `linear-gradient(135deg,rgba(15,23,42,.45),rgba(15,23,42,.25)),url("${stage.background_image_url}")`, backgroundSize: "cover", backgroundPosition: "center" }
+    : { background: stage.style === "exam_stats" ? "radial-gradient(ellipse at 16% 18%,rgba(14,165,233,.24),transparent 36%),radial-gradient(ellipse at 82% 82%,rgba(99,102,241,.22),transparent 38%),linear-gradient(140deg,#f8fafc,#eff6ff 55%,#f1f5f9)" : "radial-gradient(ellipse at 12% 15%,rgba(56,189,248,.18),transparent 34%),radial-gradient(ellipse at 88% 82%,rgba(99,102,241,.15),transparent 36%),linear-gradient(145deg,#f8fafc,#eef2ff 58%,#f8fafc)" };
+  const inputClass = "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:ring-4 focus:ring-sky-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-sky-900/40";
+  const labelClass = "mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400";
+  const sendTargetOtp = () => { if (!target.trim()) return toast.error(method === "email" ? "Enter your email address" : "Enter your mobile number"); if (method === "phone" && target.replace(/\D/g, "").length < 10) return toast.error("Enter a valid 10-digit mobile number"); if (mode === "signup" && !name.trim()) return toast.error("Enter your name to create your account"); sendOtp.mutate(); };
+  return <div className="relative flex h-[100dvh] min-h-[100dvh] items-center justify-center overflow-hidden p-4 text-slate-900 dark:text-white" style={background}>
+    {stage.style === "exam_stats" && <div className="absolute left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/70 bg-white/55 px-3 py-1.5 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur-xl sm:top-6 sm:text-xs"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500"/>Live exam prep · Daily tests · Progress insights</div>}
+    <section className="relative z-10 w-full max-w-[400px] rounded-2xl border border-slate-200/80 bg-white/95 p-5 shadow-2xl backdrop-blur-xl dark:border-slate-700/80 dark:bg-slate-900/95 sm:p-6" aria-label="KapaGlobal account access">
+      <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="truncate font-heading text-lg font-black tracking-tight text-slate-900 dark:text-white">Welcome to {settings?.brand_name || "KapaGlobal"}</h1><p className="text-xs text-slate-500 dark:text-slate-400">Your learning journey, all in one place</p></div><Link to="/" aria-label="Back to home" className="rounded-full px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">Home</Link></header>
 
-  return (
-    <>
-    <div className="grid min-h-svh grid-cols-1 lg:grid-cols-2">
-      <div className="hidden lg:block"><LoginShowcase /></div>
-      <div className="block lg:hidden"><div className="h-[420px]"><LoginShowcase /></div></div>
+      <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
 
-      {/* Form panel */}
-      <div className="flex flex-col items-center justify-center px-4 py-10 sm:px-8">
-        <div className="w-full max-w-md">
-          <div className="lg:hidden">
-            <Logo />
-          </div>
-          <h1 className="mt-8 font-heading text-3xl tracking-tight text-slate-900">{site?.login_slider?.welcome_title || "Begin your ascent."}</h1>
-          <p className="mt-1 text-sm text-slate-500">{site?.login_slider?.welcome_subtitle || "Streaks, targets and pattern intelligence — saved to your account."}</p>
+      <button data-testid="google-login" type="button" onClick={()=>google.mutate()} disabled={google.isPending} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"><GoogleMark/>{google.isPending?"Connecting…":"Continue with Google"}</button>
+      <div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div>
 
-          <Tabs defaultValue="login" className="mt-8">
-            <TabsList className="grid w-full grid-cols-2" data-testid="auth-tabs">
-              <TabsTrigger value="login" data-testid="auth-tab-login">Login</TabsTrigger>
-              <TabsTrigger value="signup" data-testid="auth-tab-signup">Sign Up</TabsTrigger>
-            </TabsList>
+      <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" aria-label="Sign in method">{(["phone","email","password"] as const).map(item=><button type="button" key={item} onClick={()=>setAuthMethod(item)} className={`h-8 rounded-lg text-[11px] font-bold transition ${method===item?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"}`}>{item==="phone"?"Phone OTP":item==="email"?"Email OTP":"Password"}</button>)}</div>
 
-            <TabsContent value="login" className="mt-6 space-y-4">
-              <Button data-testid="google-login" type="button" variant="outline" className="w-full rounded-2xl" onClick={() => google.mutate()} disabled={google.isPending}>
-                Continue with Google (Gmail)
-              </Button>
-              <div className="grid grid-cols-3 gap-2">
-                {(["email", "sms", "whatsapp"] as const).map((channel) => (
-                  <Button key={channel} type="button" variant={otpChannel === channel ? "default" : "outline"} size="sm" onClick={() => { setOtpChannel(channel); setOtpSent(false); }}>
-                    {channel === "sms" ? "SMS OTP" : channel === "whatsapp" ? "WhatsApp OTP" : "Email OTP"}
-                  </Button>
-                ))}
-              </div>
-              <div className="space-y-2 rounded-2xl border border-sky-100 bg-sky-50/50 p-4">
-                <Label>{otpChannel === "email" ? "Email address" : "Mobile number (+91)"}</Label>
-                <Input value={otpTarget} onChange={(e) => setOtpTarget(e.target.value)} placeholder={otpChannel === "email" ? "name@example.com" : "+91XXXXXXXXXX"} />
-                <Button type="button" className="w-full" variant="outline" onClick={() => sendOtp.mutate()} disabled={!otpTarget || sendOtp.isPending}>
-                  {sendOtp.isPending ? "Sending…" : otpChannel === "email" ? "Send Email OTP" : otpChannel === "sms" ? "Send SMS OTP" : "Send OTP on WhatsApp"}
-                </Button>
-                {otpSent && <div className="grid grid-cols-[1fr_auto] gap-2"><Input value={otpCode} onChange={(e) => setOtpCode(e.target.value)} maxLength={6} placeholder="6-digit OTP" /><Button type="button" onClick={() => verifyOtp.mutate()} disabled={otpCode.length !== 6}>Verify</Button></div>}
-                {testingOtp && <p className="rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900">Testing mode preview OTP: {testingOtp}</p>}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="login-email">Email</Label>
-                <Input
-                  id="login-email"
-                  data-testid="login-email-input"
-                  type="email"
-                  placeholder="aspirant@example.com"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="login-password">Password</Label>
-                <Input
-                  id="login-password"
-                  data-testid="login-password-input"
-                  type="password"
-                  placeholder="••••••••"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                />
-              </div>
-              <Link to="/reset-password" data-testid="forgot-password-link" className="block text-right text-xs font-medium text-sky-600 hover:underline">
-                Forgot password?
-              </Link>
-              <Button
-                data-testid="login-submit-button"
-                className="w-full rounded-full bg-sky-600 hover:bg-sky-700"
-                size="lg"
-                disabled={login.isPending}
-                onClick={() => login.mutate({ email: loginEmail, password: loginPassword })}
-              >
-                {login.isPending ? "Signing in…" : "Login"}
-              </Button>
-              <Button
-                data-testid="login-demo-fill-button"
-                variant="outline"
-                className="w-full rounded-full border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                disabled={demo.isPending}
-                onClick={() => demo.mutate()}
-              >
-                {demo.isPending ? "Signing in…" : "Continue with demo account"}
-              </Button>
-            </TabsContent>
+      {method==="phone"&&<div className="space-y-2.5">{mode==="signup"&&<label className="block"><span className={labelClass}>Your name</span><div className="relative"><UserRound className="absolute left-3 top-3 size-4 text-slate-400"/><input data-testid="signup-name-input" autoComplete="name" className={`${inputClass} pl-9`} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></div></label>}<label className="block"><span className={labelClass}>Mobile number</span><div className="flex gap-2"><span className="flex h-10 shrink-0 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">+91</span><input data-testid="phone-otp-target" className={inputClass} autoComplete="tel-national" inputMode="tel" value={target} onChange={event=>setTarget(event.target.value.replace(/[^0-9+\s-]/g,""))} placeholder="Mobile number"/></div></label><div className="flex items-center justify-between"><span className="text-[11px] font-medium text-slate-500">Send code via</span><div className="flex rounded-full bg-slate-100 p-0.5 dark:bg-slate-800"><button type="button" onClick={()=>{setOtpChannel("whatsapp");setOtpSent(false)}} className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${otpChannel==="whatsapp"?"bg-emerald-600 text-white":"text-slate-500"}`}>WhatsApp</button><button type="button" onClick={()=>{setOtpChannel("sms");setOtpSent(false)}} className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${otpChannel==="sms"?"bg-slate-800 text-white":"text-slate-500"}`}>SMS</button></div></div>{otpSent?<OtpEntry otp={otp} setOtp={setOtp} inputRef={otpInput} resendSeconds={resendSeconds} onResend={sendTargetOtp} onVerify={()=>verifyOtp.mutate({code:otp})} verifying={verifyOtp.isPending}/>:<button type="button" onClick={sendTargetOtp} disabled={sendOtp.isPending} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-white dark:text-slate-900">{otpChannel==="whatsapp"?<MessageCircle className="size-4"/>:<Smartphone className="size-4"/>}{sendOtp.isPending?"Sending OTP…":"Send OTP →"}</button>}</div>}
 
-            <TabsContent value="signup" className="mt-6 space-y-4">
-              <Button type="button" variant="outline" className="w-full rounded-2xl" onClick={() => google.mutate()} disabled={google.isPending}>Continue with Google (Gmail)</Button>
-              <div className="space-y-2">
-                <Label htmlFor="signup-name">Your name</Label>
-                <Input
-                  id="signup-name"
-                  data-testid="signup-name-input"
-                  placeholder="Kalam's next aspirant"
-                  value={signupName}
-                  onChange={(e) => setSignupName(e.target.value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="signup-email">Email</Label>
-                <Input
-                  id="signup-email"
-                  data-testid="signup-email-input"
-                  type="email"
-                  placeholder="aspirant@example.com"
-                  value={signupEmail}
-                  onChange={(e) => setSignupEmail(e.target.value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="signup-password">Password (min 8 characters)</Label>
-                <Input
-                  id="signup-password"
-                  data-testid="signup-password-input"
-                  type="password"
-                  placeholder="••••••••"
-                  value={signupPassword}
-                  onChange={(e) => setSignupPassword(e.target.value)}
-                />
-              </div>
-              <Button
-                data-testid="signup-submit-button"
-                className="w-full rounded-full bg-emerald-600 hover:bg-emerald-700"
-                size="lg"
-                disabled={signup.isPending}
-                onClick={() => signup.mutate({ name: signupName, email: signupEmail, password: signupPassword })}
-              >
-                {signup.isPending ? "Creating…" : "Create account"}
-              </Button>
-            </TabsContent>
-          </Tabs>
+      {method==="email"&&<div className="space-y-2.5">{mode==="signup"&&<label className="block"><span className={labelClass}>Your name</span><input data-testid="signup-name-input" autoComplete="name" className={inputClass} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></label>}<label className="block"><span className={labelClass}>Email address</span><div className="relative"><Mail className="absolute left-3 top-3 size-4 text-slate-400"/><input data-testid="email-otp-target" className={`${inputClass} pl-9`} type="email" autoComplete="email" value={target} onChange={event=>setTarget(event.target.value)} placeholder="you@example.com"/></div></label>{otpSent?<OtpEntry otp={otp} setOtp={setOtp} inputRef={otpInput} resendSeconds={resendSeconds} onResend={sendTargetOtp} onVerify={()=>verifyOtp.mutate({code:otp})} verifying={verifyOtp.isPending}/>:<button type="button" onClick={sendTargetOtp} disabled={sendOtp.isPending} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 text-sm font-bold text-white disabled:opacity-60 dark:bg-white dark:text-slate-900"><Mail className="size-4"/>{sendOtp.isPending?"Sending…":"Send Email OTP →"}</button>}</div>}
 
-          <p className="mt-6 text-center text-xs text-slate-400">
-            By continuing you agree to keep the streak alive. <Link to="/" className="text-sky-600 hover:underline">Back to home</Link>
-          </p>
-        </div>
-      </div>
-    </div>
-    <SiteFooter />
-    </>
-  );
+      {method==="password"&&(mode==="login"?<div className="space-y-2.5"><label className="block"><span className={labelClass}>Email address</span><input id="login-email" data-testid="login-email-input" type="email" autoComplete="email" className={inputClass} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label><label className="block"><span className={labelClass}>Password</span><input id="login-password" data-testid="login-password-input" type="password" autoComplete="current-password" className={inputClass} value={password} onChange={event=>setPassword(event.target.value)} placeholder="Your password" onKeyDown={event=>{if(event.key==="Enter")login.mutate()}}/></label><div className="flex justify-end"><Link to="/reset-password" data-testid="forgot-password-link" className="text-xs font-semibold text-sky-700 hover:underline">Forgot?</Link></div><button type="button" data-testid="login-submit-button" disabled={login.isPending||!email||!password} onClick={()=>login.mutate()} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-60">{login.isPending?"Signing in…":"Login →"}<ArrowRight className="size-4"/></button></div>:<div className="space-y-2.5"><label className="block"><span className={labelClass}>Your name</span><input data-testid="signup-name-input" autoComplete="name" className={inputClass} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></label><label className="block"><span className={labelClass}>Email address</span><input id="signup-email" data-testid="signup-email-input" type="email" autoComplete="email" className={inputClass} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label><label className="block"><span className={labelClass}>Password <span className="normal-case tracking-normal">(8+ characters)</span></span><input id="signup-password" data-testid="signup-password-input" type="password" autoComplete="new-password" className={inputClass} value={password} onChange={event=>setPassword(event.target.value)} placeholder="Create a password"/></label><button type="button" data-testid="signup-submit-button" disabled={signup.isPending||!name||!email||password.length<8} onClick={()=>signup.mutate()} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60">{signup.isPending?"Creating account…":"Create account →"}<ArrowRight className="size-4"/></button></div>)}
+
+      {testingOtp&&otpSent&&<p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">Testing OTP preview: {testingOtp}</p>}
+      <p className="mt-3 text-center text-[10px] leading-relaxed text-slate-400">By continuing, you agree to our terms and privacy policy. <Link to="/" className="font-semibold text-sky-700 hover:underline">Back home</Link></p>
+    </section>
+  </div>;
+}
+
+function OtpEntry({ otp, setOtp, inputRef, resendSeconds, onResend, onVerify, verifying }: { otp:string; setOtp:(value:string)=>void; inputRef:React.RefObject<HTMLInputElement|null>; resendSeconds:number; onResend:()=>void; onVerify:()=>void; verifying:boolean }) {
+  return <div className="space-y-2.5"><label className="block"><span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">6-digit verification code</span><input ref={inputRef} data-testid="otp-code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-center text-xl font-black tracking-[.45em] text-slate-900 outline-none focus:border-sky-500 focus:ring-4 focus:ring-sky-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white" value={otp} onChange={event=>setOtp(event.target.value.replace(/\D/g,"").slice(0,6))} onKeyDown={event=>{if(event.key==="Enter"&&otp.length===6)onVerify()}} placeholder="••••••"/></label><div className="flex items-center justify-between"><button type="button" disabled={resendSeconds>0} onClick={onResend} className="text-xs font-semibold text-sky-700 disabled:text-slate-400">{resendSeconds>0?`Resend in 0:${String(resendSeconds).padStart(2,"0")}`:"Resend code"}</button><button type="button" onClick={onVerify} disabled={otp.length!==6||verifying} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white disabled:opacity-50">{verifying?"Verifying…":<>Verify <Check className="size-3.5"/></>}</button></div></div>;
 }
