@@ -130,6 +130,7 @@ async def lifespan(app: FastAPI):
         app, "database indexes", ensure_indexes()
     )
     await _run_startup_function("routers.notifications", "ensure_defaults")
+    await _run_startup_function("routers.coins", "ensure_defaults")
     await _run_startup_function("lib.auth", "seed_admin")
     await _run_startup_function("lib.orders", "seed_store_samples")
     await _run_startup_function("exam_rules", "ensure_exam_rule_catalog")
@@ -350,6 +351,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     news_desk_ticker_text: str | None = None
     platform_rpm_inr: float | None = Field(default=None, ge=0, le=10000)
     partner_revenue_share_pct: float | None = Field(default=None, ge=0, le=100)
+    coin_economy: dict | None = None
     reel_quiz_config: dict | None = None
     section_guides: dict | None = None
     auth_stage: dict | None = None
@@ -610,6 +612,7 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "platform_rpm_inr": 45.0,
     "partner_revenue_share_pct": 60.0,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
+    "coin_economy": {"coin_to_inr_rate": 1.0, "max_coin_discount_pct": 50, "reel_watch_coins": 2, "quiz_complete_coins": 10, "mock_test_coins": 25, "daily_streak_coins": 5, "partner_offer_min_coins": 10, "partner_offer_max_coins": 500},
     "section_guides": {},
     "auth_stage": {
         "style": "minimal_gradient",
@@ -1791,6 +1794,13 @@ async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, re
             {"$set": {"question_time_seconds": body.question_time_seconds}},
         )
     attempt = await db.test_attempts.find_one({"id": old_result.id, "test_id": test_id, "user_id": user["id"]})
+    test = await db.tests.find_one(test_query) or {}
+    from routers.coins import _award, _settings
+    rules = await _settings()
+    if test.get("source_reel_id") and len(test.get("question_ids") or []) == 5:
+        await _award(str(user["id"]), int(rules["quiz_complete_coins"]), f"Completed a 5-question Reel Quiz: {test.get('title', test_id)}", "reel_quiz", f"reel_quiz:{user['id']}:{old_result.id}")
+    elif str(test.get("kind", "")).lower() in {"mock", "nta", "cbt"} or test.get("is_full_mock") is True or (test.get("kind") == "full" and test.get("cbt_enabled") is True):
+        await _award(str(user["id"]), int(rules["mock_test_coins"]), f"Completed CBT mock: {test.get('title', test_id)}", "mock_test", f"mock_test:{user['id']}:{old_result.id}")
     analytics = await _build_test_attempt_analytics(attempt or {}, user["id"])
     return {**old_result.model_dump(mode="json"), "analytics": analytics}
 
@@ -1966,6 +1976,20 @@ async def update_public_site_settings(
     admin: dict = Depends(_require_site_settings_admin),
 ):
     updates = body.model_dump(exclude_unset=True)
+    if "coin_economy" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for coin economy settings")
+        from routers.coins import DEFAULT_RULES
+        coin_updates = updates["coin_economy"]
+        if not isinstance(coin_updates, dict) or any(key not in DEFAULT_RULES for key in coin_updates):
+            raise HTTPException(status_code=422, detail="coin_economy contains unsupported settings")
+        for key, value in coin_updates.items():
+            upper = 10000 if key == "coin_to_inr_rate" else 100 if key == "max_coin_discount_pct" else 10000
+            if not isinstance(value, (int, float)) or value < 0 or value > upper:
+                raise HTTPException(status_code=422, detail=f"Invalid value for {key}")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "coin_economy": 1}) or {}
+        updates["coin_economy"] = {**DEFAULT_RULES, **(current.get("coin_economy") or {}), **coin_updates}
     if "render_deploy_hook_url" in updates:
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
@@ -2913,7 +2937,7 @@ async def _generate_reel_quiz(reel: dict, question_count: int | None = None, dur
     await db.questions.insert_many(question_records)
     test = TestSeries(title=f"{reel.get('title', 'Reel')} · Quick CBT Quiz", description="Bilingual practice quiz generated for this reel.", subject=str(reel.get("category") or "Mixed"), subjects=[str(reel.get("category") or "Mixed")], kind="full", exam_category=str(reel.get("category") or "Reel Quiz"), difficulty="medium", duration_mins=duration, marks_per_q=float(config.get("marks_correct", 2)), negative=float(config.get("marks_wrong", 0.5)), marks_correct=float(config.get("marks_correct", 2)), marks_wrong=float(config.get("marks_wrong", 0.5)), question_ids=[question.id for question in question_models], source_url=str(reel.get("video_url", "")), content_provenance="ai_generated", cbt_enabled=True, enforce_fullscreen=True)
     test_record = test.model_dump()
-    test_record.update({"creator_id": reel.get("teacher_id", ""), "teacher_id": reel.get("teacher_id", ""), "creator_slug": reel.get("teacher_slug") or _creator_slug(str(reel.get("teacher_name", "Creator")), str(reel.get("teacher_channel_url", "")))})
+    test_record.update({"creator_id": reel.get("teacher_id", ""), "teacher_id": reel.get("teacher_id", ""), "creator_slug": reel.get("teacher_slug") or _creator_slug(str(reel.get("teacher_name", "Creator")), str(reel.get("teacher_channel_url", ""))), "source_reel_id": reel.get("id", "")})
     if reel.get("tenant_id"): test_record["tenant_id"] = reel["tenant_id"]
     await db.tests.insert_one(test_record)
     updated = {"quiz_questions": questions, "linked_cbt_test_id": test.id, "quiz_verification_status": "ai_draft", "quiz_duration_minutes": duration, "quiz_question_count": len(questions), "quiz_generated_at": datetime.now(timezone.utc)}
@@ -3082,7 +3106,9 @@ async def reel_quiz(reel_id: str, request: Request, user: dict = Depends(_requir
         question_ids=[q["id"] for q in questions[:5]], owner_id=user["id"],
         content_provenance="original_practice",
     )
-    await db.tests.insert_one(test.model_dump())
+    test_record = test.model_dump()
+    test_record["source_reel_id"] = reel_id
+    await db.tests.insert_one(test_record)
     return {"test_id": test.id}
 
 
@@ -3812,6 +3838,7 @@ from routers.store import admin_router as orders_admin_router, router as store_r
 from routers.sarkari_result import router as sarkari_result_router
 from routers.enterprise import admin_router as enterprise_admin_router, invoice_router, track_router
 from routers.eligibility import admin_router as eligibility_admin_router, router as eligibility_router
+from routers.coins import admin as coin_admin_router, partner as coin_partner_router, public as coin_public_router
 
 for resource_router in (
     auth_router, content_router, questions_router,
@@ -3822,6 +3849,7 @@ for resource_router in (
     store_router, orders_admin_router,
     sarkari_result_router, enterprise_admin_router, invoice_router, track_router,
     eligibility_router, eligibility_admin_router,
+    coin_public_router, coin_partner_router, coin_admin_router,
 ):
     api_router.include_router(resource_router)
 

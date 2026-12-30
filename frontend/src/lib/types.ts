@@ -572,18 +572,18 @@ export interface Product {
 }
 export interface Address { name: string; phone: string; line1: string; line2: string; city: string; state: string; pincode: string }
 export interface CartItemIn { product_id: string; qty: number }
-export interface QuoteIn { items: CartItemIn[]; course_id: string; state: string; pincode: string }
+export interface QuoteIn { items: CartItemIn[]; course_id: string; state: string; pincode: string; coins_to_apply?: number }
 export interface OrderLine { kind: "product" | "course"; ref_id: string; title: string; qty: number; unit_price: number; amount: number }
 export type PayMethodKey = "razorpay" | "upi_qr" | "cod";
 export interface PayMethod { key: PayMethodKey; label: string; available: boolean; note: string }
 export interface QuoteOut {
-  lines: OrderLine[]; subtotal: number; gst_amount: number; delivery_fee: number; delivery_label: string; cod_fee: number; total: number;
+  lines: OrderLine[]; subtotal: number; gst_amount: number; delivery_fee: number; delivery_label: string; cod_fee: number; total: number; coin_discount: number;
   needs_shipping: boolean; serviceable: boolean; serviceable_message: string; methods: PayMethod[]; states: string[];
 }
 export interface OrderIn extends QuoteIn { address: Address; payment_method: PayMethodKey }
 export interface OrderPayment { method: PayMethodKey; status: string; demo: boolean; utr: string; customer_utr: string; reject_reason: string }
 export interface OrderOut {
-  order_id: string; customer_name: string; email: string; lines: OrderLine[]; subtotal: number; gst_amount: number; delivery_fee: number; cod_fee: number;
+  order_id: string; customer_name: string; email: string; lines: OrderLine[]; subtotal: number; gst_amount: number; coin_discount: number; coins_used: number; delivery_fee: number; cod_fee: number;
   total: number; address: Address; needs_shipping: boolean; payment: OrderPayment; shipping_status: string; carrier: string; awb: string; created_at: string;
 }
 export interface RazorpayOpen { key_id: string; order_id: string; amount: number; name: string; prefill_name: string; prefill_email: string; prefill_contact: string }

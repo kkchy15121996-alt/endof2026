@@ -3,9 +3,9 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, Flame, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, Sun,
+  ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, Flame, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, Sun,
   MessageCircle, Newspaper, PenLine, Phone, Settings, Smartphone, Target, Zap, ClipboardList, Bot, Megaphone,
-  Package, ShoppingBag, Sparkles, SquarePlay,
+  Package, ShoppingBag, Sparkles, SquarePlay, Coins,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
@@ -46,6 +46,16 @@ const ICONS: [string, typeof Bell][] = [
 const iconFor = (to: string) => ICONS.find(([p]) => to.startsWith(p))?.[1] ?? Zap;
 const slug = (to: string) => to.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "home";
 const examSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+type OfferNavCategory = { id:string; name:string; parent_id:string };
+type OfferNavItem = { id:string; title:string; brand_name?:string; category_id:string; coins_earned?:number; coins_required?:number };
+function OffersMenu({ mobile=false, onNavigate=()=>undefined }: { mobile?:boolean; onNavigate?:()=>void }) {
+  const [open,setOpen]=useState(false);const [activeCategory,setActiveCategory]=useState("");const [activeSub,setActiveSub]=useState("");
+  const {data}=useQuery({queryKey:["offers","catalog","navbar"],queryFn:()=>apiGet<{categories:OfferNavCategory[];offers:OfferNavItem[]}>("/offers/catalog"),staleTime:60_000});
+  const categories=data?.categories.filter(c=>!c.parent_id)??[];const selectedCategory=activeCategory||categories[0]?.id||"";const children=data?.categories.filter(c=>c.parent_id===selectedCategory)??[];const selectedChild=activeSub||children[0]?.id||"";const offers=(data?.offers??[]).filter(o=>o.category_id===selectedChild).slice(0,5);
+  const linkClass=mobile?"flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3 text-left text-xs font-bold text-amber-900 shadow-sm":"";
+  return mobile?<div className="contents"><button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} data-testid="mobile-nav-offers" className={linkClass}><span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-700"><Coins className="size-5"/></span><span className="flex w-full items-center justify-between">Offers <ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></span></button>{open&&<div className="col-span-2 rounded-2xl border border-amber-200 bg-white p-3"><Link to="/offers" onClick={onNavigate} className="mb-2 flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-900">Browse all offers <ArrowUpRight className="size-4"/></Link><div className="grid gap-2 sm:grid-cols-3">{categories.map(c=><section key={c.id}><button onClick={()=>{setActiveCategory(c.id);setActiveSub("")}} className={`w-full rounded-lg px-2 py-2 text-left text-xs font-black ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-700"}`}>{c.name}</button>{c.id===selectedCategory&&children.map(child=><div key={child.id}><button onClick={()=>setActiveSub(child.id)} className={`w-full rounded-md px-2 py-1.5 text-left text-[11px] ${child.id===selectedChild?"font-bold text-indigo-700":"text-slate-500"}`}>{child.name}</button>{child.id===selectedChild&&offers.map(o=><Link key={o.id} to="/offers" onClick={onNavigate} className="block truncate px-2 py-1 text-[10px] font-semibold text-slate-700">{o.title} · {o.coins_required?`${o.coins_required} coins`: `+${o.coins_earned??0} coins`}</Link>)}</div>)}</section>)}</div></div>}</div>:<div className="order-6 relative" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)}><div className="flex items-center"><Link to="/offers" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">Offers</Link><button type="button" onClick={()=>setOpen(v=>!v)} aria-label="Open offers mega menu" aria-expanded={open} data-testid="nav-offers-dropdown" className="rounded-full p-2 text-slate-700 hover:bg-amber-50"><ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></button></div>{open&&<div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="offers-mega-dropdown"><div className="grid min-h-64 grid-cols-[245px_280px_1fr]"><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Offer categories</p>{categories.map(c=><button key={c.id} onMouseEnter={()=>{setActiveCategory(c.id);setActiveSub("")}} onClick={()=>setActiveCategory(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Sub-categories</p>{children.map(c=><button key={c.id} onMouseEnter={()=>setActiveSub(c.id)} onClick={()=>setActiveSub(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedChild?"bg-amber-50 text-amber-900":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="p-4"><div className="flex items-center justify-between"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Live offers & deals</p><Link to="/offers" className="text-[10px] font-black text-indigo-700">View all →</Link></div>{offers.map(o=><Link key={o.id} to="/offers" className="mt-2 flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-indigo-200 hover:bg-indigo-50/40"><span className="grid size-9 place-items-center rounded-lg bg-amber-50 text-amber-700"><Coins className="size-4"/></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold">{o.title}</span><span className="text-[10px] text-slate-500">{o.brand_name||"KapaGlobal"}</span></span><span className="text-[10px] font-black text-amber-700">{o.coins_required?`Redeem ${o.coins_required}`:`+${o.coins_earned??0} coins`}</span></Link>)}{!offers.length&&<p className="mt-4 rounded-xl bg-slate-50 p-4 text-xs text-slate-500">Fresh partner deals coming soon.</p>}</div></div></div>}</div>;
+}
 
 interface ExamCatalogItem {
   id: string;
@@ -376,7 +386,7 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
       {all.map((item) => {
         const Icon = item.Icon;
-        return item.to === "/test-series" ? (
+        return item.to === "/offers" ? <OffersMenu key={item.to} mobile onNavigate={onNavigate} /> : item.to === "/test-series" ? (
           <button key={item.to} type="button" onClick={() => setExamsOpen((open) => !open)} aria-expanded={examsOpen} data-testid="mobile-nav-test-series" className={tileClass}>
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
             <span className="flex w-full items-center justify-between">Exams <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
@@ -448,6 +458,7 @@ function AlertBell() {
 
 function UserArea() {
   const { data: me } = useMe();
+  const { data: coinData } = useQuery({ queryKey: ["coins", "wallet", "header"], queryFn: () => apiGet<{wallet:{balance:number}}> ("/wallet"), enabled: !!me, staleTime: 30_000 });
   const [pwOpen, setPwOpen] = useState(false);
   if (!me) {
     return (
@@ -458,6 +469,7 @@ function UserArea() {
   }
   return (
     <div className="flex items-center gap-2">
+      <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3">🪙 <span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"}</span><span className="hidden sm:inline">Coins</span></Link>
       <AlertBell />
       <DropdownMenu>
         <DropdownMenuTrigger data-testid="header-user-menu" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">

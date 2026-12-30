@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Banknote, CreditCard, MapPin, QrCode, ShieldCheck } from "lucide-react";
-import { apiPost } from "@/lib/api";
+import { Banknote, Coins, CreditCard, MapPin, QrCode, ShieldCheck } from "lucide-react";
+import { apiGet, apiPost } from "@/lib/api";
 import { cart, useCart } from "@/lib/cart";
 import { errDetail, inr, openRazorpay } from "@/lib/checkout";
 import type { Address, OrderOut, PayMethodKey, PlaceOrderOut, QuoteIn, QuoteOut, UpiQr } from "@/lib/types";
@@ -32,8 +32,11 @@ export default function Checkout() {
   const [method, setMethod] = useState<PayMethodKey | null>(null);
   const [upi, setUpi] = useState<UpiQr | null>(null);
   const [demo, setDemo] = useState<OrderOut | null>(null);
+  const [coinsToApply,setCoinsToApply]=useState(0);
+  const [useCoins,setUseCoins]=useState(false);
+  const wallet=useQuery({queryKey:["coins","wallet","checkout"],queryFn:()=>apiGet<{wallet:{balance:number};rules:{coin_to_inr_rate:number;max_coin_discount_pct:number}}>("/wallet"),enabled:!!me,staleTime:30_000});
 
-  const base: QuoteIn = { items: courseId ? [] : items, course_id: courseId, state: addr.state, pincode: /^\d{6}$/.test(addr.pincode) ? addr.pincode : "" };
+  const base: QuoteIn = { items: courseId ? [] : items, course_id: courseId, state: addr.state, pincode: /^\d{6}$/.test(addr.pincode) ? addr.pincode : "", coins_to_apply: useCoins?coinsToApply:0 };
   const { data: q, error } = useQuery({
     queryKey: ["store", "quote", base],
     queryFn: () => apiPost<QuoteOut>("/store/quote", base as unknown as Record<string, unknown>),
@@ -41,7 +44,8 @@ export default function Checkout() {
     placeholderData: (prev) => prev,
   });
   const chosen = q?.methods.find((m) => m.key === method && m.available) ?? null;
-  const total = q ? q.subtotal + q.gst_amount + q.delivery_fee + (chosen?.key === "cod" ? q.cod_fee : 0) : 0;
+  const total = q ? q.total + (chosen?.key === "cod" ? q.cod_fee : 0) : 0;
+  const maxCoins=Math.min(wallet.data?.wallet.balance??0,Math.floor(((q?.subtotal??0)+(q?.gst_amount??0))*(wallet.data?.rules.max_coin_discount_pct??50)/100/(wallet.data?.rules.coin_to_inr_rate||1)));
   const set = (k: keyof Address) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setAddr((a) => ({ ...a, [k]: e.target.value }));
   const addrOk = addr.name.trim() && addr.phone.replace(/\D/g, "").length >= 10 && addr.line1.trim() && addr.city.trim() && addr.state && /^\d{6}$/.test(addr.pincode);
 
@@ -143,6 +147,8 @@ export default function Checkout() {
           <dl className="mt-4 space-y-1.5 border-t border-slate-100 pt-3 text-sm">
             <div className="flex justify-between"><dt>Subtotal</dt><dd className="font-mono">{inr(q?.subtotal ?? 0)}</dd></div>
             {q && q.gst_amount > 0 && <div className="flex justify-between"><dt>GST</dt><dd className="font-mono">{inr(q.gst_amount)}</dd></div>}
+            {!!q?.coin_discount && <div className="flex justify-between font-semibold text-emerald-700"><dt>KapaCoins discount ({Math.round(q.coin_discount/(wallet.data?.rules.coin_to_inr_rate||1))} coins)</dt><dd className="font-mono">−{inr(q.coin_discount)}</dd></div>}
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3"><label className="flex items-center gap-2 text-xs font-black text-amber-950"><input type="checkbox" checked={useCoins} onChange={e=>setUseCoins(e.target.checked)} disabled={!maxCoins}/><Coins className="size-4"/>Apply KapaCoins (1 Coin = ₹{wallet.data?.rules.coin_to_inr_rate??1})</label>{useCoins&&<div className="mt-2"><input aria-label="Coins to apply at checkout" type="range" min="0" max={maxCoins} value={Math.min(coinsToApply,maxCoins)} onChange={e=>setCoinsToApply(Number(e.target.value))} className="w-full accent-amber-600"/><div className="flex justify-between text-[10px] text-amber-900"><span>{Math.min(coinsToApply,maxCoins)} coins selected</span><span>Up to {maxCoins} available</span></div>{(q?.coin_discount??0)>0&&<p className="mt-1 text-xs font-bold text-emerald-800">Saving ₹{q?.coin_discount.toFixed(2)} with KapaCoins</p>}</div>}</div>
             <div className="flex justify-between"><dt>Delivery {addr.state ? "" : "(choose state)"}</dt><dd className="font-mono" data-testid="checkout-delivery-fee">{inr(q?.delivery_fee ?? 0)}</dd></div>
             {q && <p className="text-xs text-slate-400" data-testid="checkout-delivery-label">{q.delivery_label}</p>}
             {chosen?.key === "cod" && q && q.cod_fee > 0 && <div className="flex justify-between"><dt>COD fee</dt><dd className="font-mono">{inr(q.cod_fee)}</dd></div>}

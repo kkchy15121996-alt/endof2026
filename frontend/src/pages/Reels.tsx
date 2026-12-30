@@ -175,9 +175,12 @@ export default function Reels() {
   useEffect(() => {
     if (!current) return;
     track(current, "impression");
-    const timer = window.setTimeout(() => track(current, "watch_3s", { watch_duration_sec: 3 }), 3000);
+    const timer = window.setTimeout(() => {
+      track(current, "watch_3s", { watch_duration_sec: 3 });
+      if (me) void apiPost("/wallet/earn", { source: "reel_watch", reference_id: current.id }).then(() => undefined).catch(() => undefined);
+    }, 3000);
     return () => window.clearTimeout(timer);
-  }, [current?.id]);
+  }, [current?.id, me?.id]);
   const goTo = (index: number) => {
     const node = scrollRef.current;
     if (!node || reels.length === 0) return;

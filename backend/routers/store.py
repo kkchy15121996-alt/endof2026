@@ -63,6 +63,17 @@ async def _quote(body: QuoteIn, user: dict | None) -> tuple[QuoteOut, int]:
     gst_cfg = await db.invoice_settings.find_one({"key": "main"}, {"_id": 0}) or {}
     gst_rate = float(gst_cfg.get("gst_rate") or 0)
     gst_amount = gst_amount_paise(round(subtotal * 100), gst_rate) / 100
+    coin_discount = 0.0
+    if user and body.coins_to_apply > 0:
+        from routers.coins import DEFAULT_RULES
+        coin_settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "coin_economy": 1}) or {}
+        rules = {**DEFAULT_RULES, **(coin_settings.get("coin_economy") or {})}
+        wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}) or {}
+        rate = float(rules.get("coin_to_inr_rate", 1))
+        if rate > 0:
+            maximum = round((subtotal + gst_amount) * float(rules.get("max_coin_discount_pct", 50)) / 100, 2)
+            usable_coins = min(int(body.coins_to_apply), int(wallet.get("balance", 0)), int(maximum / rate))
+            coin_discount = round(usable_coins * rate, 2)
     fee, label = delivery_fee(ship, body.state, subtotal, sum(ln.qty for ln in lines), grams)
     ok, msg = serviceable(ship, body.pincode)
     has_course = any(ln.kind == "course" for ln in lines)
@@ -75,7 +86,7 @@ async def _quote(body: QuoteIn, user: dict | None) -> tuple[QuoteOut, int]:
                   note="Not available for courses" if has_course else (f"+₹{cod.get('extra_fee', 0)} COD fee" if cod.get("extra_fee") else "")),
     ]
     cod_fee = float(cod.get("extra_fee") or 0)
-    q = QuoteOut(lines=lines, subtotal=subtotal, gst_amount=gst_amount, delivery_fee=fee, delivery_label=label, cod_fee=cod_fee, total=round(subtotal + fee + gst_amount, 2),
+    q = QuoteOut(lines=lines, subtotal=subtotal, gst_amount=gst_amount, delivery_fee=fee, delivery_label=label, cod_fee=cod_fee, total=round(subtotal + fee + gst_amount - coin_discount, 2), coin_discount=coin_discount,
                  needs_shipping=True, serviceable=ok, serviceable_message=msg, methods=methods, states=INDIAN_STATES)
     return q, grams
 
@@ -88,7 +99,7 @@ async def quote(body: QuoteIn, user: dict = Depends(require_user)):
 def _out(o: dict) -> OrderOut:
     s = o.get("shipping", {})
     return OrderOut(order_id=o["order_id"], customer_name=o.get("customer_name", ""), email=o.get("email", ""), lines=o["lines"],
-                    subtotal=o["subtotal"], gst_amount=o.get("gst_amount", 0), delivery_fee=o["delivery_fee"], cod_fee=o.get("cod_fee", 0), total=o["total"], address=o["address"],
+                    subtotal=o["subtotal"], gst_amount=o.get("gst_amount", 0), coin_discount=o.get("coin_discount", 0), coins_used=o.get("coins_used", 0), delivery_fee=o["delivery_fee"], cod_fee=o.get("cod_fee", 0), total=o["total"], address=o["address"],
                     needs_shipping=o.get("needs_shipping", True), payment=o["payment"], shipping_status=s.get("status", "order_confirmed"),
                     carrier=s.get("carrier") or "", awb=s.get("awb") or "", created_at=o["created_at"])
 
@@ -137,7 +148,8 @@ async def place_order(body: OrderIn, user: dict = Depends(require_user)):
     gst_cfg = await db.invoice_settings.find_one({"key": "main"}, {"_id": 0}) or {}
     gst_rate = float(gst_cfg.get("gst_rate") or 0)
     gst_amount = gst_amount_paise(round(q.subtotal * 100), gst_rate) / 100
-    total = round(q.subtotal + gst_amount + q.delivery_fee + cod_fee, 2)
+    gst_amount = q.gst_amount
+    total = round(q.total + cod_fee, 2)
     order_id = f"KR{datetime.now(timezone.utc).strftime('%y%m%d')}{random.randint(1000, 9999)}"
     payment: dict = {"method": method.key, "status": "pending", "demo": False, "utr": "", "customer_utr": "", "reject_reason": ""}
     rz = await razorpay_creds()
@@ -153,11 +165,15 @@ async def place_order(body: OrderIn, user: dict = Depends(require_user)):
         payment["razorpay_order_id"] = rzo["id"]
     order = {"order_id": order_id, "user_id": user["id"], "customer_name": addr.name, "email": user.get("email", ""),
              "lines": [ln.model_dump() for ln in q.lines], "subtotal": q.subtotal, "delivery_fee": q.delivery_fee, "cod_fee": cod_fee,
+             "coin_discount": q.coin_discount, "coins_used": int(round(q.coin_discount / float(((await db.site_settings.find_one({"key":"main"},{"_id":0,"coin_economy":1}) or {}).get("coin_economy") or {}).get("coin_to_inr_rate",1)))) if q.coin_discount else 0,
              "total": total, "gst_amount": gst_amount, "gst_inclusive": False, "address": addr.model_dump(), "needs_shipping": True, "payment": payment, "created_at": datetime.now(timezone.utc),
              "gst_rate": gst_rate, "seller_state": gst_cfg.get("state", ""),
              "invoice_prefix": gst_cfg.get("invoice_prefix", "INV/"),
              "shipping": {"status": "order_confirmed", "carrier": None, "awb": None, "timeline": [event("order_placed", "Order placed")] +
                           ([event("order_confirmed", "Cash on Delivery order confirmed")] if method.key == "cod" else [])}}
+    if order["coins_used"]:
+        from routers.coins import _spend
+        await _spend(str(user["id"]), order["coins_used"], f"Checkout order {order_id}", "checkout", f"checkout:{order_id}")
     await db.orders.insert_one(dict(order))
     await db.users.update_one({"id": user["id"]}, {"$set": {
         "name": addr.name, "mobile": addr.phone,

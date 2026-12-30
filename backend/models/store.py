@@ -49,6 +49,7 @@ class QuoteIn(BaseModel):
     course_id: str = ""  # a course that ships a printed kit
     state: str = ""
     pincode: str = ""
+    coins_to_apply: int = Field(default=0, ge=0, le=1000000)
 
 
 class OrderLine(BaseModel):
@@ -75,6 +76,7 @@ class QuoteOut(BaseModel):
     delivery_label: str
     cod_fee: float
     total: float
+    coin_discount: float = 0
     needs_shipping: bool
     serviceable: bool
     serviceable_message: str = ""
@@ -103,6 +105,8 @@ class OrderOut(BaseModel):
     lines: list[OrderLine]
     subtotal: float
     gst_amount: float = 0
+    coin_discount: float = 0
+    coins_used: int = 0
     delivery_fee: float
     cod_fee: float
     total: float

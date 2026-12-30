@@ -33,6 +33,7 @@ import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
 import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 import { DEFAULT_AUTH_INTEGRATIONS, type AdminAuthIntegrationsSettings, type AuthIntegrationsSettings } from "@/lib/authIntegrations";
+import AdminCoins from "@/components/AdminCoins";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1724,7 +1725,7 @@ export default function Admin() {
   const { data: me, isLoading } = useMe();
   const [activeSection, setActiveSection] = useState(() => new URLSearchParams(window.location.search).get("tab") || (new URLSearchParams(window.location.search).has("user") ? "customers" : "overview"));
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ dashboard: true });
-  useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
+  useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "offers-coins": "offers-coins", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
   const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "admin" || me?.role === "manager" });
   if (isLoading) return <PageLoader label="Checking admin access" />;
   if (!me) return <Navigate to="/login" replace />;
@@ -1741,6 +1742,7 @@ export default function Admin() {
     { id: "reel-diagnostics", title: "Reels Quiz Diagnostic Map", items: [["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"]] },
     { id: "partners", title: "Partner Teachers & Verification", items: [["partner-teachers", "Partner Accounts & Reels Review", "tests"]] },
     { id: "marketplace", title: "Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"]] },
+    { id: "offers-coins", title: "Offers, Coin Economy & Commissions", items: [["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"]] },
     { id: "saas", title: "SaaS Clients & White-Label DNS", items: [["saas-tenants", "Client Approvals & Domains", "saas"]] },
     { id: "branding", title: "Branding, UI Studio & Users", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business & Revenue Analytics", "analytics"], ["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["account", "Admin Password", "account"]] },
   ];
@@ -1791,6 +1793,7 @@ export default function Admin() {
         <TabsContent value="reel-quiz-diagnostics" className="mt-6"><AdminReelsAnalytics /></TabsContent>
         <TabsContent value="partner-teachers" className="mt-6"><ReelsPartnerAdmin /></TabsContent>
         <TabsContent value="saas-tenants" className="mt-6"><SaasTenantAdmin /></TabsContent>
+        <TabsContent value="offers-coins" className="mt-6"><AdminCoins /></TabsContent>
         <TabsContent value="official-alerts" className="mt-6"><OfficialAlertsAdmin /></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}
