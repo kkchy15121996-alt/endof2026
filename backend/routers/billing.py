@@ -81,7 +81,7 @@ async def checkout(body: CheckoutIn, user: dict = Depends(require_user)):
     if course["id"] in await active_course_ids(user):
         raise HTTPException(409, "You already have access to this course")
     if course.get("ships_kit") and course.get("kind") != "subscription":
-        raise HTTPException(409, "This course ships a printed kit â€” check out with a delivery address")
+        raise HTTPException(409, "This course ships a printed kit — check out with a delivery address")
     base_amount = int(round(float(course.get("price", 0)) * 100))
     if base_amount < 100:
         raise HTTPException(422, "This course is not on sale yet")
@@ -122,7 +122,7 @@ async def checkout(body: CheckoutIn, user: dict = Depends(require_user)):
         await grant(str(user["id"]), course["id"], "course", None, f"coins:{checkout_id}")
         await record_activity(str(user["id"]), "purchase_completed", "/my-courses", {"course_id": course["id"], "amount_paise": 0, "coins_used": coins_used})
         return CheckoutOut(mode="coins", key_id="", order_id=record["order_id"], amount=0, original_amount=original_amount, coins_used=coins_used, coin_discount_paise=coin_discount_paise, name=course["title"], description="Unlocked entirely with KapaCoins")
-    if creds.usable and creds.demo:  # dummy test key â†’ simulated payment, confirmed by /billing/demo-confirm
+    if creds.usable and creds.demo:  # dummy test key → simulated payment, confirmed by /billing/demo-confirm
         demo_id = f"demo_{uuid.uuid4().hex[:20]}"
         await db.payments.insert_one({"id": str(uuid.uuid4()), **notes, **tax_snapshot, "kind": course.get("kind", "course"), "order_id": demo_id,
                                       "amount": amount, "base_amount": base_amount, "status": "created", "demo": True, "created_at": _now()})
@@ -130,7 +130,7 @@ async def checkout(body: CheckoutIn, user: dict = Depends(require_user)):
             from routers.coins import _spend
             await _spend(str(user["id"]), coins_used, f"Course checkout: {course['title']}", "course_checkout", f"course-checkout:{checkout_id}")
         return CheckoutOut(mode="demo", key_id="", order_id=demo_id, amount=amount, original_amount=original_amount, coins_used=coins_used, coin_discount_paise=coin_discount_paise, name=course["title"],
-                           description="DEMO payment Â· no real money moves", prefill_name=user.get("name", ""), prefill_email=user.get("email", ""))
+                           description="DEMO payment · no real money moves", prefill_name=user.get("name", ""), prefill_email=user.get("email", ""))
     creds = await live_creds()
     common = dict(key_id=creds.key_id, amount=amount, name=course["title"], prefill_name=user.get("name", ""), prefill_email=user.get("email", ""))
     if course.get("kind") == "subscription":
@@ -138,7 +138,7 @@ async def checkout(body: CheckoutIn, user: dict = Depends(require_user)):
         sub = await rzp("POST", "/subscriptions", {"plan_id": plan_id, "total_count": 60, "quantity": 1, "customer_notify": 1, "notes": notes})
         await db.payments.insert_one({"id": str(uuid.uuid4()), **notes, **tax_snapshot, "kind": "subscription", "subscription_id": sub["id"],
                                       "amount": amount, "base_amount": base_amount, "status": "created", "created_at": _now()})
-        return CheckoutOut(mode="subscription", subscription_id=sub["id"], original_amount=original_amount, description=f"Monthly plan Â· â‚¹{amount // 100}/month", **common)
+        return CheckoutOut(mode="subscription", subscription_id=sub["id"], original_amount=original_amount, description=f"Monthly plan · ₹{amount // 100}/month", **common)
     order = await rzp("POST", "/orders", {"amount": amount, "currency": "INR", "receipt": f"c_{uuid.uuid4().hex[:24]}", "notes": notes})
     record = {"id": str(uuid.uuid4()), **notes, **tax_snapshot, "kind": "course", "order_id": order["id"], "amount": amount, "base_amount": base_amount, "status": "created", "created_at": _now()}
     await db.payments.insert_one(record)
@@ -149,7 +149,7 @@ async def checkout(body: CheckoutIn, user: dict = Depends(require_user)):
         except HTTPException:
             await db.payments.delete_one({"id": record["id"]})
             raise
-    return CheckoutOut(mode="order", order_id=order["id"], original_amount=original_amount, coins_used=coins_used, coin_discount_paise=coin_discount_paise, description="One-time purchase Â· lifetime access", **common)
+    return CheckoutOut(mode="order", order_id=order["id"], original_amount=original_amount, coins_used=coins_used, coin_discount_paise=coin_discount_paise, description="One-time purchase · lifetime access", **common)
 
 
 async def _fulfil_order(rec: dict, payment_id: str) -> None:
@@ -174,7 +174,7 @@ async def demo_confirm(body: DemoConfirmIn, user: dict = Depends(require_user)):
     """DEMO only: completes a simulated payment while Razorpay runs on the dummy test key."""
     creds = await razorpay_creds()
     if not (creds.usable and creds.demo):
-        raise HTTPException(403, "Demo payments are off â€” real Razorpay keys are active")
+        raise HTTPException(403, "Demo payments are off — real Razorpay keys are active")
     rec = await db.payments.find_one({"order_id": body.order_id, "user_id": user["id"], "demo": True})
     if not rec:
         raise HTTPException(404, "Unknown demo order")
@@ -208,7 +208,7 @@ async def verify(body: VerifyIn, user: dict = Depends(require_user)):
         if pay.get("status") == "authorized":
             pay = await rzp("POST", f"/payments/{pay['id']}/capture", {"amount": rec["amount"], "currency": "INR"}, creds=creds)
         if pay.get("status") != "captured":
-            raise HTTPException(409, "Payment is not complete yet â€” access unlocks as soon as it is confirmed")
+            raise HTTPException(409, "Payment is not complete yet — access unlocks as soon as it is confirmed")
         await _fulfil_order(rec, pay["id"])
     elif body.razorpay_subscription_id:
         rec = await db.payments.find_one({"subscription_id": body.razorpay_subscription_id, "user_id": user["id"]})
@@ -218,7 +218,7 @@ async def verify(body: VerifyIn, user: dict = Depends(require_user)):
             raise HTTPException(400, "Invalid subscription signature")
         sub = await rzp("GET", f"/subscriptions/{rec['subscription_id']}", creds=creds)
         if sub.get("status") not in ("authenticated", "active"):
-            raise HTTPException(409, "Subscription is not active yet â€” access unlocks as soon as it is confirmed")
+            raise HTTPException(409, "Subscription is not active yet — access unlocks as soon as it is confirmed")
         await _fulfil_subscription(rec, sub)
     else:
         raise HTTPException(422, "order or subscription id required")
@@ -251,7 +251,7 @@ async def course_contents(course_id: str, user: dict | None = Depends(current_us
                           tests=[{"id": t.id, "title": t.title, "duration_mins": t.duration_mins, "question_count": len(t.question_ids), "locked": not unlocked} for t in tests])
 
 
-# Razorpay dashboard â†’ Webhooks: <APP_URL>/api/razorpay/webhook (signed with RAZORPAY_WEBHOOK_SECRET).
+# Razorpay dashboard → Webhooks: <APP_URL>/api/razorpay/webhook (signed with RAZORPAY_WEBHOOK_SECRET).
 @webhook_router.post("/razorpay/webhook")
 async def razorpay_webhook(request: Request):
     creds = await razorpay_creds()

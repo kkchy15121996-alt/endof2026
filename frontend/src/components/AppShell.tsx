@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, Flame, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, ShieldCheck, Sun,
-  MessageCircle, Newspaper, PenLine, Phone, Settings, Smartphone, Target, Zap, ClipboardList, Bot, Megaphone,
+  ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Menu, Palette, ShieldCheck,
+  MessageCircle, Newspaper, PenLine, Settings, Target, Zap, ClipboardList, Bot, Megaphone,
   Package, ShoppingBag, Sparkles, SquarePlay, Coins,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
@@ -16,7 +16,8 @@ import { useAlertFeed } from "@/hooks/useAccess";
 import { apiGet, apiPost } from "@/lib/api";
 import type { Board, BrandHeaderConfig, NavItem, SiteSettings } from "@/lib/types";
 import { endSession } from "@/lib/session";
-import { setLang, t, useLang } from "@/lib/lang";
+import { applyAppearanceTheme, APPEARANCE_THEMES, getAppearanceTheme } from "@/lib/appearanceThemes";
+import type { AppearanceTheme } from "@/lib/appearanceThemes";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -24,7 +25,6 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
-/** "Selected *Ã Â¤Â¹Ã Â¥Ë†*" Ã¢â€ â€™ the starred words render in the primary colour. */
 export function Accent({ text, className = "text-sky-500" }: { text: string; className?: string }) {
   return <>{text.split(/(\*[^*]+\*)/g).map((p, i) => (p.startsWith("*") && p.endsWith("*") && p.length > 2 ? <span key={i} className={className}>{p.slice(1, -1)}</span> : p))}</>;
 }
@@ -59,7 +59,7 @@ function OffersMenu({ mobile=false, onNavigate=()=>undefined }: { mobile?:boolea
   const firstBrand=brands?.[0];const store=useQuery({queryKey:["affiliate","navbar-store",firstBrand?.slug],queryFn:()=>apiGet<{products:OfferProductNav[]}>(`/offers/brands/${firstBrand?.slug}?limit=8`),enabled:!!firstBrand,staleTime:60_000});
   const categories=data?.categories.filter(c=>!c.parent_id)??[];const selectedCategory=activeCategory||categories[0]?.id||"";const children=data?.categories.filter(c=>c.parent_id===selectedCategory)??[];const selectedChild=activeSub||children[0]?.id||"";const offers=(data?.offers??[]).filter(o=>o.category_id===selectedChild).slice(0,5);
   const linkClass=mobile?"flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3 text-left text-xs font-bold text-amber-900 shadow-sm":"";
-  return mobile?<div className="contents"><button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} data-testid="mobile-nav-offers" className={linkClass}><span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-700"><Coins className="size-5"/></span><span className="flex w-full items-center justify-between">Offers <ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></span></button>{open&&<div className="col-span-2 rounded-2xl border border-amber-200 bg-white p-3"><Link to="/offers" onClick={onNavigate} className="mb-2 flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-900">Browse all offers <ArrowUpRight className="size-4"/></Link>{(brands??[]).map(brand=><Link key={brand.id} to={`/offers/brand/${brand.slug}`} onClick={onNavigate} className="mr-1 inline-flex rounded-full border bg-white px-2.5 py-1.5 text-[10px] font-bold text-indigo-800">{brand.brand_name} Â· {brand.product_count} products</Link>)}<div className="grid gap-2 sm:grid-cols-3">{categories.map(c=><section key={c.id}><button onClick={()=>{setActiveCategory(c.id);setActiveSub("")}} className={`w-full rounded-lg px-2 py-2 text-left text-xs font-black ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-700"}`}>{c.name}</button>{c.id===selectedCategory&&children.map(child=><div key={child.id}><button onClick={()=>setActiveSub(child.id)} className={`w-full rounded-md px-2 py-1.5 text-left text-[11px] ${child.id===selectedChild?"font-bold text-indigo-700":"text-slate-500"}`}>{child.name}</button>{child.id===selectedChild&&offers.map(o=><Link key={o.id} to="/offers" onClick={onNavigate} className="block truncate px-2 py-1 text-[10px] font-semibold text-slate-700">{o.title} Ã‚Â· {o.coins_required?`${o.coins_required} coins`: `+${o.coins_earned??0} coins`}</Link>)}</div>)}</section>)}</div></div>}</div>:<div className="order-6 relative" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)}><div className="flex items-center"><Link to="/offers" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">Offers</Link><button type="button" onClick={()=>setOpen(v=>!v)} aria-label="Open offers mega menu" aria-expanded={open} data-testid="nav-offers-dropdown" className="rounded-full p-2 text-slate-700 hover:bg-amber-50"><ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></button></div>{open&&<div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="offers-mega-dropdown"><div className="grid min-h-64 grid-cols-[245px_280px_1fr]"><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Offer categories</p>{categories.map(c=><button key={c.id} onMouseEnter={()=>{setActiveCategory(c.id);setActiveSub("")}} onClick={()=>setActiveCategory(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Sub-categories</p>{children.map(c=><button key={c.id} onMouseEnter={()=>setActiveSub(c.id)} onClick={()=>setActiveSub(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedChild?"bg-amber-50 text-amber-900":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="p-4"><div className="flex items-center justify-between"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Live offers & deals</p><Link to="/offers" className="text-[10px] font-black text-indigo-700">View all Ã¢â€ â€™</Link></div>{firstBrand&&<Link to={`/offers/brand/${firstBrand.slug}`} className="mt-3 block rounded-xl bg-indigo-50 px-3 py-2 text-[10px] font-black text-indigo-800">{firstBrand.brand_name} storefront · {firstBrand.product_count} products</Link>}{offers.map(o=><Link key={o.id} to="/offers" className="mt-2 flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-indigo-200 hover:bg-indigo-50/40"><span className="grid size-9 place-items-center rounded-lg bg-amber-50 text-amber-700"><Coins className="size-4"/></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold">{o.title}</span><span className="text-[10px] text-slate-500">{o.brand_name||"KapaGlobal"}</span></span><span className="text-[10px] font-black text-amber-700">{o.coins_required?`Redeem ${o.coins_required}`:`+${o.coins_earned??0} coins`}</span></Link>)}{!offers.length&&<p className="mt-4 rounded-xl bg-slate-50 p-4 text-xs text-slate-500">Fresh partner deals coming soon.</p>}</div></div></div>}</div>;
+  return mobile?<div className="contents"><button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} data-testid="mobile-nav-offers" className={linkClass}><span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-700"><Coins className="size-5"/></span><span className="flex w-full items-center justify-between">Offers <ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></span></button>{open&&<div className="col-span-2 rounded-2xl border border-amber-200 bg-white p-3"><Link to="/offers" onClick={onNavigate} className="mb-2 flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-900">Browse all offers <ArrowUpRight className="size-4"/></Link>{(brands??[]).map(brand=><Link key={brand.id} to={`/offers/brand/${brand.slug}`} onClick={onNavigate} className="mr-1 inline-flex rounded-full border bg-white px-2.5 py-1.5 text-[10px] font-bold text-indigo-800">{brand.brand_name} · {brand.product_count} products</Link>)}<div className="grid gap-2 sm:grid-cols-3">{categories.map(c=><section key={c.id}><button onClick={()=>{setActiveCategory(c.id);setActiveSub("")}} className={`w-full rounded-lg px-2 py-2 text-left text-xs font-black ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-700"}`}>{c.name}</button>{c.id===selectedCategory&&children.map(child=><div key={child.id}><button onClick={()=>setActiveSub(child.id)} className={`w-full rounded-md px-2 py-1.5 text-left text-[11px] ${child.id===selectedChild?"font-bold text-indigo-700":"text-slate-500"}`}>{child.name}</button>{child.id===selectedChild&&offers.map(o=><Link key={o.id} to="/offers" onClick={onNavigate} className="block truncate px-2 py-1 text-[10px] font-semibold text-slate-700">{o.title} · {o.coins_required?`${o.coins_required} coins`: `+${o.coins_earned??0} coins`}</Link>)}</div>)}</section>)}</div></div>}</div>:<div className="order-6 relative" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)}><div className="flex items-center"><Link to="/offers" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">Offers</Link><button type="button" onClick={()=>setOpen(v=>!v)} aria-label="Open offers mega menu" aria-expanded={open} data-testid="nav-offers-dropdown" className="rounded-full p-2 text-slate-700 hover:bg-amber-50"><ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></button></div>{open&&<div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="offers-mega-dropdown"><div className="grid min-h-64 grid-cols-[245px_280px_1fr]"><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Offer categories</p>{categories.map(c=><button key={c.id} onMouseEnter={()=>{setActiveCategory(c.id);setActiveSub("")}} onClick={()=>setActiveCategory(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Sub-categories</p>{children.map(c=><button key={c.id} onMouseEnter={()=>setActiveSub(c.id)} onClick={()=>setActiveSub(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedChild?"bg-amber-50 text-amber-900":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="p-4"><div className="flex items-center justify-between"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Live offers & deals</p><Link to="/offers" className="text-[10px] font-black text-indigo-700">View all →</Link></div>{firstBrand&&<Link to={`/offers/brand/${firstBrand.slug}`} className="mt-3 block rounded-xl bg-indigo-50 px-3 py-2 text-[10px] font-black text-indigo-800">{firstBrand.brand_name} storefront · {firstBrand.product_count} products</Link>}{offers.map(o=><Link key={o.id} to="/offers" className="mt-2 flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-indigo-200 hover:bg-indigo-50/40"><span className="grid size-9 place-items-center rounded-lg bg-amber-50 text-amber-700"><Coins className="size-4"/></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold">{o.title}</span><span className="text-[10px] text-slate-500">{o.brand_name||"KapaGlobal"}</span></span><span className="text-[10px] font-black text-amber-700">{o.coins_required?`Redeem ${o.coins_required}`:`+${o.coins_earned??0} coins`}</span></Link>)}{!offers.length&&<p className="mt-4 rounded-xl bg-slate-50 p-4 text-xs text-slate-500">Fresh partner deals coming soon.</p>}</div></div></div>}</div>;
 }
 
 interface ExamCatalogItem {
@@ -171,7 +171,7 @@ export function Logo({ light = false, preview }: { light?: boolean; preview?: Pi
   };
   const faces = ["front", "back", "right", "left", "top", "bottom"];
   return (
-    <Link to="/" className="group flex min-w-0 items-center gap-3" data-testid="brand-logo" aria-label={`${name}${tagline ? ` Ã¢â‚¬â€ ${tagline}` : ""}`}>
+    <Link to="/" className="group flex min-w-0 items-center gap-3" data-testid="brand-logo" aria-label={`${name}${tagline ? ` — ${tagline}` : ""}`}>
       <div
         className="brand-logo-scene shrink-0"
         onMouseMove={onLogoMove}
@@ -222,7 +222,6 @@ function SocialIcon({ social }: { social: { label: string; icon?: string; icon_u
 }
 
 function NavPill({ item }: { item: NavItem }) {
-  const lang = useLang();
   const Icon = iconFor(item.to);
   return (
     <NavLink to={item.to} data-testid={`nav-link-${slug(item.to)}`} className="relative">
@@ -232,7 +231,7 @@ function NavPill({ item }: { item: NavItem }) {
           {isActive && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-full bg-sky-100/90 ring-1 ring-sky-200" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
           {item.highlight && !isActive && <span className="absolute inset-0 animate-[shimmer_3s_linear_infinite] rounded-full bg-[linear-gradient(110deg,var(--color-sky-600),var(--color-emerald-600),var(--color-sky-600))] bg-[length:200%_100%] shadow-md shadow-sky-600/30" />}
           <Icon className="relative size-4" />
-          <span className="relative">{t(item.label, lang)}</span>
+          <span className="relative">{item.label}</span>
           {item.badge && (
             <span className={`relative rounded px-1 text-[9px] font-black leading-4 ${item.badge === "LIVE" ? "animate-pulse bg-rose-600 text-white" : "bg-amber-400 text-slate-900"}`}>{item.badge}</span>
           )}
@@ -246,7 +245,6 @@ function DesktopNav() {
   const { data: me } = useMe();
   const { data: site } = useSite();
   const { pathname } = useLocation();
-  const lang = useLang();
   const [examsOpen, setExamsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("");
   const [activeExam, setActiveExam] = useState("");
@@ -429,17 +427,6 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
-export function LangToggle() {
-  const lang = useLang();
-  return (
-    <button data-testid="lang-toggle" onClick={() => setLang(lang === "hi" ? "en" : "hi")} title="Hindi Medium mode"
-      className="flex items-center rounded-full border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
-      <span className={`rounded-full px-2 py-1 transition-colors ${lang === "en" ? "bg-sky-600 text-white" : "text-slate-500"}`}>EN</span>
-      <span className={`rounded-full px-2 py-1 transition-colors ${lang === "hi" ? "bg-sky-600 text-white" : "text-slate-500"}`}>Ã Â¤Â¹Ã Â¤Â¿Ã Â¤â€š</span>
-    </button>
-  );
-}
-
 function AlertBell() {
   const { data } = useAlertFeed();
   const qc = useQueryClient();
@@ -455,7 +442,7 @@ function AlertBell() {
         <ul className="max-h-80 divide-y overflow-y-auto">
           {(data?.items ?? []).slice(0, 8).map((a) => (
             <li key={a.post.id}><Link to={`/desk/${a.board_slug}/${a.post.id}`} className={`block px-4 py-2.5 text-sm hover:bg-slate-50 ${a.unread ? "bg-sky-50/60" : ""}`}>
-              <span className="text-[10px] font-black uppercase tracking-wider text-rose-600">{a.post.org} Ã‚Â· {a.post.category}</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-600">{a.post.org} · {a.post.category}</span>
               <span className="mt-0.5 block font-medium text-slate-800">{a.post.title}</span></Link></li>
           ))}
           {!data?.items.length && <li className="px-4 py-6 text-center text-sm text-slate-500">Follow exams like UPSC or SSC to get alerts here. <Link to="/alerts" className="font-semibold text-sky-700">Choose exams</Link></li>}
@@ -480,7 +467,7 @@ function UserArea() {
   return (
     <div className="flex items-center gap-2">
       {hasAdminPanel && <Link to="/admin" data-testid="header-admin-panel" aria-label="Open Admin Panel" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-800 bg-gradient-to-r from-indigo-700 to-violet-700 px-2 py-2 text-[10px] font-black text-white shadow-md shadow-indigo-900/20 transition hover:-translate-y-0.5 hover:shadow-lg sm:gap-1.5 sm:px-3 sm:text-[11px]"><ShieldCheck className="size-4"/><span>Admin Panel</span></Link>}
-      <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3">Ã°Å¸Âªâ„¢ <span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"}</span><span className="hidden sm:inline">Coins</span></Link>
+      <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3"><Coins className="size-4 text-amber-500" /><span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"} Coins</span></Link>
       <AlertBell />
       <DropdownMenu>
         <DropdownMenuTrigger data-testid="header-user-menu" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">
@@ -501,19 +488,50 @@ function UserArea() {
   );
 }
 
+function AppearanceStudio({ selectedId, onSelect }: { selectedId: string; onSelect: (theme: AppearanceTheme) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger aria-label="Open Appearance Studio" title="Appearance Studio" className="grid size-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:text-sky-700">
+        <Palette className="size-4" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-4">
+        <h2 className="text-sm font-bold text-slate-900">Appearance Studio</h2>
+        <p className="mt-1 text-xs text-slate-500">Choose a coordinated site theme.</p>
+        <div className="relative mx-auto mt-3 aspect-square w-64 max-w-full rounded-full border-2 border-dashed border-slate-200 bg-slate-50">
+          <span className="absolute left-1/2 top-1/2 w-24 -translate-x-1/2 -translate-y-1/2 text-center text-[10px] font-black uppercase tracking-wider text-slate-500">7 preset<br />themes</span>
+          {APPEARANCE_THEMES.map((theme, index) => {
+            const angle = (index / APPEARANCE_THEMES.length) * Math.PI * 2 - Math.PI / 2;
+            const selected = selectedId === theme.id;
+            return (
+              <button key={theme.id} type="button" title={theme.name} aria-label={`Apply ${theme.name} theme`} onClick={() => { onSelect(theme); setOpen(false); }}
+                className={`absolute grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 bg-white px-1 text-[9px] font-black leading-tight shadow-md transition hover:scale-110 ${selected ? "ring-4 ring-slate-300" : ""}`}
+                style={{ left: `${50 + Math.cos(angle) * 38}%`, top: `${50 + Math.sin(angle) * 38}%`, borderColor: theme.primary, color: theme.primary }}>
+                {theme.name}
+              </button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   const { data: site } = useSite();
-  const [lighting,setLighting]=useState<"day"|"warm"|"dark"|"pitch">(()=> (window.localStorage.getItem("kapaglobal-lighting") as "day"|"warm"|"dark"|"pitch")||"day");
+  const [appearanceId, setAppearanceId] = useState(() => window.localStorage.getItem("kapaglobal-appearance-theme") || APPEARANCE_THEMES[0].id);
+  const savedAppearanceId = window.localStorage.getItem("kapaglobal-appearance-theme");
+  const appearance = getAppearanceTheme(appearanceId) || APPEARANCE_THEMES[0];
+  const selectAppearance = (theme: AppearanceTheme) => {
+    setAppearanceId(theme.id);
+    window.localStorage.setItem("kapaglobal-appearance-theme", theme.id);
+    applyAppearanceTheme(theme);
+  };
   const currentAffairs=useQuery({queryKey:["ticker","current-affairs"],queryFn:()=>apiGet<{title:string}[]>("/current-affairs"),enabled:pathname.startsWith("/current-affairs"),staleTime:60_000});
   const officialAlerts=useQuery({queryKey:["ticker","official-alerts"],queryFn:()=>apiGet<{title:string;conducting_body:string}[]>("/official-alerts"),enabled:pathname.startsWith("/desk/exam-notifications")||pathname.startsWith("/alerts"),staleTime:60_000});
-  useEffect(() => {
-    document.documentElement.classList.remove("lighting-day","lighting-warm","lighting-dark","lighting-pitch","night-dim");
-    document.documentElement.classList.add(`lighting-${lighting}`);
-    window.localStorage.setItem("kapaglobal-lighting",lighting);
-  }, [lighting]);
-  const tickerText=pathname.startsWith("/current-affairs")?(currentAffairs.data?.map((x)=>x.title).slice(0,8).join("  Ã¢â‚¬Â¢  ")||site?.header_ticker||"Live Current Affairs"):pathname.startsWith("/desk/exam-notifications")||pathname.startsWith("/alerts")?(officialAlerts.data?.map((x)=>`${x.conducting_body}: ${x.title}`).slice(0,8).join("  Ã¢â‚¬Â¢  ")||site?.header_ticker||"Official Exam Notifications"):site?.header_ticker||"";
+  const tickerText=pathname.startsWith("/current-affairs")?(currentAffairs.data?.map((x)=>x.title).slice(0,8).join("  •  ")||site?.header_ticker||"Live Current Affairs"):pathname.startsWith("/desk/exam-notifications")||pathname.startsWith("/alerts")?(officialAlerts.data?.map((x)=>`${x.conducting_body}: ${x.title}`).slice(0,8).join("  •  ")||site?.header_ticker||"Official Exam Notifications"):site?.header_ticker||"";
   return (
     <div className="sticky top-0 z-50" data-testid="site-header">
       {tickerText && (
@@ -523,19 +541,17 @@ export function SiteHeader() {
           </div>
         </div>
       )}
-      <header className="relative flex min-h-16 items-center justify-between gap-3 px-4 py-2 backdrop-blur-xl sm:px-6" style={{ background: `${site?.navbar_background || "#FFFFFF"}D9` }}>
+      <header className="relative flex min-h-16 items-center justify-between gap-3 px-4 py-2 backdrop-blur-xl sm:px-6" style={{ background: `${savedAppearanceId ? appearance.navbar : site?.navbar_background || "#FFFFFF"}D9` }}>
         <div className="min-w-0 max-w-[42vw] shrink-0 lg:max-w-[360px]"><Logo /></div>
         <DesktopNav />
         <div className="flex shrink-0 items-center gap-2">
-          <div className="hidden items-center gap-1 rounded-full border border-slate-200 bg-white p-1 sm:flex" title="Lighting mode">{(["day","warm","dark","pitch"] as const).map((mode)=><button key={mode} onClick={()=>setLighting(mode)} className={`size-7 rounded-full ${lighting===mode?"bg-indigo-600 text-white":"text-slate-500 hover:bg-slate-100"}`} aria-label={mode}>{mode==="day"?<Sun className="mx-auto size-3.5"/>:<Moon className="mx-auto size-3.5"/>}</button>)}</div>
-          <div className="hidden sm:block"><LangToggle /></div>
+          <AppearanceStudio selectedId={appearanceId} onSelect={selectAppearance} />
           <UserArea />
           <div className="hidden 2xl:block"><InstallAppButton compact /></div>
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger data-testid="header-mobile-menu" className="rounded-full border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="size-5" /></SheetTrigger>
             <SheetContent side="right" className="w-80 overflow-y-auto p-5">
               <SheetTitle><Logo /></SheetTitle>
-              <div className="mt-4 sm:hidden"><LangToggle /></div>
               <MobileNav onNavigate={() => setOpen(false)} />
               <div className="mt-4"><InstallAppButton /></div>
             </SheetContent>
@@ -559,7 +575,7 @@ export function SiteFooter() {
     const rect = footerRef.current.getBoundingClientRect();
     setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
   };
-  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div className="mx-auto flex max-w-7xl flex-wrap gap-x-5 gap-y-2"><Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link><Link to="/login?role=partner" className="font-bold text-sky-200 hover:text-white">Partner / Vendor Login</Link></div></footer>;
+  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2"><Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link><Link to="/login?role=partner" className="font-bold text-sky-200 hover:text-white">Partner / Vendor Login</Link><Link to="/affiliate" className="font-semibold text-emerald-300">Affiliate Program (Earn on Instagram &amp; YouTube)</Link></div></footer>;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
   const tenantReady = tenant?.status === "ready";
@@ -613,7 +629,7 @@ export function SiteFooter() {
           </span>
         )}
       </div>
-      <div className="relative z-10 mx-auto grid max-w-7xl gap-10 px-4 pb-12 sm:px-8 md:grid-cols-[1.35fr_repeat(3,1fr)_1.15fr]">
+      <div className="relative z-10 mx-auto grid w-full max-w-[1320px] min-w-0 gap-10 px-4 pb-12 sm:px-6 md:grid-cols-[1.35fr_repeat(3,1fr)_1.15fr]">
         <div className="space-y-4">
           {logoUrl ? <img src={logoUrl} alt={brandTitle} className="h-14 rounded-xl object-contain" /> : <div className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-violet-500 font-heading text-xl font-bold text-white">{brandTitle.slice(0,1)}</div>}
           <h2 className="font-heading text-2xl font-bold">{brandTitle}</h2>
@@ -636,7 +652,7 @@ export function SiteFooter() {
         </div>
       </div>
       <div className="relative z-10 border-t border-white/10">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <div className="mx-auto flex w-full max-w-[1320px] min-w-0 flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
           <div className="flex flex-wrap gap-4">
             <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link>
@@ -653,9 +669,9 @@ export function SiteFooter() {
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   return (
-    <div className={`min-h-svh text-slate-900 ${pathname.startsWith("/teacher/") ? "bg-transparent" : "bg-[#F8FAFC]"}`}>
+    <div className={`min-h-svh w-full min-w-0 overflow-x-hidden text-slate-900 ${pathname.startsWith("/teacher/") ? "bg-transparent" : "bg-[#F8FAFC]"}`}>
       <SiteHeader />
-      <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-8">{children}</main>
+      <main className="mx-auto w-full max-w-[1320px] min-w-0 overflow-x-hidden px-4 py-8 sm:px-6">{children}</main>
       <SiteFooter />
     </div>
   );

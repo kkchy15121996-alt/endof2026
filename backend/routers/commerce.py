@@ -615,7 +615,7 @@ async def partner_commerce_analytics(days: int = 0, user: dict = Depends(_requir
             days_map[day][{"view":"views", "click":"clicks", "coupon_copy":"coupon_copies"}[event["event"]]] += 1
         source = str(event.get("source_page") or "Direct / unknown").split("?", 1)[0][:80]
         device = str(event.get("device") or "unknown")
-        location = " Â· ".join(part for part in (event.get("city"), event.get("state")) if part) or "Location not provided"
+        location = " · ".join(part for part in (event.get("city"), event.get("state")) if part) or "Location not provided"
         source_counts[source] = source_counts.get(source, 0) + (1 if event.get("event") == "click" else 0)
         device_counts[device] = device_counts.get(device, 0) + 1
         location_counts[location] = location_counts.get(location, 0) + 1
@@ -671,7 +671,7 @@ async def partner_request_payout(body: dict, user: dict = Depends(_require_partn
     available = max(0, analytics["kpis"]["net_partner_earnings_inr"] - float((paid[0] if paid else {}).get("total", 0)))
     amount = float(body.get("amount_inr", 0))
     if amount <= 0 or amount > available:
-        raise HTTPException(422, f"Payout must be positive and no more than â‚¹{available:.2f}")
+        raise HTTPException(422, f"Payout must be positive and no more than ₹{available:.2f}")
     record = {"id": _id(), "partner_id": pid, "email": user.get("email", ""), "amount_inr": round(amount, 2), "status": "pending", "created_at": _now()}
     await db.partner_payout_requests.insert_one(record)
     return {"payout": _public_doc(record)}
@@ -814,7 +814,7 @@ async def admin_commerce_analytics(days: int = 0, _admin: dict = Depends(_requir
     for event in clicks:
         source = str(event.get("source_page") or "Direct / unknown").split("?", 1)[0][:80]
         device = str(event.get("device") or "unknown")
-        location = " Â· ".join(part for part in (event.get("city"), event.get("state")) if part) or "Location not provided"
+        location = " · ".join(part for part in (event.get("city"), event.get("state")) if part) or "Location not provided"
         if event.get("event") == "click":
             traffic_sources[source] = traffic_sources.get(source, 0) + 1
         devices[device] = devices.get(device, 0) + 1

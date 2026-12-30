@@ -34,6 +34,7 @@ import MarketplaceAffiliateStudio from "@/components/admin/MarketplaceAffiliateS
 import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 import { DEFAULT_AUTH_INTEGRATIONS, type AdminAuthIntegrationsSettings, type AuthIntegrationsSettings } from "@/lib/authIntegrations";
+import { APPEARANCE_THEMES } from "@/lib/appearanceThemes";
 import AdminCoins from "@/components/AdminCoins";
 import AdminCommerce from "@/components/AdminCommerce";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
@@ -1205,15 +1206,6 @@ function ThemeStudio() {
     onSuccess: () => { toast.success("Theme & dynamic blocks saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
   });
   if (!draft) return <PageLoader />;
-  const appearanceThemes = [
-    { name: "Alabaster", primary: "#4F46E5", secondary: "#059669", accent: "#0284C7", navbar: "#FFFFFF", card: "#FFFFFF" },
-    { name: "Midnight", primary: "#38BDF8", secondary: "#818CF8", accent: "#22D3EE", navbar: "#0F172A", card: "#1E293B" },
-    { name: "Royal", primary: "#7C3AED", secondary: "#2563EB", accent: "#C084FC", navbar: "#F5F3FF", card: "#FFFFFF" },
-    { name: "Forest", primary: "#047857", secondary: "#65A30D", accent: "#10B981", navbar: "#F0FDF4", card: "#FFFFFF" },
-    { name: "Sunset", primary: "#E11D48", secondary: "#EA580C", accent: "#F97316", navbar: "#FFF7ED", card: "#FFFFFF" },
-    { name: "Golden", primary: "#A16207", secondary: "#D97706", accent: "#F59E0B", navbar: "#FFFBEB", card: "#FFFFFF" },
-    { name: "Ocean", primary: "#0369A1", secondary: "#0F766E", accent: "#06B6D4", navbar: "#ECFEFF", card: "#FFFFFF" },
-  ];
   const set = <K extends keyof SiteSettings>(key: K, value: SiteSettings[K]) => setDraft({ ...draft, [key]: value });
   const id = () => crypto.randomUUID();
   return (
@@ -1223,10 +1215,10 @@ function ThemeStudio() {
         <p className="text-sm text-slate-500">Choose a coordinated palette; fine-tune individual colors below.</p>
         <div className="relative mx-auto aspect-square w-64 max-w-full rounded-full border-2 border-dashed border-slate-200 bg-slate-50">
           <span className="absolute left-1/2 top-1/2 w-28 -translate-x-1/2 -translate-y-1/2 text-center text-xs font-black uppercase tracking-wider text-slate-500">Appearance<br/>wheel</span>
-          {appearanceThemes.map((theme, index) => {
-            const angle = (index / appearanceThemes.length) * Math.PI * 2 - Math.PI / 2;
+          {APPEARANCE_THEMES.map((theme, index) => {
+            const angle = (index / APPEARANCE_THEMES.length) * Math.PI * 2 - Math.PI / 2;
             const selected = draft.primary_color.toLowerCase() === theme.primary.toLowerCase();
-            return <button key={theme.name} type="button" title={`${theme.name} theme`} aria-label={`Apply ${theme.name} theme`} onClick={() => setDraft({ ...draft, primary_color: theme.primary, secondary_gradient_color: theme.secondary, accent_color: theme.accent, navbar_background: theme.navbar, card_background: theme.card })} className={`absolute grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 bg-white text-[10px] font-black shadow-md transition hover:scale-110 ${selected ? "ring-4 ring-slate-300" : ""}`} style={{ left: `${50 + Math.cos(angle) * 38}%`, top: `${50 + Math.sin(angle) * 38}%`, borderColor: theme.primary, color: theme.primary }}>{theme.name}</button>;
+            return <button key={theme.id} type="button" title={`${theme.name} theme`} aria-label={`Apply ${theme.name} theme`} onClick={() => setDraft({ ...draft, primary_color: theme.primary, secondary_gradient_color: theme.secondary, accent_color: theme.accent, navbar_background: theme.navbar, card_background: theme.card })} className={`absolute grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 bg-white px-1 text-[9px] font-black leading-tight shadow-md transition hover:scale-110 ${selected ? "ring-4 ring-slate-300" : ""}`} style={{ left: `${50 + Math.cos(angle) * 38}%`, top: `${50 + Math.sin(angle) * 38}%`, borderColor: theme.primary, color: theme.primary }}>{theme.name}</button>;
           })}
         </div>
       </div>
@@ -1783,19 +1775,19 @@ export default function Admin() {
   const mappingMatches = adminSearch.trim() ? mappings.filter((item) => `${item.label} ${item.id} ${item.target}`.toLowerCase().includes(adminSearch.trim().toLowerCase())).slice(0, 8) : [];
 
   return (
-    <div className="space-y-6" data-testid="admin-page">
+    <div className="w-full min-w-0 max-w-full space-y-6 overflow-x-hidden" data-testid="admin-page">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Control Panel</p>
         <h1 className="mt-2 font-heading text-4xl tracking-tight">Admin</h1>
         <p className="text-sm text-slate-500">Everything here goes live on the site instantly.</p>
       </div>
-      <div className="sticky top-16 z-40 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-md backdrop-blur-xl" data-testid="admin-live-mapping-bar">
+      <div className="sticky top-16 z-40 min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-md backdrop-blur-xl" data-testid="admin-live-mapping-bar">
         <label className="flex items-center gap-2"><Search className="size-5 text-indigo-600"/><input value={adminSearch} onChange={(event) => setAdminSearch(event.target.value)} placeholder="🔍 Search site areas and jump to their Admin mapping…" className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"/></label>
         {mappingMatches.length > 0 && <div className="mt-2 grid gap-1 border-t pt-2 sm:grid-cols-2">{mappingMatches.map((item) => <button key={item.id} type="button" onClick={() => { setActiveSection(item.id); setAdminSearch(""); }} className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-indigo-50"><span className="font-bold">{item.label}</span><span className="text-slate-500">{item.target}</span></button>)}</div>}
       </div>
       <Tabs value={activeSection} onValueChange={setActiveSection} orientation="vertical">
-        <div className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
-          <TabsList className="flex h-auto w-full flex-col items-stretch justify-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-4" data-testid="admin-control-sidebar">
+        <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
+          <TabsList className="flex h-auto w-full min-w-0 flex-col items-stretch justify-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-4" data-testid="admin-control-sidebar">
             {folders.map((folder) => {
               const items = folder.items.filter(([, , module]) => canView(module));
               if (!items.length && me.role !== "admin") return null;
@@ -1808,7 +1800,7 @@ export default function Admin() {
               </section>;
             })}
           </TabsList>
-          <div className="min-w-0">
+          <div className="min-w-0 max-w-full overflow-x-hidden">
         <TabsContent value="overview" className="mt-6"><Overview /></TabsContent>
         <TabsContent value="business" className="mt-6"><BusinessAnalytics /></TabsContent>
         <TabsContent value="radar" className="mt-6"><Customer360 liveOnly /></TabsContent>

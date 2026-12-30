@@ -12,6 +12,28 @@
 
 @custom-variant dark (&:is(.dark *));
 
+html, body, #root {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+[data-testid="admin-page"] .grid > *,
+[data-testid="admin-page"] .flex > *,
+[data-testid="admin-commerce"] > *,
+[data-testid="admin-commerce"] .grid > *,
+[data-testid="admin-commerce"] .flex > *,
+[data-testid="admin-offers-coins"] > *,
+[data-testid="admin-offers-coins"] .grid > *,
+[data-testid="admin-offers-coins"] .flex > * {
+    min-width: 0;
+}
+
+[data-testid="admin-page"] .overflow-x-auto,
+[data-testid="admin-commerce"] .overflow-x-auto,
+[data-testid="admin-offers-coins"] .overflow-x-auto {
+    max-width: 100%;
+}
+
 @keyframes examLogoSheen {
     0% { opacity: 0; transform: translateX(-150%) skewX(-18deg); }
     22% { opacity: .9; }
