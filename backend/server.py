@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 import os
 from pathlib import Path
 from pydantic import BaseModel, Field
@@ -21,6 +21,8 @@ import csv
 import io
 import urllib.request
 import hashlib
+import ipaddress
+import socket
 import re
 import xml.etree.ElementTree as ET
 import html
@@ -361,6 +363,10 @@ class PublicSiteSettingsUpdate(BaseModel):
     section_guides: dict | None = None
     auth_stage: dict | None = None
     auth_integrations: dict | None = None
+    marketplace_affiliates: dict | None = None
+    offer_guardrails: dict | None = None
+    affiliate_rules: dict | None = None
+    ui_controls: dict | None = None
     render_deploy_hook_url: str | None = None
 
 
@@ -616,6 +622,25 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "news_desk_ticker_text": "",
     "platform_rpm_inr": 45.0,
     "partner_revenue_share_pct": 60.0,
+    "marketplace_affiliates": {
+        "amazon_enabled": False,
+        "amazon_associate_tag": "",
+        "amazon_default_commission_pct": 0,
+        "amazon_coin_cashback": 0,
+        "flipkart_enabled": False,
+        "flipkart_affiliate_id": "",
+        "flipkart_tracking_token": "",
+        "flipkart_default_commission_pct": 0,
+        "flipkart_coin_cashback": 0,
+        "extra_marketplaces": [],
+    },
+    "offer_guardrails": {
+        "min_discount_pct": 10,
+        "auto_approve_verified_sellers": False,
+        "auto_expire_past_dates": True,
+    },
+    "affiliate_rules": {"creator_share_pct": 60, "platform_share_pct": 40},
+    "ui_controls": {"nav_partners": True, "footer_affiliate": True},
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
     "coin_economy": {"coin_to_inr_rate": 1.0, "max_coin_discount_pct": 50, "reel_watch_coins": 2, "quiz_complete_coins": 10, "mock_test_coins": 25, "daily_streak_coins": 5, "partner_offer_min_coins": 10, "partner_offer_max_coins": 500, "referral_visit_coins": 2, "referral_conversion_coins": 10},
     "section_guides": {},
@@ -2009,6 +2034,10 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
+    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "ui_controls")):
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for marketplace and affiliate settings")
     if "section_guides" in updates:
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
@@ -2181,6 +2210,98 @@ async def update_public_site_settings(
             raise HTTPException(status_code=422, detail="auth_integrations.smtp_port must be between 1 and 65535")
         normalized_integrations["smtp_port"] = smtp_port
         updates["auth_integrations"] = normalized_integrations
+    if "marketplace_affiliates" in updates:
+        submitted = updates["marketplace_affiliates"]
+        if not isinstance(submitted, dict):
+            raise HTTPException(status_code=422, detail="marketplace_affiliates must be an object")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "marketplace_affiliates": 1}) or {}
+        affiliate_settings = {
+            **PUBLIC_SITE_SETTINGS_DEFAULTS["marketplace_affiliates"],
+            **(current.get("marketplace_affiliates") or {}),
+            **submitted,
+        }
+        for key in ("amazon_enabled", "flipkart_enabled"):
+            if not isinstance(affiliate_settings.get(key), bool):
+                raise HTTPException(status_code=422, detail=f"marketplace_affiliates.{key} must be a boolean")
+        for key in ("amazon_associate_tag", "flipkart_affiliate_id", "flipkart_tracking_token"):
+            value = affiliate_settings.get(key, "")
+            if not isinstance(value, str) or len(value.strip()) > 300:
+                raise HTTPException(status_code=422, detail=f"marketplace_affiliates.{key} must be text no longer than 300 characters")
+            affiliate_settings[key] = value.strip()
+        for key in ("amazon_default_commission_pct", "flipkart_default_commission_pct"):
+            try:
+                value = float(affiliate_settings.get(key, 0))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=f"marketplace_affiliates.{key} must be a percentage") from exc
+            if not 0 <= value <= 100:
+                raise HTTPException(status_code=422, detail=f"marketplace_affiliates.{key} must be between 0 and 100")
+            affiliate_settings[key] = value
+        for key in ("amazon_coin_cashback", "flipkart_coin_cashback"):
+            try:
+                value = int(affiliate_settings.get(key, 0))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=f"marketplace_affiliates.{key} must be a whole number") from exc
+            if not 0 <= value <= 10000:
+                raise HTTPException(status_code=422, detail=f"marketplace_affiliates.{key} must be between 0 and 10000")
+            affiliate_settings[key] = value
+        extra = affiliate_settings.get("extra_marketplaces", [])
+        if not isinstance(extra, list):
+            raise HTTPException(status_code=422, detail="marketplace_affiliates.extra_marketplaces must be a list")
+        normalized_extra = []
+        for item in extra:
+            if not isinstance(item, dict):
+                raise HTTPException(status_code=422, detail="Each extra marketplace must be an object")
+            name = str(item.get("name", "")).strip()[:80]
+            domain = str(item.get("base_domain", "")).strip().lower().rstrip(".")
+            param = str(item.get("affiliate_param", "")).strip()[:80]
+            if not name or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", domain) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", param):
+                raise HTTPException(status_code=422, detail="Marketplace name, base domain and affiliate parameter are required")
+            try:
+                commission = float(item.get("commission_pct", 0))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Marketplace commission must be a percentage") from exc
+            if not 0 <= commission <= 100 or not isinstance(item.get("active", False), bool):
+                raise HTTPException(status_code=422, detail="Marketplace commission must be 0–100 and active must be a boolean")
+            normalized_extra.append({"name": name, "base_domain": domain, "affiliate_param": param, "affiliate_tag": str(item.get("affiliate_tag", "")).strip()[:300], "commission_pct": commission, "active": item.get("active", False)})
+        affiliate_settings["extra_marketplaces"] = normalized_extra
+        updates["marketplace_affiliates"] = affiliate_settings
+    if "offer_guardrails" in updates:
+        submitted = updates["offer_guardrails"]
+        if not isinstance(submitted, dict):
+            raise HTTPException(status_code=422, detail="offer_guardrails must be an object")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "offer_guardrails": 1}) or {}
+        guardrails = {**PUBLIC_SITE_SETTINGS_DEFAULTS["offer_guardrails"], **(current.get("offer_guardrails") or {}), **submitted}
+        try:
+            minimum = float(guardrails["min_discount_pct"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="offer_guardrails.min_discount_pct must be a percentage") from exc
+        if not 0 <= minimum <= 100:
+            raise HTTPException(status_code=422, detail="offer_guardrails.min_discount_pct must be between 0 and 100")
+        if not isinstance(guardrails["auto_approve_verified_sellers"], bool) or not isinstance(guardrails["auto_expire_past_dates"], bool):
+            raise HTTPException(status_code=422, detail="offer guardrail switches must be true or false")
+        updates["offer_guardrails"] = {**guardrails, "min_discount_pct": minimum}
+    if "affiliate_rules" in updates:
+        submitted = updates["affiliate_rules"]
+        if not isinstance(submitted, dict):
+            raise HTTPException(status_code=422, detail="affiliate_rules must be an object")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "affiliate_rules": 1}) or {}
+        rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_rules"], **(current.get("affiliate_rules") or {}), **submitted}
+        try:
+            creator_pct = float(rules["creator_share_pct"])
+            platform_pct = float(rules["platform_share_pct"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Affiliate split shares must be percentages") from exc
+        if not 0 <= creator_pct <= 100 or not 0 <= platform_pct <= 100 or round(creator_pct + platform_pct, 2) != 100:
+            raise HTTPException(status_code=422, detail="Creator and platform shares must each be 0–100 and total 100")
+        updates["affiliate_rules"] = {"creator_share_pct": creator_pct, "platform_share_pct": platform_pct}
+    if "ui_controls" in updates:
+        controls = updates["ui_controls"]
+        if not isinstance(controls, dict) or any(key not in {"nav_partners", "footer_affiliate"} for key in controls):
+            raise HTTPException(status_code=422, detail="ui_controls contains unsupported controls")
+        if any(not isinstance(value, bool) for value in controls.values()):
+            raise HTTPException(status_code=422, detail="ui_controls values must be booleans")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "ui_controls": 1}) or {}
+        updates["ui_controls"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["ui_controls"], **(current.get("ui_controls") or {}), **controls}
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         from auth_providers import get_auth_config
@@ -3684,14 +3805,15 @@ async def admin_create_partner(body: PartnerCreateIn, admin: dict = Depends(_req
 
 @app.get("/api/admin/partners")
 async def admin_partners(admin: dict = Depends(_require_super_admin)):
-    return await db.partner_teachers.find({}, {"_id":0}).to_list(100)
+    partners = await db.partner_teachers.find({}, {"_id":0, "offer_sync_key_hash":0}).to_list(100)
+    return partners
 
 
 @app.put("/api/admin/partners/{partner_id}")
 async def admin_partner_update(partner_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
     body.pop("id", None)
     await db.partner_teachers.update_one({"id": partner_id}, {"$set": body})
-    return await db.partner_teachers.find_one({"id": partner_id}, {"_id":0}) or {}
+    return await db.partner_teachers.find_one({"id": partner_id}, {"_id":0, "offer_sync_key_hash":0}) or {}
 
 
 @app.put("/api/admin/reels/{reel_id}")
@@ -3927,3 +4049,827 @@ async def _sync_sr(admin: dict = _Depends(_require_admin)):
     from sarkari_sync import run_sarkari_sync
 
     return {"ok": True, "cleaned": len(ids), "synced": await run_sarkari_sync(db)}
+
+
+class _OfferMetadataParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.meta: dict[str, str] = {}
+        self.jsonld: list[str] = []
+        self._capture_jsonld = False
+        self._script_parts: list[str] = []
+        self._capture_title = False
+        self._title_parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag.lower() == "meta":
+            key = str(values.get("property") or values.get("name") or "").lower()
+            content = str(values.get("content") or "").strip()
+            if key and content:
+                self.meta[key] = content[:4000]
+        elif tag.lower() == "script" and str(values.get("type", "")).lower() == "application/ld+json":
+            self._capture_jsonld = True
+            self._script_parts = []
+        elif tag.lower() == "title":
+            self._capture_title = True
+            self._title_parts = []
+
+    def handle_data(self, data):
+        if self._capture_jsonld:
+            self._script_parts.append(data)
+        if self._capture_title:
+            self._title_parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script" and self._capture_jsonld:
+            self.jsonld.append("".join(self._script_parts)[:20000])
+            self._capture_jsonld = False
+            self._script_parts = []
+        elif tag.lower() == "title" and self._capture_title:
+            self.meta["title"] = "".join(self._title_parts).strip()[:4000]
+            self._capture_title = False
+            self._title_parts = []
+
+
+_KNOWN_MARKETPLACE_DOMAINS = {
+    "amazon.in": "Amazon", "amazon.com": "Amazon",
+    "amzn.to": "Amazon",
+    "flipkart.com": "Flipkart", "meesho.com": "Meesho",
+    "fkrt.it": "Flipkart",
+    "myntra.com": "Myntra", "booksdum.com": "BooksDum",
+    "booksdum.in": "BooksDum", "kapamart.in": "KapaMart",
+    "kapaglobal.in": "KapaMart",
+}
+
+
+def _marketplace_for_host(host: str, settings: dict) -> str:
+    normalized = host.lower().rstrip(".")
+    for domain, name in _KNOWN_MARKETPLACE_DOMAINS.items():
+        if normalized == domain or normalized.endswith("." + domain):
+            return name
+    affiliate_settings = settings.get("marketplace_affiliates") or {}
+    extra_marketplaces = affiliate_settings.get("extra_marketplaces", [])
+    for marketplace in extra_marketplaces if isinstance(extra_marketplaces, list) else []:
+        if not isinstance(marketplace, dict):
+            continue
+        domain = str(marketplace.get("base_domain", "")).lower().strip().lstrip(".")
+        if domain and (normalized == domain or normalized.endswith("." + domain)):
+            return str(marketplace.get("name") or domain)[:80]
+    raise HTTPException(422, "Use a supported marketplace product or storefront URL")
+
+
+def _validated_marketplace_url(value: object, settings: dict) -> tuple[str, str]:
+    if not isinstance(value, str) or len(value) > 3000:
+        raise HTTPException(422, "Enter a valid marketplace URL")
+    try:
+        parsed = urlparse(value.strip())
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
+            raise ValueError("invalid URL")
+        if parsed.port not in (None, 443):
+            raise ValueError("invalid port")
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            address = None
+        if address is not None and not address.is_global:
+            raise ValueError("private address")
+        marketplace = _marketplace_for_host(host, settings)
+        return parsed.geturl(), marketplace
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Enter a public HTTPS marketplace URL") from exc
+
+
+def _offer_url_import_values(parser: _OfferMetadataParser, source_url: str, marketplace: str) -> dict:
+    title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or parser.meta.get("title", "")
+    image = parser.meta.get("og:image") or parser.meta.get("twitter:image", "")
+    description = parser.meta.get("og:description") or parser.meta.get("description", "")
+    mrp = deal_price = None
+    for raw in parser.jsonld:
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        candidates = data if isinstance(data, list) else [data]
+        for item in candidates:
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("@graph"), list):
+                candidates.extend(x for x in item["@graph"] if isinstance(x, dict))
+            if not title and item.get("name"):
+                title = str(item["name"])
+            if not image and item.get("image"):
+                images = item["image"]
+                image = str(images[0] if isinstance(images, list) and images else images)
+            offers = item.get("offers") or {}
+            if isinstance(offers, list):
+                offers = offers[0] if offers else {}
+            if isinstance(offers, dict):
+                raw_price = offers.get("price") or offers.get("lowPrice")
+                try:
+                    deal_price = float(raw_price) if raw_price is not None else deal_price
+                except (TypeError, ValueError):
+                    pass
+                for key in ("highPrice", "priceSpecification"):
+                    price = offers.get(key)
+                    if isinstance(price, dict):
+                        price = price.get("price")
+                    try:
+                        mrp = float(price) if price is not None else mrp
+                    except (TypeError, ValueError):
+                        pass
+    for key, target in (("product:price:amount", "deal"), ("og:price:amount", "deal"), ("product:original_price:amount", "mrp"), ("product:price:original_amount", "mrp")):
+        if parser.meta.get(key):
+            try:
+                amount = float(parser.meta[key].replace(",", ""))
+                if target == "deal" and deal_price is None:
+                    deal_price = amount
+                elif target == "mrp" and mrp is None:
+                    mrp = amount
+            except ValueError:
+                pass
+    if mrp is None and deal_price is not None:
+        raw_mrp = parser.meta.get("product:price:original_amount")
+        if raw_mrp:
+            try:
+                mrp = float(raw_mrp)
+            except ValueError:
+                pass
+    image_url = urlparse(image)
+    if image and image_url.scheme.lower() != "https":
+        image = ""
+    return {
+        "title": str(title).strip()[:300],
+        "description": str(description).strip()[:1000],
+        "image_url": str(image)[:3000],
+        "marketplace": marketplace,
+        "product_url": source_url,
+        "mrp": mrp,
+        "offer_price": deal_price,
+    }
+
+
+async def _fetch_offer_metadata(product_url: str, marketplace: str, settings: dict) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=12, follow_redirects=False, headers={"User-Agent": "Mozilla/5.0 (compatible; KapaGlobalDeals/1.0)"}) as client:
+            current_url = product_url
+            for redirect_count in range(6):
+                parsed = urlparse(current_url)
+                addresses = await asyncio.wait_for(asyncio.to_thread(socket.getaddrinfo, parsed.hostname, parsed.port or 443, 0, socket.SOCK_STREAM), timeout=4)
+                if not addresses or any(not ipaddress.ip_address(address[4][0]).is_global for address in addresses):
+                    raise HTTPException(422, "Marketplace URL resolves to a non-public network")
+                async with client.stream("GET", current_url) as response:
+                    if response.status_code in {301, 302, 303, 307, 308}:
+                        location = response.headers.get("location")
+                        if not location or redirect_count == 5:
+                            raise HTTPException(502, "Marketplace product URL redirected too many times")
+                        current_url, marketplace = _validated_marketplace_url(urljoin(current_url, location), settings)
+                        continue
+                    if response.is_error:
+                        raise HTTPException(502, f"Marketplace returned HTTP {response.status_code}")
+                    final_url, marketplace = _validated_marketplace_url(str(response.url), settings)
+                    content_type = response.headers.get("content-type", "").lower()
+                    if "text/html" not in content_type and "application/xhtml" not in content_type:
+                        raise HTTPException(422, "That marketplace URL did not return a product page")
+                    chunks = []
+                    length = 0
+                    async for chunk in response.aiter_bytes():
+                        length += len(chunk)
+                        if length > 1_000_000:
+                            break
+                        chunks.append(chunk)
+                    page = b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
+                    break
+            else:
+                raise HTTPException(502, "Marketplace product URL redirected too many times")
+    except HTTPException:
+        raise
+    except (OSError, asyncio.TimeoutError) as exc:
+        logger.warning("Marketplace host could not be resolved safely: %s", type(exc).__name__)
+        raise HTTPException(502, "Marketplace host could not be resolved") from exc
+    except httpx.HTTPError as exc:
+        logger.warning("Offer metadata fetch failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Could not fetch product details from that marketplace") from exc
+    parser = _OfferMetadataParser()
+    parser.feed(page)
+    values = _offer_url_import_values(parser, final_url, marketplace)
+    if not values["title"]:
+        raise HTTPException(422, "Product title could not be found; enter product details manually")
+    return values
+
+
+def _discount_percent(mrp: object, offer_price: object) -> float:
+    try:
+        original, sale = float(mrp), float(offer_price)
+        return round(max(0, (original - sale) * 100 / original), 2) if original > 0 and sale >= 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _offer_input_values(body: dict, partner_id: str = "", partner: dict | None = None) -> dict:
+    title = str(body.get("title", "")).strip()[:300]
+    url = str(body.get("product_url", body.get("url", ""))).strip()
+    mrp = body.get("mrp")
+    price = body.get("offer_price", body.get("deal_price"))
+    try:
+        mrp = float(mrp) if mrp is not None else None
+        price = float(price) if price is not None else None
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "MRP and offer price must be valid numbers") from exc
+    if not title or not url:
+        raise HTTPException(422, "Product title and URL are required")
+    if mrp is not None and mrp <= 0 or price is not None and price < 0:
+        raise HTTPException(422, "Enter valid product prices")
+    if mrp is not None and price is not None and price > mrp:
+        raise HTTPException(422, "Offer price cannot be greater than MRP")
+    try:
+        commission_pct = float(body.get("commission_pct", 0) or 0)
+        coin_cashback = int(body.get("coin_cashback", 0) or 0)
+        coupon_coin_cost = int(body.get("coupon_coin_cost", 0) or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Commission and coin amounts must be valid numbers") from exc
+    valid_till = None
+    raw_date = body.get("valid_till")
+    if raw_date:
+        try:
+            valid_till = datetime.fromisoformat(str(raw_date).replace("Z", "+00:00"))
+            if valid_till.tzinfo is None:
+                valid_till = valid_till.replace(tzinfo=timezone.utc)
+        except ValueError as exc:
+            raise HTTPException(422, "valid_till must be an ISO date or timestamp") from exc
+    now = datetime.now(timezone.utc)
+    partner = partner or {}
+    return {
+        "id": str(uuid.uuid4()),
+        "title": title,
+        "description": str(body.get("description", ""))[:2000],
+        "marketplace": str(body.get("marketplace", "")).strip()[:80],
+        "product_url": url,
+        "image_url": str(body.get("image_url", ""))[:3000],
+        "mrp": mrp,
+        "offer_price": price,
+        "discount_pct": _discount_percent(mrp, price),
+        "coupon_code": str(body.get("coupon_code", "")).strip()[:100],
+        "coupon_coin_cost": max(0, min(100000, coupon_coin_cost)),
+        "valid_till": valid_till,
+        "category": str(body.get("category", "General")).strip()[:100],
+        "folder": str(body.get("folder", "")).strip()[:120],
+        "commission_pct": max(0, min(100, commission_pct)),
+        "coin_cashback": max(0, min(10000, coin_cashback)),
+        "partner_id": partner_id,
+        "partner_name": str(partner.get("brand_name") or partner.get("teacher_name") or ""),
+        "source": "seller" if partner_id else "admin",
+        "status": "pending",
+        "views": 0,
+        "clicks": 0,
+        "share_count": 0,
+        "conversion_count": 0,
+        "gmv_inr": 0.0,
+        "commission_owed_inr": 0.0,
+        "settlement_status": "pending",
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+async def _queue_offer(values: dict, partner: dict | None = None) -> dict:
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    marketplace_settings = settings.get("marketplace_affiliates") or {}
+    defaults = {
+        "Amazon": ("amazon_default_commission_pct", "amazon_coin_cashback"),
+        "Flipkart": ("flipkart_default_commission_pct", "flipkart_coin_cashback"),
+    }
+    if values.get("marketplace") in defaults:
+        commission_key, cashback_key = defaults[values["marketplace"]]
+        if not values.get("commission_pct"):
+            values["commission_pct"] = float(marketplace_settings.get(commission_key, 0) or 0)
+        if not values.get("coin_cashback"):
+            values["coin_cashback"] = int(marketplace_settings.get(cashback_key, 0) or 0)
+    elif not values.get("commission_pct"):
+        extra = marketplace_settings.get("extra_marketplaces", [])
+        marketplace = next((item for item in extra if isinstance(item, dict) and str(item.get("name", "")).lower() == str(values.get("marketplace", "")).lower()), None) if isinstance(extra, list) else None
+        if marketplace:
+            values["commission_pct"] = float(marketplace.get("commission_pct", 0) or 0)
+    guardrails = {**PUBLIC_SITE_SETTINGS_DEFAULTS["offer_guardrails"], **(settings.get("offer_guardrails") or {})}
+    minimum = float(guardrails.get("min_discount_pct", 10) or 0)
+    if guardrails.get("auto_expire_past_dates") and isinstance(values.get("valid_till"), datetime) and values["valid_till"] <= datetime.now(timezone.utc):
+        values.update({"status": "rejected", "moderation_reason": "Offer end date has already passed"})
+    elif values["discount_pct"] < minimum:
+        values.update({"status": "rejected", "moderation_reason": f"Discount is below the configured {minimum:g}% minimum"})
+    elif guardrails.get("auto_approve_verified_sellers") and partner and partner.get("trusted_partner"):
+        values.update({"status": "approved", "approved_at": datetime.now(timezone.utc), "moderation_reason": ""})
+    await db.marketplace_offers.insert_one(values)
+    return jsonable_encoder({key: value for key, value in values.items() if key != "_id"})
+
+
+async def _import_offer_url(url: str, partner_id: str = "", partner: dict | None = None) -> dict:
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    validated_url, marketplace = _validated_marketplace_url(url, settings)
+    values = await _fetch_offer_metadata(validated_url, marketplace, settings)
+    values.update({"partner_id": partner_id, "category": "General"})
+    values = _offer_input_values(values, partner_id, partner)
+    return await _queue_offer(values, partner)
+
+
+@app.get("/api/offers")
+async def list_live_offers(marketplace: str = "", category: str = "", limit: int = 60):
+    query: dict = {"status": "approved"}
+    if marketplace:
+        query["marketplace"] = marketplace
+    if category:
+        query["category"] = category
+    now = datetime.now(timezone.utc)
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "offer_guardrails": 1}) or {}
+    guardrails = {**PUBLIC_SITE_SETTINGS_DEFAULTS["offer_guardrails"], **(settings.get("offer_guardrails") or {})}
+    if guardrails.get("auto_expire_past_dates", True):
+        query["$or"] = [{"valid_till": None}, {"valid_till": {"$gt": now}}]
+    offers = await db.marketplace_offers.find(query, {"_id": 0, "partner_id": 0}).sort([("discount_pct", -1), ("created_at", -1)]).to_list(max(1, min(limit, 100)))
+    for offer in offers:
+        offer["coupon_locked"] = bool(offer.get("coupon_coin_cost", 0) and offer.get("coupon_code"))
+        if offer["coupon_locked"]:
+            offer["coupon_code"] = ""
+    return jsonable_encoder({"offers": offers})
+
+
+@app.post("/api/offers/impression")
+async def record_offer_impressions(body: dict, request: Request):
+    session_id = str(body.get("session_id", ""))
+    try:
+        session_id = str(uuid.UUID(session_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(422, "session_id must be a UUID") from exc
+    offer_ids = body.get("offer_ids", [])
+    if not isinstance(offer_ids, list) or len(offer_ids) > 100:
+        raise HTTPException(422, "offer_ids must be a list of up to 100 IDs")
+    ids = list({str(item)[:100] for item in offer_ids if item})
+    if not ids:
+        return {"recorded": 0}
+    now = datetime.now(timezone.utc)
+    day = now.date().isoformat()
+    user = await _current_user_optional(request)
+    inserted = 0
+    for offer in await db.marketplace_offers.find({"id": {"$in": ids}, "status": "approved"}, {"_id": 0, "id": 1, "partner_id": 1, "marketplace": 1}).to_list(100):
+        impression = {"offer_id": offer["id"], "session_id": session_id, "day": day, "partner_id": str(offer.get("partner_id", "")), "marketplace": offer.get("marketplace", ""), "user_id": str(user.get("id", "")) if user else "", "created_at": now}
+        try:
+            result = await db.offer_impressions.update_one({"offer_id": offer["id"], "session_id": session_id, "day": day}, {"$setOnInsert": impression}, upsert=True)
+        except DuplicateKeyError:
+            continue
+        if result.upserted_id:
+            await db.marketplace_offers.update_one({"id": offer["id"]}, {"$inc": {"views": 1}})
+            inserted += 1
+    return {"recorded": inserted}
+
+
+@app.get("/api/admin/deals")
+async def admin_deal_queue(status: str = "pending", admin: dict = Depends(_require_super_admin)):
+    if status not in {"pending", "approved", "rejected", "all"}:
+        raise HTTPException(422, "status must be pending, approved, rejected or all")
+    query = {} if status == "all" else {"status": status}
+    offers = await db.marketplace_offers.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return jsonable_encoder({"offers": offers})
+
+
+@app.post("/api/admin/deals/import-url")
+async def admin_deal_import_url(body: dict, admin: dict = Depends(_require_super_admin)):
+    return await _import_offer_url(str(body.get("product_url", body.get("url", ""))))
+
+
+@app.put("/api/admin/deals/{offer_id}")
+async def admin_moderate_deal(offer_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    allowed = {"title", "description", "image_url", "mrp", "offer_price", "coupon_code", "coupon_coin_cost", "valid_till", "category", "folder", "commission_pct", "creator_share_pct", "coin_cashback", "status", "moderation_reason"}
+    updates = {key: body[key] for key in allowed if key in body}
+    if "status" in updates and updates["status"] not in {"pending", "approved", "rejected"}:
+        raise HTTPException(422, "status must be pending, approved or rejected")
+    if "mrp" in updates or "offer_price" in updates:
+        current = await db.marketplace_offers.find_one({"id": offer_id})
+        if not current:
+            raise HTTPException(404, "offer not found")
+        mrp = updates.get("mrp", current.get("mrp"))
+        price = updates.get("offer_price", current.get("offer_price"))
+        try:
+            mrp, price = float(mrp), float(price)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "MRP and offer price must be valid numbers") from exc
+        if mrp <= 0 or price < 0 or price > mrp:
+            raise HTTPException(422, "Enter valid prices; the offer price must not exceed MRP")
+        updates["discount_pct"] = _discount_percent(mrp, price)
+        updates["mrp"], updates["offer_price"] = mrp, price
+    if "commission_pct" in updates:
+        try:
+            commission = float(updates["commission_pct"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "commission_pct must be a percentage") from exc
+        if not 0 <= commission <= 100:
+            raise HTTPException(422, "commission_pct must be between 0 and 100")
+        updates["commission_pct"] = commission
+    if "creator_share_pct" in updates:
+        try:
+            creator_share = float(updates["creator_share_pct"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "creator_share_pct must be a percentage") from exc
+        if not 0 <= creator_share <= 100:
+            raise HTTPException(422, "creator_share_pct must be between 0 and 100")
+        updates["creator_share_pct"] = creator_share
+    for key, maximum in (("coin_cashback", 10000), ("coupon_coin_cost", 100000)):
+        if key in updates:
+            try:
+                amount = int(updates[key])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, f"{key} must be a whole number") from exc
+            if not 0 <= amount <= maximum:
+                raise HTTPException(422, f"{key} must be between 0 and {maximum}")
+            updates[key] = amount
+    if "valid_till" in updates and updates["valid_till"] not in (None, ""):
+        try:
+            valid_till = datetime.fromisoformat(str(updates["valid_till"]).replace("Z", "+00:00"))
+            updates["valid_till"] = valid_till.replace(tzinfo=timezone.utc) if valid_till.tzinfo is None else valid_till
+        except ValueError as exc:
+            raise HTTPException(422, "valid_till must be an ISO date or timestamp") from exc
+    if "status" in updates:
+        updates["approved_at"] = datetime.now(timezone.utc) if updates["status"] == "approved" else None
+    updates["updated_at"] = datetime.now(timezone.utc)
+    result = await db.marketplace_offers.update_one({"id": offer_id}, {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(404, "offer not found")
+    return jsonable_encoder(await db.marketplace_offers.find_one({"id": offer_id}, {"_id": 0}) or {})
+
+
+@app.post("/api/offers/redeem-coupon")
+async def redeem_offer_coupon(body: dict, user: dict = Depends(_require_user)):
+    offer_id = str(body.get("offer_id", ""))
+    offer = await db.marketplace_offers.find_one({"id": offer_id, "status": "approved"})
+    if not offer or not offer.get("coupon_code"):
+        raise HTTPException(404, "Offer coupon not found")
+    expiry = offer.get("valid_till")
+    if isinstance(expiry, datetime) and expiry <= datetime.now(timezone.utc):
+        raise HTTPException(410, "This offer has expired")
+    cost = int(offer.get("coupon_coin_cost", 0) or 0)
+    if cost <= 0:
+        return {"coupon_code": offer["coupon_code"], "cost": 0}
+    user_id = str(user["id"])
+    if await db.coupon_redemptions.find_one({"offer_id": offer_id, "user_id": user_id}):
+        return {"coupon_code": offer["coupon_code"], "cost": cost, "already_unlocked": True}
+    result = await db.users.update_one({"id": user_id, "share_coins": {"$gte": cost}}, {"$inc": {"share_coins": -cost}})
+    if not result.modified_count:
+        raise HTTPException(409, f"You need {cost} KapaCoins to unlock this coupon")
+    redemption = {"id": str(uuid.uuid4()), "offer_id": offer_id, "user_id": user_id, "coins_spent": cost, "created_at": datetime.now(timezone.utc)}
+    try:
+        await db.coupon_redemptions.insert_one(redemption)
+    except DuplicateKeyError:
+        await db.users.update_one({"id": user_id}, {"$inc": {"share_coins": cost}})
+        return {"coupon_code": offer["coupon_code"], "cost": cost, "already_unlocked": True}
+    except PyMongoError as exc:
+        await db.users.update_one({"id": user_id}, {"$inc": {"share_coins": cost}})
+        logger.exception("Coupon redemption could not be saved")
+        raise HTTPException(503, "Coupon unlock could not be recorded; your coins were returned") from exc
+    return {"coupon_code": offer["coupon_code"], "cost": cost, "already_unlocked": False}
+
+
+@app.post("/api/offers/{offer_id}/share")
+async def create_offer_share_link(offer_id: str, user: dict = Depends(_require_user)):
+    offer = await db.marketplace_offers.find_one({"id": offer_id, "status": "approved"})
+    if not offer:
+        raise HTTPException(404, "offer not found")
+    profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
+    share_id = uuid.uuid4().hex
+    await db.offer_shares.insert_one({"id": share_id, "offer_id": offer_id, "shared_by": str(user["id"]), "affiliate_code": str(profile.get("affiliate_code", "")) if profile else "", "reward_awarded": False, "created_at": datetime.now(timezone.utc)})
+    await db.marketplace_offers.update_one({"id": offer_id}, {"$inc": {"share_count": 1}})
+    return {"share_url": f"https://kapaglobal.in/offers/go/{offer_id}?sid={share_id}{'&aff=' + profile['affiliate_code'] if profile else ''}"}
+
+
+@app.get("/api/offers/go/{offer_id}")
+async def tracked_offer_redirect(offer_id: str, request: Request, aff: str = "", uid: str = "", sid: str = ""):
+    from fastapi.responses import RedirectResponse
+    offer = await db.marketplace_offers.find_one({"id": offer_id, "status": "approved"})
+    if not offer:
+        raise HTTPException(404, "offer not found")
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    guardrails = {**PUBLIC_SITE_SETTINGS_DEFAULTS["offer_guardrails"], **(settings.get("offer_guardrails") or {})}
+    if guardrails.get("auto_expire_past_dates", True) and isinstance(offer.get("valid_till"), datetime) and offer["valid_till"] <= datetime.now(timezone.utc):
+        raise HTTPException(410, "This offer has expired")
+    destination, marketplace = _validated_marketplace_url(offer.get("product_url", ""), settings)
+    tags = settings.get("marketplace_affiliates") or {}
+    parsed = urlparse(destination)
+    params = parse_qs(parsed.query, keep_blank_values=True)
+    tag = ""
+    if marketplace == "Amazon" and tags.get("amazon_enabled"):
+        tag = str(tags.get("amazon_associate_tag", "")).strip()
+        if tag:
+            params["tag"] = [tag]
+    elif marketplace == "Flipkart" and tags.get("flipkart_enabled"):
+        tag = str(tags.get("flipkart_affiliate_id", "")).strip()
+        token = str(tags.get("flipkart_tracking_token", "")).strip()
+        if tag:
+            params["affid"] = [tag]
+        if token:
+            params["affExtParam1"] = [token]
+    configured_extra = tags.get("extra_marketplaces", [])
+    extra = next((item for item in configured_extra if isinstance(item, dict) and item.get("active") and str(item.get("name", "")).lower() == marketplace.lower()), None) if isinstance(configured_extra, list) else None
+    if extra and extra.get("affiliate_param") and extra.get("affiliate_tag"):
+        params[str(extra["affiliate_param"])[:80]] = [str(extra["affiliate_tag"])[:300]]
+    click_id = uuid.uuid4().hex
+    creator_code = re.sub(r"[^A-Z0-9-]", "", aff.upper())[:40]
+    profile = await db.affiliate_profiles.find_one({"affiliate_code": creator_code}) if creator_code else None
+    actual_affiliate = profile.get("affiliate_code") if profile else ""
+    visitor = str((await _current_user_optional(request) or {}).get("id") or "")[:100]
+    click = {"id": click_id, "offer_id": offer_id, "partner_id": str(offer.get("partner_id", "")), "affiliate_code": actual_affiliate, "user_id": visitor, "marketplace": marketplace, "created_at": datetime.now(timezone.utc), "referrer": request.headers.get("referer", "")[:1000]}
+    await db.offer_clicks.insert_one(click)
+    await db.marketplace_offers.update_one({"id": offer_id}, {"$inc": {"clicks": 1}})
+    if sid and visitor:
+        share = await db.offer_shares.find_one({"id": sid, "offer_id": offer_id, "reward_awarded": False})
+        if share and str(share.get("shared_by")) != visitor:
+            claimed = await db.offer_shares.update_one({"id": sid, "reward_awarded": False}, {"$set": {"reward_awarded": True, "rewarded_at": datetime.now(timezone.utc), "clicked_by": visitor}})
+            if claimed.modified_count:
+                await db.users.update_one({"id": str(share["shared_by"])}, {"$inc": {"share_coins": 5}})
+                await db.offer_clicks.update_one({"id": click_id}, {"$set": {"share_id": sid, "share_rewarded": True}})
+    params.update({"ref": ["kapaglobal"], "cid": [click_id]})
+    if offer.get("partner_id"):
+        params["seller"] = [str(offer["partner_id"])]
+    if visitor:
+        params["uid"] = [visitor]
+    if actual_affiliate:
+        params["aff"] = [actual_affiliate]
+    target = parsed._replace(query="&".join(f"{quote(k)}={quote(value, safe='')}" for k, values in params.items() for value in values)).geturl()
+    return RedirectResponse(target, status_code=302)
+
+
+@app.post("/api/affiliates/join")
+async def affiliate_join(user: dict = Depends(_require_user)):
+    user_id = str(user["id"])
+    existing = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0})
+    if existing:
+        return jsonable_encoder(existing)
+    name = re.sub(r"[^A-Z0-9]", "", str(user.get("name", "CREATOR")).upper())[:10] or "CREATOR"
+    for _ in range(5):
+        code = f"KG-{name}{uuid.uuid4().hex[:4].upper()}"
+        if not await db.affiliate_profiles.find_one({"affiliate_code": code}):
+            break
+    profile = {"id": str(uuid.uuid4()), "user_id": user_id, "name": str(user.get("name") or "Creator")[:120], "handle": "", "affiliate_code": code, "upi_id": "", "status": "active", "created_at": datetime.now(timezone.utc)}
+    try:
+        await db.affiliate_profiles.insert_one(profile)
+    except DuplicateKeyError:
+        existing = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0})
+        if existing:
+            return jsonable_encoder(existing)
+        raise
+    return jsonable_encoder(profile)
+
+
+@app.get("/api/affiliates/me")
+async def affiliate_me(user: dict = Depends(_require_user)):
+    profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0})
+    if not profile:
+        return {"joined": False}
+    code = profile["affiliate_code"]
+    clicks = await db.offer_clicks.find({"affiliate_code": code}, {"_id": 0}).to_list(100000)
+    conversions = await db.offer_conversions.find({"affiliate_code": code}, {"_id": 0}).to_list(100000)
+    payouts = await db.affiliate_payouts.find({"affiliate_code": code}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    offers = await db.marketplace_offers.find({"id": {"$in": list({x["offer_id"] for x in clicks}) or ["__none__"]}}, {"_id": 0, "id": 1, "title": 1}).to_list(500)
+    product_names = {row["id"]: row.get("title", "Product") for row in offers}
+    earned = sum(float(x.get("creator_commission_inr", 0) or 0) for x in conversions)
+    paid = sum(float(x.get("amount_inr", 0) or 0) for x in payouts if x.get("status") == "paid")
+    today = datetime.now(timezone.utc).date()
+    daily = []
+    for offset in range(6, -1, -1):
+        date = today - timedelta(days=offset)
+        daily.append({"date": date.isoformat(), "clicks": sum(1 for item in clicks if isinstance(item.get("created_at"), datetime) and item["created_at"].date() == date), "conversions": sum(1 for item in conversions if isinstance(item.get("created_at"), datetime) and item["created_at"].date() == date)})
+    per_offer = {}
+    for click in clicks:
+        slot = per_offer.setdefault(click["offer_id"], {"offer_id": click["offer_id"], "title": product_names.get(click["offer_id"], "Product"), "clicks": 0})
+        slot["clicks"] += 1
+    user_doc = await db.users.find_one({"id": user_id}, {"_id": 0, "share_coins": 1}) or {}
+    return jsonable_encoder({"joined": True, "profile": profile, "kpis": {"views": len(clicks), "clicks": len(clicks), "conversions": len(conversions), "pending_commission_inr": round(max(0, earned - paid), 2), "paid_earnings_inr": round(paid, 2), "share_coins": int(user_doc.get("share_coins", 0) or 0)}, "daily": daily, "products": list(per_offer.values()), "payouts": payouts})
+
+
+@app.put("/api/affiliates/profile")
+async def affiliate_update_profile(body: dict, user: dict = Depends(_require_user)):
+    profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
+    if not profile:
+        raise HTTPException(404, "Join the affiliate program first")
+    updates = {}
+    if "handle" in body:
+        updates["handle"] = str(body["handle"]).strip()[:120]
+    if "upi_id" in body:
+        upi_id = str(body["upi_id"]).strip()[:100]
+        if upi_id and not re.fullmatch(r"[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,100}", upi_id):
+            raise HTTPException(422, "Enter a valid UPI ID")
+        updates["upi_id"] = upi_id
+    if updates:
+        await db.affiliate_profiles.update_one({"user_id": str(user["id"])}, {"$set": updates})
+    return jsonable_encoder(await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0}))
+
+
+@app.post("/api/affiliates/payouts")
+async def affiliate_request_payout(body: dict, user: dict = Depends(_require_user)):
+    profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
+    if not profile:
+        raise HTTPException(404, "Join the affiliate program first")
+    if not profile.get("upi_id"):
+        raise HTTPException(422, "Add your UPI ID before requesting payout")
+    pending = await db.affiliate_payouts.find_one({"affiliate_code": profile["affiliate_code"], "status": "pending"})
+    if pending:
+        raise HTTPException(409, "You already have a payout request under review")
+    conversions = await db.offer_conversions.find({"affiliate_code": profile["affiliate_code"]}, {"creator_commission_inr": 1}).to_list(100000)
+    paid = await db.affiliate_payouts.find({"affiliate_code": profile["affiliate_code"], "status": "paid"}, {"amount_inr": 1}).to_list(1000)
+    amount = round(sum(float(x.get("creator_commission_inr", 0) or 0) for x in conversions) - sum(float(x.get("amount_inr", 0) or 0) for x in paid), 2)
+    if amount <= 0:
+        raise HTTPException(422, "There are no unpaid verified commissions yet")
+    payout = {"id": str(uuid.uuid4()), "affiliate_code": profile["affiliate_code"], "user_id": str(user["id"]), "amount_inr": amount, "upi_id": profile["upi_id"], "status": "pending", "created_at": datetime.now(timezone.utc)}
+    await db.affiliate_payouts.insert_one(payout)
+    return jsonable_encoder(payout)
+
+
+def _offer_api_key_from_request(request: Request) -> str:
+    return str(request.headers.get("x-seller-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ")).strip()
+
+
+async def _partner_for_offer_key(request: Request) -> dict:
+    raw_key = _offer_api_key_from_request(request)
+    if not raw_key or len(raw_key) > 200:
+        raise HTTPException(401, "A valid Seller Sync API key is required")
+    digest = hashlib.sha256(raw_key.encode()).hexdigest()
+    partner = await db.partner_teachers.find_one({"offer_sync_key_hash": digest})
+    if not partner:
+        raise HTTPException(401, "Seller Sync API key is invalid")
+    return partner
+
+
+@app.post("/api/partner/offer-sync/key")
+async def partner_regenerate_offer_key(user: dict = Depends(_require_partner)):
+    partner_id = str(user["partner_id"])
+    raw_key = "kg_live_" + uuid.uuid4().hex + uuid.uuid4().hex[:8]
+    await db.partner_teachers.update_one({"id": partner_id}, {"$set": {"offer_sync_key_hash": hashlib.sha256(raw_key.encode()).hexdigest(), "offer_sync_key_created_at": datetime.now(timezone.utc)}})
+    return {"api_key": raw_key, "webhook_url": "/api/partner/webhook/push-offer"}
+
+
+@app.post("/api/partner/webhook/push-offer")
+async def partner_webhook_push_offer(body: dict, request: Request):
+    partner = await _partner_for_offer_key(request)
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    url, marketplace = _validated_marketplace_url(body.get("product_url", ""), settings)
+    values = _offer_input_values({**body, "product_url": url, "marketplace": marketplace}, str(partner["id"]), partner)
+    return await _queue_offer(values, partner)
+
+
+@app.post("/api/partner/deals/submit")
+async def partner_submit_deal(body: dict, user: dict = Depends(_require_partner)):
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    url, marketplace = _validated_marketplace_url(body.get("product_url", body.get("url", "")), settings)
+    values = _offer_input_values({**body, "product_url": url, "marketplace": marketplace}, str(user["partner_id"]))
+    partner = await db.partner_teachers.find_one({"id": str(user["partner_id"])}) or {}
+    return await _queue_offer(values, partner)
+
+
+@app.post("/api/partner/deals/import-url")
+async def partner_import_deal_url(body: dict, user: dict = Depends(_require_partner)):
+    partner = await db.partner_teachers.find_one({"id": str(user["partner_id"])}) or {}
+    return await _import_offer_url(str(body.get("product_url", body.get("url", ""))), str(user["partner_id"]), partner)
+
+
+@app.post("/api/partner/deals/bulk-csv")
+async def partner_bulk_deals(body: dict, user: dict = Depends(_require_partner)):
+    raw_csv = str(body.get("csv", ""))
+    if not raw_csv or len(raw_csv.encode("utf-8")) > 1_000_000:
+        raise HTTPException(422, "Paste a CSV file under 1 MB")
+    try:
+        reader = csv.DictReader(io.StringIO(raw_csv))
+        if not reader.fieldnames:
+            raise HTTPException(422, "CSV headers are missing")
+        rows = list(reader)
+    except csv.Error as exc:
+        raise HTTPException(422, "Could not read the CSV file") from exc
+    if len(rows) > 500:
+        raise HTTPException(422, "A single CSV upload is limited to 500 offers")
+    partner = await db.partner_teachers.find_one({"id": str(user["partner_id"])}) or {}
+    imported = []
+    for row in rows:
+        mapped = {str(key or "").strip().lower().replace(" ", "_"): value for key, value in row.items()}
+        settings = await db.site_settings.find_one({"key": "main"}) or {}
+        url, marketplace = _validated_marketplace_url(mapped.get("url", mapped.get("product_url", "")), settings)
+        values = _offer_input_values({"title": mapped.get("title"), "marketplace": marketplace, "product_url": url, "image_url": mapped.get("imageurl", mapped.get("image_url", "")), "mrp": mapped.get("mrp"), "offer_price": mapped.get("dealprice", mapped.get("deal_price", mapped.get("offer_price"))), "coupon_code": mapped.get("couponcode", mapped.get("coupon_code", "")), "category": mapped.get("category", "General")}, str(user["partner_id"]), partner)
+        imported.append(await _queue_offer(values, partner))
+    return {"imported": len(imported), "offers": imported}
+
+
+@app.post("/api/partner/webhook/conversion")
+async def partner_record_conversion(body: dict, request: Request):
+    partner = await _partner_for_offer_key(request)
+    offer_id = str(body.get("offer_id", ""))
+    order_id = str(body.get("order_id", "")).strip()[:160]
+    if not order_id:
+        raise HTTPException(422, "order_id is required for idempotent conversion reporting")
+    offer = await db.marketplace_offers.find_one({"id": offer_id, "partner_id": str(partner["id"]), "status": "approved"})
+    if not offer:
+        raise HTTPException(404, "approved seller offer not found")
+    existing = await db.offer_conversions.find_one({"partner_id": str(partner["id"]), "order_id": order_id})
+    if existing:
+        return {"ok": True, "duplicate": True, "id": existing["id"]}
+    try:
+        order_value = float(body.get("order_value_inr", offer.get("offer_price") or 0))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "order_value_inr must be a valid amount") from exc
+    if order_value <= 0 or order_value > 10_000_000:
+        raise HTTPException(422, "order_value_inr is outside the allowed range")
+    click_id = str(body.get("click_id", ""))
+    click = await db.offer_clicks.find_one({"id": click_id, "offer_id": offer_id}) if click_id else None
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    split = {**PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_rules"], **(settings.get("affiliate_rules") or {})}
+    seller_commission = order_value * float(offer.get("commission_pct", 0) or 0) / 100
+    creator_cut = min(100, max(0, float(offer.get("creator_share_pct", split.get("creator_share_pct", 60)) or 0)))
+    creator_code = str((click or {}).get("affiliate_code", ""))
+    conversion = {"id": str(uuid.uuid4()), "order_id": order_id, "offer_id": offer_id, "partner_id": str(partner["id"]), "affiliate_code": creator_code, "order_value_inr": round(order_value, 2), "commission_inr": round(seller_commission, 2), "creator_commission_inr": round(seller_commission * creator_cut / 100, 2) if creator_code else 0, "platform_commission_inr": round(seller_commission * (100 - creator_cut) / 100, 2) if creator_code else round(seller_commission, 2), "created_at": datetime.now(timezone.utc)}
+    conversion["marketplace"] = offer.get("marketplace", "")
+    conversion["coins_issued"] = int(offer.get("coin_cashback", 0) or 0) if click and click.get("user_id") else 0
+    try:
+        await db.offer_conversions.insert_one(conversion)
+    except DuplicateKeyError:
+        existing = await db.offer_conversions.find_one({"partner_id": str(partner["id"]), "order_id": order_id})
+        return {"ok": True, "duplicate": True, "id": existing.get("id") if existing else ""}
+    increments = {"conversion_count": 1, "gmv_inr": order_value, "commission_owed_inr": seller_commission}
+    if conversion["coins_issued"]:
+        increments["coins_issued"] = conversion["coins_issued"]
+        await db.users.update_one({"id": click["user_id"]}, {"$inc": {"share_coins": conversion["coins_issued"]}})
+    await db.marketplace_offers.update_one({"id": offer_id}, {"$inc": increments})
+    return jsonable_encoder({"ok": True, "conversion": conversion})
+
+
+@app.get("/api/partner/deals")
+async def partner_deal_analytics(user: dict = Depends(_require_partner)):
+    partner_id = str(user["partner_id"])
+    offers = await db.marketplace_offers.find({"partner_id": partner_id}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    conversions = await db.offer_conversions.find({"partner_id": partner_id}, {"_id": 0}).to_list(10000)
+    clicks = await db.offer_clicks.find({"partner_id": partner_id}, {"_id": 0}).to_list(100000)
+    by_marketplace = {}
+    for row in offers:
+        slot = by_marketplace.setdefault(row.get("marketplace", "Other"), {"marketplace": row.get("marketplace", "Other"), "clicks": 0, "shares": 0, "conversions": 0, "gmv_inr": 0, "commission_owed_inr": 0, "coins_issued": 0})
+        slot["clicks"] += int(row.get("clicks", 0) or 0)
+        slot["shares"] += int(row.get("share_count", 0) or 0)
+        slot["conversions"] += int(row.get("conversion_count", 0) or 0)
+        slot["gmv_inr"] += float(row.get("gmv_inr", 0) or 0)
+        slot["commission_owed_inr"] += float(row.get("commission_owed_inr", 0) or 0)
+        slot["coins_issued"] += int(row.get("coins_issued", 0) or 0)
+    creator_clicks = sum(1 for row in clicks if row.get("affiliate_code"))
+    return jsonable_encoder({"offers": offers, "kpis": {"views": sum(int(x.get("views", 0) or 0) for x in offers), "clicks": len(clicks), "direct_clicks": len(clicks) - creator_clicks, "creator_driven_clicks": creator_clicks, "conversions": len(conversions), "creator_commission_inr": round(sum(float(x.get("creator_commission_inr", 0) or 0) for x in conversions), 2), "platform_commission_inr": round(sum(float(x.get("platform_commission_inr", 0) or 0) for x in conversions), 2), "gmv_inr": round(sum(float(x.get("gmv_inr", 0) or 0) for x in offers), 2), "commission_owed_inr": round(sum(float(x.get("commission_owed_inr", 0) or 0) for x in offers), 2)}, "marketplaces": list(by_marketplace.values())})
+
+
+@app.get("/api/admin/affiliate-settlements")
+async def admin_affiliate_settlements(admin: dict = Depends(_require_super_admin)):
+    payouts = await db.affiliate_payouts.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    profiles = await db.affiliate_profiles.find({}, {"_id": 0}).to_list(10000)
+    profile_map = {row.get("affiliate_code"): row for row in profiles}
+    clicks_by_code = {}
+    for item in await db.offer_clicks.find({"affiliate_code": {"$ne": ""}}, {"_id": 0, "affiliate_code": 1}).to_list(100000):
+        clicks_by_code[item["affiliate_code"]] = clicks_by_code.get(item["affiliate_code"], 0) + 1
+    conversions_by_code = {}
+    earned_by_code = {}
+    for item in await db.offer_conversions.find({"affiliate_code": {"$ne": ""}}, {"_id": 0, "affiliate_code": 1, "creator_commission_inr": 1}).to_list(100000):
+        code = item["affiliate_code"]
+        conversions_by_code[code] = conversions_by_code.get(code, 0) + 1
+        earned_by_code[code] = earned_by_code.get(code, 0) + float(item.get("creator_commission_inr", 0) or 0)
+    for payout in payouts:
+        profile = profile_map.get(payout.get("affiliate_code"), {})
+        payout.update({"creator_name": profile.get("name", ""), "handle": profile.get("handle", ""), "views": clicks_by_code.get(payout.get("affiliate_code"), 0), "clicks": clicks_by_code.get(payout.get("affiliate_code"), 0), "conversions": conversions_by_code.get(payout.get("affiliate_code"), 0), "earned_inr": round(earned_by_code.get(payout.get("affiliate_code"), 0), 2)})
+    sellers = await db.marketplace_offers.find({"status": "approved"}, {"_id": 0, "partner_id": 1, "partner_name": 1, "clicks": 1, "views": 1, "gmv_inr": 1, "commission_owed_inr": 1, "settlement_status": 1}).to_list(10000)
+    all_clicks = await db.offer_clicks.find({"partner_id": {"$ne": ""}}, {"_id": 0, "partner_id": 1, "affiliate_code": 1}).to_list(100000)
+    grouped = {}
+    for row in sellers:
+        key = row.get("partner_id", "")
+        slot = grouped.setdefault(key, {"partner_id": key, "seller": row.get("partner_name", ""), "views": 0, "clicks": 0, "gmv_inr": 0, "commission_owed_inr": 0, "settlement_status": row.get("settlement_status", "pending")})
+        for field in ("views", "clicks", "gmv_inr", "commission_owed_inr"):
+            slot[field] += row.get(field, 0) or 0
+    for click in all_clicks:
+        slot = grouped.get(click.get("partner_id"))
+        if slot:
+            slot["creator_driven_clicks"] = slot.get("creator_driven_clicks", 0) + int(bool(click.get("affiliate_code")))
+    for slot in grouped.values():
+        slot["direct_clicks"] = max(0, slot["clicks"] - slot.get("creator_driven_clicks", 0))
+    approved_offers = await db.marketplace_offers.find({"status": "approved"}, {"_id": 0, "marketplace": 1, "clicks": 1, "share_count": 1, "conversion_count": 1, "gmv_inr": 1, "commission_owed_inr": 1, "coins_issued": 1}).to_list(10000)
+    by_marketplace = {}
+    for item in approved_offers:
+        name = item.get("marketplace", "Other")
+        row = by_marketplace.setdefault(name, {"marketplace": name, "clicks": 0, "shares": 0, "conversions": 0, "gmv_inr": 0.0, "commission_earned_inr": 0.0, "coins_issued": 0})
+        for key, source in (("clicks", "clicks"), ("shares", "share_count"), ("conversions", "conversion_count"), ("gmv_inr", "gmv_inr"), ("commission_earned_inr", "commission_owed_inr"), ("coins_issued", "coins_issued")):
+            row[key] += item.get(source, 0) or 0
+    return jsonable_encoder({"creator_payouts": payouts, "seller_settlements": list(grouped.values()), "marketplace_analytics": list(by_marketplace.values())})
+
+
+@app.put("/api/admin/affiliate-settlements/{record_id}")
+async def admin_mark_affiliate_settlement(record_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    status = str(body.get("status", ""))
+    if status not in {"paid", "settled"}:
+        raise HTTPException(422, "status must be paid or settled")
+    result = await db.affiliate_payouts.update_one({"id": record_id}, {"$set": {"status": "paid", "paid_at": datetime.now(timezone.utc), "paid_by": str(admin.get("id", ""))}})
+    if not result.matched_count:
+        raise HTTPException(404, "payout request not found")
+    return {"ok": True, "id": record_id, "status": "paid"}
+
+
+@app.put("/api/admin/seller-settlements/{partner_id}")
+async def admin_mark_seller_settlement(partner_id: str, admin: dict = Depends(_require_super_admin)):
+    result = await db.marketplace_offers.update_many({"partner_id": partner_id, "status": "approved"}, {"$set": {"settlement_status": "settled", "settled_at": datetime.now(timezone.utc), "settled_by": str(admin.get("id", ""))}})
+    if not result.matched_count:
+        raise HTTPException(404, "seller has no approved offers to settle")
+    return {"ok": True, "partner_id": partner_id, "settled_offers": result.modified_count}

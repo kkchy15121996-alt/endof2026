@@ -269,6 +269,7 @@ export default function Reels() {
 
   return <main className="fixed inset-0 z-[80] h-[100dvh] overflow-hidden bg-black text-white">
       <div className="relative flex h-full items-center justify-center">
+      <Link to="/offers" className="absolute left-4 top-4 z-40 rounded-full border border-amber-300/60 bg-slate-950/75 px-4 py-2 text-xs font-black text-amber-200 shadow-lg backdrop-blur">Deals Reel ↗</Link>
       <div ref={scrollRef} className="reels-no-scrollbar h-[100dvh] w-full snap-y snap-mandatory overflow-y-scroll overscroll-y-contain scroll-smooth bg-black md:h-[88vh] md:w-[410px] md:rounded-3xl md:border md:border-slate-800 md:shadow-2xl">
         {reels.map((reel, index) => {
           const id = youtubeId(reel.youtube_video_id || reel.video_id || reel.video_url);

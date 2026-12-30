@@ -426,6 +426,7 @@ export interface SiteSettings {
   contact_email: string;
   app_links: ProductLink[];
   nav_items: NavItem[];
+  ui_controls?: { nav_partners?: boolean; footer_affiliate?: boolean };
   mentor_name: string;
   header_cta_label: string;
   header_cta_link: string;

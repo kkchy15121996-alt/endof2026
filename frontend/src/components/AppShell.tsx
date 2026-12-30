@@ -307,6 +307,8 @@ function DesktopNav() {
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
       </NavLink>
       <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Reels</NavLink>
+      <NavLink to="/offers" className="order-6 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Best Deals</NavLink>
+      {site?.ui_controls?.nav_partners !== false && <NavLink to="/partner" className="order-7 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Partners</NavLink>}
       <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
@@ -380,10 +382,12 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     { label: "Exam Notifications", to: "/desk/exam-notifications", Icon: BellRing, iconStyle: "bg-rose-50 text-rose-600" },
     { label: "Current Affairs", to: "/current-affairs", Icon: Newspaper, iconStyle: "bg-amber-50 text-amber-600" },
     { label: "Reels", to: "/reels", Icon: SquarePlay, iconStyle: "bg-fuchsia-50 text-fuchsia-600" },
+    { label: "Best Deals", to: "/offers", Icon: ShoppingBag, iconStyle: "bg-amber-50 text-amber-700" },
     { label: "Mains PYQ", to: "/pyq-practice", Icon: FileText, iconStyle: "bg-emerald-50 text-emerald-600" },
     { label: "AI Examiner", to: "/ai-examiner", Icon: Sparkles, iconStyle: "bg-violet-50 text-violet-600" },
     { label: "AI Mentor", to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
     { label: "Study Material", to: "/study-material", Icon: BookOpen, iconStyle: "bg-teal-50 text-teal-600" },
+    ...(site?.ui_controls?.nav_partners !== false ? [{ label: "Partners", to: "/partner", Icon: LayoutDashboard, iconStyle: "bg-indigo-50 text-indigo-600" }] : []),
   ];
   const isAdmin = canAccessAdmin(me);
   const tileClass = "flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-slate-200/80 bg-white p-3 text-left text-xs font-bold text-slate-700 shadow-[0_4px_14px_-10px_rgba(15,23,42,.45)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md";
@@ -481,10 +485,6 @@ function UserArea() {
       <DropdownMenu>
         <DropdownMenuTrigger data-testid="header-user-menu" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">
           <span className="flex size-8 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 font-heading text-sm font-bold text-white">{me.name.slice(0, 1).toUpperCase()}</span>
-          <span className="hidden items-center gap-2 text-xs font-bold sm:flex">
-            <span className="flex items-center gap-0.5 text-orange-600" data-testid="header-streak-pill"><Flame className="size-3.5" />{me.streak_count}</span>
-            <span className="flex items-center gap-0.5 text-emerald-700" data-testid="header-xp-pill"><Zap className="size-3.5" />{me.xp.toLocaleString("en-IN")}</span>
-          </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
           <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{hasAdminPanel ? "Super Admin" : me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
@@ -637,8 +637,13 @@ export function SiteFooter() {
       </div>
       <div className="relative z-10 border-t border-white/10">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-          <p>Ã‚Â© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
-          <div className="flex flex-wrap gap-x-4 gap-y-2"><Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link><Link to="/login?role=partner" className="font-bold text-sky-200 hover:text-white">Partner / Vendor Login</Link>{(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}</div>
+          <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
+          <div className="flex flex-wrap gap-4">
+            <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link>
+            {(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}
+            {site?.ui_controls?.nav_partners !== false && <Link to="/partner" className="font-semibold text-sky-200">Partner / Vendor Login</Link>}
+            {site?.ui_controls?.footer_affiliate !== false && <Link to="/affiliate" className="font-semibold text-emerald-300">Affiliate Program (Earn on Instagram &amp; YouTube)</Link>}
+          </div>
         </div>
       </div>
     </footer>

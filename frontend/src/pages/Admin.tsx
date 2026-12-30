@@ -30,6 +30,7 @@ import SectionGuideDock from "@/components/SectionGuideDock";
 import { OrdersAdmin } from "@/components/admin/OrdersAdmin";
 import { BusinessAnalytics, Customer360, GstInvoiceStudio, StaffRolesManager } from "@/components/admin/EnterpriseAdmin";
 import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
+import MarketplaceAffiliateStudio from "@/components/admin/MarketplaceAffiliateStudio";
 import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 import { DEFAULT_AUTH_INTEGRATIONS, type AdminAuthIntegrationsSettings, type AuthIntegrationsSettings } from "@/lib/authIntegrations";
@@ -1204,10 +1205,31 @@ function ThemeStudio() {
     onSuccess: () => { toast.success("Theme & dynamic blocks saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
   });
   if (!draft) return <PageLoader />;
+  const appearanceThemes = [
+    { name: "Alabaster", primary: "#4F46E5", secondary: "#059669", accent: "#0284C7", navbar: "#FFFFFF", card: "#FFFFFF" },
+    { name: "Midnight", primary: "#38BDF8", secondary: "#818CF8", accent: "#22D3EE", navbar: "#0F172A", card: "#1E293B" },
+    { name: "Royal", primary: "#7C3AED", secondary: "#2563EB", accent: "#C084FC", navbar: "#F5F3FF", card: "#FFFFFF" },
+    { name: "Forest", primary: "#047857", secondary: "#65A30D", accent: "#10B981", navbar: "#F0FDF4", card: "#FFFFFF" },
+    { name: "Sunset", primary: "#E11D48", secondary: "#EA580C", accent: "#F97316", navbar: "#FFF7ED", card: "#FFFFFF" },
+    { name: "Golden", primary: "#A16207", secondary: "#D97706", accent: "#F59E0B", navbar: "#FFFBEB", card: "#FFFFFF" },
+    { name: "Ocean", primary: "#0369A1", secondary: "#0F766E", accent: "#06B6D4", navbar: "#ECFEFF", card: "#FFFFFF" },
+  ];
   const set = <K extends keyof SiteSettings>(key: K, value: SiteSettings[K]) => setDraft({ ...draft, [key]: value });
   const id = () => crypto.randomUUID();
   return (
     <div className="space-y-5" data-testid="theme-studio">
+      <div className={card + " space-y-3"}>
+        <h3 className="font-heading text-xl">7-Theme Circular Appearance Wheel</h3>
+        <p className="text-sm text-slate-500">Choose a coordinated palette; fine-tune individual colors below.</p>
+        <div className="relative mx-auto aspect-square w-64 max-w-full rounded-full border-2 border-dashed border-slate-200 bg-slate-50">
+          <span className="absolute left-1/2 top-1/2 w-28 -translate-x-1/2 -translate-y-1/2 text-center text-xs font-black uppercase tracking-wider text-slate-500">Appearance<br/>wheel</span>
+          {appearanceThemes.map((theme, index) => {
+            const angle = (index / appearanceThemes.length) * Math.PI * 2 - Math.PI / 2;
+            const selected = draft.primary_color.toLowerCase() === theme.primary.toLowerCase();
+            return <button key={theme.name} type="button" title={`${theme.name} theme`} aria-label={`Apply ${theme.name} theme`} onClick={() => setDraft({ ...draft, primary_color: theme.primary, secondary_gradient_color: theme.secondary, accent_color: theme.accent, navbar_background: theme.navbar, card_background: theme.card })} className={`absolute grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 bg-white text-[10px] font-black shadow-md transition hover:scale-110 ${selected ? "ring-4 ring-slate-300" : ""}`} style={{ left: `${50 + Math.cos(angle) * 38}%`, top: `${50 + Math.sin(angle) * 38}%`, borderColor: theme.primary, color: theme.primary }}>{theme.name}</button>;
+          })}
+        </div>
+      </div>
       <div className={card + " space-y-3"}>
         <h3 className="font-heading text-xl">Live Color Palette</h3>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -1727,8 +1749,10 @@ export default function Admin() {
   const { data: me, isLoading } = useMe();
   const [activeSection, setActiveSection] = useState(() => new URLSearchParams(window.location.search).get("tab") || (new URLSearchParams(window.location.search).has("user") ? "customers" : "overview"));
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ dashboard: true });
-  useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "offers-coins": "offers-coins", commerce: "commerce", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
   const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: canAccessAdmin(me) });
+
+  const [adminSearch, setAdminSearch] = useState("");
+  useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", "affiliate-studio": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
   if (isLoading) return <PageLoader label="Checking admin access" />;
   if (!me) return <Navigate to="/login" replace />;
   if (!canAccessAdmin(me)) {
@@ -1742,20 +1766,32 @@ export default function Admin() {
     { id: "news", title: "News & Official Auto-Sync", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
     { id: "reels", title: "Reels & YouTube Sync", items: [["reels", "Reels, Approvals & Channel Sync", "tests"]] },
     { id: "reel-diagnostics", title: "Reels Quiz Diagnostic Map", items: [["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"]] },
-    { id: "partners", title: "Partner Teachers & Verification", items: [["partner-teachers", "Partner Accounts & Reels Review", "tests"]] },
+    { id: "partners", title: "Partner Teachers & Verification", items: [["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "05. Affiliate, Seller Sync & Settlement Studio", "partners"]] },
     { id: "marketplace", title: "Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"]] },
     { id: "offers-coins", title: "Offers, Coin Economy & Commissions", items: [["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"]] },
     { id: "commerce", title: "Multi-Vendor Commerce & Affiliate Sync", items: [["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
     { id: "saas", title: "SaaS Clients & White-Label DNS", items: [["saas-tenants", "Client Approvals & Domains", "saas"]] },
     { id: "branding", title: "Branding, UI Studio & Users", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business & Revenue Analytics", "analytics"], ["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["account", "Admin Password", "account"]] },
   ];
+
   const canView = (module: string) => isControlPanelUser(me) || (module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys)));
+
+  const mappings = [
+    ...folders.flatMap((folder) => folder.items.map(([id, label]) => ({ id, label, target: `/admin?tab=${id}` }))),
+    { id: "affiliate-studio", label: "Marketplace Offers / Affiliate Hub", target: "/offers · /affiliate · /partner" },
+  ].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index);
+  const mappingMatches = adminSearch.trim() ? mappings.filter((item) => `${item.label} ${item.id} ${item.target}`.toLowerCase().includes(adminSearch.trim().toLowerCase())).slice(0, 8) : [];
+
   return (
     <div className="space-y-6" data-testid="admin-page">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Control Panel</p>
         <h1 className="mt-2 font-heading text-4xl tracking-tight">Admin</h1>
         <p className="text-sm text-slate-500">Everything here goes live on the site instantly.</p>
+      </div>
+      <div className="sticky top-16 z-40 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-md backdrop-blur-xl" data-testid="admin-live-mapping-bar">
+        <label className="flex items-center gap-2"><Search className="size-5 text-indigo-600"/><input value={adminSearch} onChange={(event) => setAdminSearch(event.target.value)} placeholder="🔍 Search site areas and jump to their Admin mapping…" className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"/></label>
+        {mappingMatches.length > 0 && <div className="mt-2 grid gap-1 border-t pt-2 sm:grid-cols-2">{mappingMatches.map((item) => <button key={item.id} type="button" onClick={() => { setActiveSection(item.id); setAdminSearch(""); }} className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-indigo-50"><span className="font-bold">{item.label}</span><span className="text-slate-500">{item.target}</span></button>)}</div>}
       </div>
       <Tabs value={activeSection} onValueChange={setActiveSection} orientation="vertical">
         <div className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
@@ -1795,6 +1831,7 @@ export default function Admin() {
         <TabsContent value="reels" className="mt-6"><ReelsPartnerAdmin /><YoutubeReelImporter endpoint="/admin/reels/import-youtube" adminMode onImported={()=>window.location.reload()} /></TabsContent>
         <TabsContent value="reel-quiz-diagnostics" className="mt-6"><AdminReelsAnalytics /></TabsContent>
         <TabsContent value="partner-teachers" className="mt-6"><ReelsPartnerAdmin /></TabsContent>
+        <TabsContent value="affiliate-studio" className="mt-6"><MarketplaceAffiliateStudio /></TabsContent>
         <TabsContent value="saas-tenants" className="mt-6"><SaasTenantAdmin /></TabsContent>
         <TabsContent value="offers-coins" className="mt-6"><AdminCoins /></TabsContent>
         <TabsContent value="commerce" className="mt-6"><AdminCommerce /></TabsContent>

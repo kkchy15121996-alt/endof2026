@@ -108,6 +108,34 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("partner_id", ASCENDING), ("timestamp", DESCENDING)], name="partner_recent"),
         IndexModel([("user_id", ASCENDING), ("timestamp", DESCENDING)], name="user_recent"),
     ],
+    "marketplace_offers": [
+        IndexModel([("id", ASCENDING)], name="offer_id", unique=True),
+        IndexModel([("status", ASCENDING), ("marketplace", ASCENDING), ("discount_pct", DESCENDING)], name="offer_marketplace_status"),
+        IndexModel([("partner_id", ASCENDING), ("created_at", DESCENDING)], name="seller_offers"),
+    ],
+    "affiliate_profiles": [
+        IndexModel([("user_id", ASCENDING)], name="affiliate_user", unique=True),
+        IndexModel([("affiliate_code", ASCENDING)], name="affiliate_code", unique=True),
+    ],
+    "offer_clicks": [
+        IndexModel([("id", ASCENDING)], name="offer_click_id", unique=True),
+        IndexModel([("offer_id", ASCENDING), ("created_at", DESCENDING)], name="offer_clicks_recent"),
+        IndexModel([("affiliate_code", ASCENDING), ("created_at", DESCENDING)], name="affiliate_clicks_recent"),
+    ],
+    "offer_impressions": [
+        IndexModel([("offer_id", ASCENDING), ("session_id", ASCENDING), ("day", ASCENDING)], name="daily_offer_impression", unique=True),
+        IndexModel([("partner_id", ASCENDING), ("created_at", DESCENDING)], name="seller_impressions_recent"),
+    ],
+    "offer_shares": [IndexModel([("id", ASCENDING)], name="offer_share_id", unique=True)],
+    "offer_conversions": [
+        IndexModel([("partner_id", ASCENDING), ("order_id", ASCENDING)], name="seller_order_id", unique=True),
+        IndexModel([("affiliate_code", ASCENDING), ("created_at", DESCENDING)], name="affiliate_conversions_recent"),
+    ],
+    "coupon_redemptions": [IndexModel([("offer_id", ASCENDING), ("user_id", ASCENDING)], name="user_offer_coupon", unique=True)],
+    "affiliate_payouts": [
+        IndexModel([("id", ASCENDING)], name="affiliate_payout_id", unique=True),
+        IndexModel([("affiliate_code", ASCENDING), ("status", ASCENDING)], name="affiliate_payout_status"),
+    ],
     "user_activity_profiles": [IndexModel([("user_id", ASCENDING)], name="user_profile", unique=True)],
     "saas_tenants": [
         IndexModel([("tenant_id", ASCENDING)], name="tenant_id", unique=True),

@@ -26,9 +26,10 @@ import { Courses } from "@/pages/Courses";
 import MyCourses from "@/pages/MyCourses";
 import Alerts from "@/pages/Alerts";
 import Store from "@/pages/Store";
+import Offers, { OfferRedirect } from "@/pages/Offers";
+import Affiliate from "@/pages/Affiliate";
 import Checkout from "@/pages/Checkout";
 import Wallet from "@/pages/Wallet";
-import Offers from "@/pages/Offers";
 import BrandStorefront from "@/pages/BrandStorefront";
 import PartnerApply from "@/pages/PartnerApply";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
@@ -121,6 +122,8 @@ export default function App() {
       <Route path="/my-courses" element={<AppShell><RequireAuth><MyCourses /></RequireAuth></AppShell>} />
       <Route path="/alerts" element={<AppShell><RequireAuth redirectTo="/"><Alerts /></RequireAuth></AppShell>} />
       <Route path="/store" element={<AppShell><Store /></AppShell>} />
+      <Route path="/offers/go/:offerId" element={<OfferRedirect />} />
+      <Route path="/affiliate" element={<AppShell><Affiliate /></AppShell>} />
       <Route path="/checkout" element={<AppShell><RequireAuth><Checkout /></RequireAuth></AppShell>} />
       <Route path="/orders" element={<AppShell><RequireAuth><MyOrders /></RequireAuth></AppShell>} />
       <Route path="/orders/:orderId" element={<AppShell><RequireAuth><OrderTracking /></RequireAuth></AppShell>} />
