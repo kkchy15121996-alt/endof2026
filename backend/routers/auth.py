@@ -26,6 +26,7 @@ from lib.auth import (
     verify_password,
 )
 from lib.db import db
+from lib.tenant import tenant_id_for_host
 from emailer import send_email
 from models.auth import AuthResponse, ForgotPassword, PasswordChange, ResetPassword, UserCreate, UserLogin, UserOut
 from pydantic import BaseModel
@@ -84,6 +85,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
     lookup = {"email": target} if channel == "email" else {"mobile": target}
     doc = await db.users.find_one(lookup)
     if not doc:
+        tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
         doc = {
             "id": str(uuid.uuid4()),
             "name": body.name.strip() or ("Aspirant"),
@@ -98,6 +100,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             "streak_last": None,
             "xp": 0,
         }
+        if tenant_id: doc["tenant_id"] = tenant_id
         await db.users.insert_one(doc)
     else:
         verified_fields = {"is_verified": True}
@@ -138,7 +141,9 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
             raise HTTPException(401, "Google credential has no email")
     doc = await db.users.find_one({"email": email})
     if not doc:
+        tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
         doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "is_verified": email_verified, "email_verified": email_verified, "streak_count": 0, "streak_last": None, "xp": 0}
+        if tenant_id: doc["tenant_id"] = tenant_id
         await db.users.insert_one(doc)
     elif email_verified:
         await db.users.update_one(
@@ -183,6 +188,7 @@ async def signup(input: UserCreate, request: Request, response: Response):
     email = input.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=409, detail="an account with this email already exists")
+    tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
     doc = {
         "id": str(uuid.uuid4()),
         "name": input.name.strip() or "Aspirant",
@@ -196,6 +202,7 @@ async def signup(input: UserCreate, request: Request, response: Response):
         "streak_last": None,
         "xp": 0,
     }
+    if tenant_id: doc["tenant_id"] = tenant_id
     await db.users.insert_one(doc)
     await _record_auth_event(doc, "signup", request)
     return await _auth_response(doc, response)

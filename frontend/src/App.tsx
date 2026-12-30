@@ -12,6 +12,7 @@ import TestSeries from "@/pages/TestSeries";
 import TestTake from "@/pages/TestTake";
 import Reels from "@/pages/Reels";
 import Partner from "@/pages/Partner";
+import Saas from "@/pages/Saas";
 import MainsEvaluator from "@/pages/MainsEvaluator";
 import AiExaminer from "@/pages/AiExaminer";
 import Mentor from "@/pages/Mentor";
@@ -28,6 +29,8 @@ import Checkout from "@/pages/Checkout";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
 import { apiPost } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "@/lib/api";
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
 function PageActivityTracker() {
@@ -58,10 +61,19 @@ function PageActivityTracker() {
   return null;
 }
 
+function TenantStatusGate(){
+  const location=useLocation();const preview=new URLSearchParams(location.search).get("tenant")||"";
+  const resolved=useQuery({queryKey:["tenant-resolve",window.location.host,preview],queryFn:()=>apiGet<{status:string;message?:string;brand_name?:string;primary_color?:string;secondary_color?:string}>(`/tenant/resolve${preview?`?tenant=${encodeURIComponent(preview)}`:""}`),staleTime:60_000});
+  useEffect(()=>{if(resolved.data?.status==="ready"&&resolved.data.brand_name){document.title=`${resolved.data.brand_name} · Learning Portal`;if(resolved.data.primary_color)document.documentElement.style.setProperty("--tenant-primary",resolved.data.primary_color);if(resolved.data.secondary_color)document.documentElement.style.setProperty("--tenant-secondary",resolved.data.secondary_color)}},[resolved.data]);
+  if(!resolved.data||resolved.data.status==="ready"||resolved.data.status==="main_platform")return null;
+  return <div className="fixed inset-0 z-[100000] grid place-items-center bg-slate-950 p-5 text-white"><div className="max-w-lg rounded-3xl border border-white/15 bg-white/10 p-8 text-center backdrop-blur-xl"><p className="text-xs font-black uppercase tracking-widest text-sky-200">{resolved.data.brand_name||"Academy Portal"}</p><h1 className="mt-3 font-heading text-2xl font-black">{resolved.data.message}</h1><p className="mt-3 text-sm text-white/70">Your academy portal will be available when its account and domain checks are complete.</p></div></div>;
+}
+
 export default function App() {
   return (
     <>
     <PageActivityTracker />
+    <TenantStatusGate />
     <Routes>
       <Route path="/" element={<AppShell><CurrentAffairs /></AppShell>} />
       <Route path="/login" element={<Login />} />
@@ -86,6 +98,7 @@ export default function App() {
       <Route path="/test-series/:testId" element={<TestTake />} />
       <Route path="/reels" element={<Reels />} />
       <Route path="/partner" element={<AppShell><RequirePartner><Partner /></RequirePartner></AppShell>} />
+      <Route path="/saas" element={<AppShell><Saas /></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />
       <Route path="/ai-examiner" element={<AppShell><AiExaminer /></AppShell>} />
       <Route path="/ai-mentor" element={<AppShell><Mentor /></AppShell>} />

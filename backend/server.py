@@ -39,6 +39,7 @@ load_dotenv(ROOT_DIR / '.env')
 
 # MongoDB connection
 from lib.db import client, db, ensure_indexes
+from lib.tenant import content_scope, tenant_id_for_host
 
 
 async def _run_startup_action(action):
@@ -247,6 +248,20 @@ class PublicSiteSettingsUpdate(BaseModel):
     platform_rpm_inr: float | None = Field(default=None, ge=0, le=10000)
     partner_revenue_share_pct: float | None = Field(default=None, ge=0, le=100)
     reel_quiz_config: dict | None = None
+    section_guides: dict | None = None
+
+
+class TenantCreateIn(BaseModel):
+    slug: str = Field(min_length=3, max_length=48, pattern=r"^[a-z0-9-]+$")
+    custom_domain: str = ""
+    owner_name: str = Field(min_length=2, max_length=120)
+    owner_phone: str = ""
+    brand_name: str = Field(min_length=2, max_length=120)
+    logo_url: str = ""
+    primary_color: str = "#4F46E5"
+    secondary_color: str = "#059669"
+    footer_text: str = ""
+    plan_tier: str = "Free Trial"
 
 
 class TestAnalyticsSubmit(BaseModel):
@@ -489,6 +504,7 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "platform_rpm_inr": 45.0,
     "partner_revenue_share_pct": 60.0,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
+    "section_guides": {},
 }
 
 
@@ -1490,10 +1506,14 @@ async def get_test_attempt_analytics(attempt_id: str, user: dict = Depends(_requ
 
 
 @app.post("/api/tests/{test_id}/submit")
-async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, user: dict = Depends(_require_user)):
+async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, request: Request, user: dict = Depends(_require_user)):
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    test_query = {"id": test_id} if not scope else {"$and": [{"id": test_id}, scope]}
+    if not await db.tests.find_one(test_query):
+        raise HTTPException(404, "test not found")
     from routers.tests import submit_test
     from models.content import TestSubmit
-    old_result = await submit_test(test_id, TestSubmit(answers=body.answers, time_taken_seconds=body.time_taken_seconds, answer_key_map=body.answer_key_map), user)
+    old_result = await submit_test(test_id, TestSubmit(answers=body.answers, time_taken_seconds=body.time_taken_seconds, answer_key_map=body.answer_key_map), request, user)
     if body.question_time_seconds:
         await db.test_attempts.update_one(
             {"id": old_result.id, "test_id": test_id, "user_id": user["id"]},
@@ -1514,6 +1534,115 @@ async def get_public_site_settings():
     )
 
 
+def _tenant_public(tenant: dict) -> dict:
+    return {key: tenant.get(key) for key in ("tenant_id", "slug", "custom_domain", "brand_name", "logo_url", "primary_color", "secondary_color", "footer_text", "plan_tier", "approval_status", "domain_status", "service_status", "trial_ends_at")}
+
+
+@app.get("/api/tenant/resolve")
+async def resolve_tenant(request: Request, tenant: str = ""):
+    origin = request.headers.get("origin", "")
+    host = (urlparse(origin).hostname if origin else request.headers.get("x-tenant-host") or request.headers.get("host", "")).split(":", 1)[0].strip().lower().rstrip(".")
+    slug = tenant.strip().lower()
+    if not slug:
+        if host.endswith(".kapaglobal.in"):
+            slug = host.split(".", 1)[0]
+        elif host not in {"kapaglobal.in", "www.kapaglobal.in", "localhost", "127.0.0.1"}:
+            found = await db.saas_tenants.find_one({"custom_domain": host})
+            slug = str(found.get("slug", "")) if found else ""
+    tenant_doc = await db.saas_tenants.find_one({"slug": slug}) if slug and slug != "www" else None
+    if not tenant_doc:
+        return {"tenant_id": "kapaglobal", "slug": "kapaglobal", "brand_name": "KapaGlobal", "status": "main_platform", "service_status": "active"}
+    status = "ready" if tenant_doc.get("approval_status") == "approved" and tenant_doc.get("service_status") == "active" else "awaiting_approval" if tenant_doc.get("approval_status") == "pending" else "rejected" if tenant_doc.get("approval_status") == "rejected" else "suspended"
+    message = "Academy Under Verification — Awaiting Super Admin Approval" if status == "awaiting_approval" else "Subscription Paused — Contact Administrator" if status == "suspended" else "This academy is not available. Contact support." if status == "rejected" else ""
+    return {**_tenant_public(tenant_doc), "status": status, "message": message}
+
+
+@app.post("/api/saas/tenants")
+@app.post("/api/partner/tenants")
+async def create_saas_tenant(body: TenantCreateIn, user: dict = Depends(_require_user)):
+    if body.plan_tier not in {"Free Trial", "Growth ₹999/mo", "White-Label Pro ₹2999/mo"}:
+        raise HTTPException(422, "unsupported SaaS plan")
+    slug = body.slug.lower().strip("-")
+    if slug in {"www", "admin", "api", "partner", "saas", "kapaglobal"}:
+        raise HTTPException(422, "that subdomain is reserved")
+    custom_domain = body.custom_domain.strip().lower().rstrip(".")
+    if custom_domain and ("/" in custom_domain or ":" in custom_domain or " " in custom_domain):
+        raise HTTPException(422, "enter a hostname only, without protocol or path")
+    if await db.saas_tenants.find_one({"$or": [{"slug": slug}, {"custom_domain": custom_domain}]} if custom_domain else {"slug": slug}):
+        raise HTTPException(409, "subdomain or custom domain is already registered")
+    now = datetime.now(timezone.utc)
+    tenant = {"tenant_id": f"tenant_{uuid.uuid4().hex[:12]}", "slug": slug, "custom_domain": custom_domain,
+        "owner_user_id": str(user["id"]), "owner_name": body.owner_name, "owner_email": str(user.get("email", "")).lower(), "owner_phone": body.owner_phone,
+        "brand_name": body.brand_name, "logo_url": body.logo_url, "primary_color": body.primary_color, "secondary_color": body.secondary_color,
+        "footer_text": body.footer_text, "plan_tier": body.plan_tier, "approval_status": "pending", "domain_status": "pending_dns" if custom_domain else "not_configured",
+        "service_status": "active", "trial_ends_at": now + timedelta(days=14) if body.plan_tier == "Free Trial" else None,
+        "max_students": 100 if body.plan_tier == "Free Trial" else 1000 if body.plan_tier == "Growth ₹999/mo" else 100000,
+        "max_tests": 10 if body.plan_tier == "Free Trial" else 100 if body.plan_tier == "Growth ₹999/mo" else 10000,
+        "total_students_count": 0, "total_tests_count": 0, "total_reels_count": 0, "total_revenue_inr": 0.0, "created_at": now}
+    await db.saas_tenants.insert_one(tenant)
+    return jsonable_encoder({**_tenant_public(tenant), "dns_instructions": {"type": "CNAME", "name": custom_domain.split(".")[0] if custom_domain else slug, "value": "cname.vercel-dns.com", "ttl": "Auto"}})
+
+
+@app.get("/api/admin/tenants")
+async def admin_list_tenants(admin: dict = Depends(_require_super_admin)):
+    tenants = await db.saas_tenants.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    for tenant in tenants:
+        tid = tenant["tenant_id"]
+        tenant["total_students_count"] = await db.users.count_documents({"tenant_id": tid, "role": {"$ne": "admin"}})
+        tenant["total_tests_count"] = await db.tests.count_documents({"tenant_id": tid})
+        tenant["total_reels_count"] = await db.exam_reels.count_documents({"tenant_id": tid})
+        tenant["student_preview"] = await db.users.find({"tenant_id": tid}, {"_id": 0, "password_hash": 0}).to_list(500)
+        tenant["tests_preview"] = await db.tests.find({"tenant_id": tid}, {"_id": 0}).to_list(500)
+        tenant["reels_preview"] = await db.exam_reels.find({"tenant_id": tid}, {"_id": 0}).to_list(500)
+        tenant["activity_logs"] = await db.user_activities.find({"tenant_id": tid}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return tenants
+
+
+@app.put("/api/admin/tenants/{tenant_id}")
+async def admin_update_tenant(tenant_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    allowed = {"approval_status", "service_status", "plan_tier", "max_students", "max_tests", "brand_name", "logo_url", "primary_color", "secondary_color", "footer_text"}
+    updates = {key: value for key, value in body.items() if key in allowed}
+    if updates.get("approval_status") not in {None, "pending", "approved", "rejected"} or updates.get("service_status") not in {None, "active", "suspended"}:
+        raise HTTPException(422, "invalid tenant status")
+    result = await db.saas_tenants.update_one({"tenant_id": tenant_id}, {"$set": {**updates, "updated_at": datetime.now(timezone.utc)}})
+    if not result.matched_count: raise HTTPException(404, "tenant not found")
+    return jsonable_encoder(await db.saas_tenants.find_one({"tenant_id": tenant_id}, {"_id": 0}))
+
+
+@app.post("/api/admin/tenants/{tenant_id}/verify-domain")
+async def admin_verify_tenant_domain(tenant_id: str, admin: dict = Depends(_require_super_admin)):
+    tenant = await db.saas_tenants.find_one({"tenant_id": tenant_id})
+    if not tenant: raise HTTPException(404, "tenant not found")
+    domain = str(tenant.get("custom_domain", "")).lower().strip()
+    if not domain: raise HTTPException(422, "tenant has no custom domain configured")
+    cname_values: list[str] = []; a_values: list[str] = []
+    async with httpx.AsyncClient(timeout=10) as client:
+        for record_type, bucket in (("CNAME", cname_values), ("A", a_values)):
+            response = await client.get("https://cloudflare-dns.com/dns-query", params={"name": domain, "type": record_type}, headers={"accept": "application/dns-json"})
+            if response.status_code == 200:
+                for answer in response.json().get("Answer", []): bucket.append(str(answer.get("data", "")).rstrip("."))
+    verified = "cname.vercel-dns.com" in [value.lower() for value in cname_values] or "76.76.21.21" in a_values
+    vercel_result = "not_configured"
+    if os.getenv("VERCEL_TOKEN") and os.getenv("VERCEL_PROJECT_ID"):
+        async with httpx.AsyncClient(timeout=12, headers={"Authorization": f"Bearer {os.getenv('VERCEL_TOKEN')}"}) as client:
+            response = await client.post(f"https://api.vercel.com/v10/projects/{quote(os.getenv('VERCEL_PROJECT_ID', ''))}/domains", json={"name": domain})
+            vercel_result = "registered" if response.status_code in {200, 201, 409} else f"error_{response.status_code}"
+    status = "verified_live" if verified and tenant.get("approval_status") == "approved" else "pending_dns"
+    await db.saas_tenants.update_one({"tenant_id": tenant_id}, {"$set": {"domain_status": status, "dns_checked_at": datetime.now(timezone.utc), "dns_cname_records": cname_values, "dns_a_records": a_values, "vercel_domain_status": vercel_result}})
+    return {"verified": verified, "domain_status": status, "cname_records": cname_values, "a_records": a_values, "expected": {"type": "CNAME", "name": domain.split(".")[0], "value": "cname.vercel-dns.com", "ttl": "Auto"}, "vercel_domain_status": vercel_result}
+
+
+@app.post("/api/admin/tenants/{tenant_id}/push-master-pyq")
+async def admin_push_master_pyq(tenant_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    tenant = await db.saas_tenants.find_one({"tenant_id": tenant_id})
+    if not tenant: raise HTTPException(404, "tenant not found")
+    question_ids = body.get("question_ids", [])
+    if not isinstance(question_ids, list): raise HTTPException(422, "question_ids must be a list")
+    result = await db.questions.update_many({"id": {"$in": question_ids}, "tenant_id": {"$exists": False}}, {"$addToSet": {"shared_tenant_ids": tenant_id}})
+    await db.saas_tenants.update_one({"tenant_id": tenant_id}, {"$set": {"last_master_pyq_push_at": datetime.now(timezone.utc)}, "$inc": {"master_pyq_questions_pushed": result.modified_count}})
+    return {"ok": True, "pushed_questions": result.modified_count}
+
+
 @app.put("/api/admin/site-settings")
 async def update_public_site_settings(
     body: PublicSiteSettingsUpdate,
@@ -1524,6 +1653,10 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
+    if "section_guides" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for section guide editing")
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         return _public_site_settings_response(doc, await _apk_download_count())
@@ -1733,7 +1866,7 @@ def _youtube_id(url: str) -> str:
 
 async def _youtube_import(source: str, category: str, exam_tags: list[str], teacher_name: str,
                           teacher_brand: str, teacher_channel_url: str, summary: str,
-                          status: str, teacher_id: str = "") -> dict[str, Any]:
+                          status: str, teacher_id: str = "", tenant_id: str = "") -> dict[str, Any]:
     source = source.strip()
     if not source:
         raise HTTPException(422, "Paste a YouTube video, channel, handle, or playlist URL/ID")
@@ -1836,6 +1969,7 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
             "likes_count": 0, "liked_by": [], "comments": [], "shares_count": 0,
             "status": status, "created_at": datetime.now(timezone.utc),
         }
+        if tenant_id: record["tenant_id"] = tenant_id
         await db.exam_reels.insert_one(record)
         await _maybe_generate_reel_quiz(record)
         created += 1
@@ -1858,9 +1992,11 @@ async def _seed_reels():
 
 
 @app.get("/api/reels")
-async def get_reels(category: str | None = None, exam: str | None = None, user: dict | None = Depends(_current_user_optional)):
+async def get_reels(request: Request, category: str | None = None, exam: str | None = None, user: dict | None = Depends(_current_user_optional)):
     await _seed_reels()
     query: dict = {"status": "approved"}
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    if scope: query = {"$and": [query, scope]}
     if category and category != "All": query["category"] = category
     reels = await db.exam_reels.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
     targets = []
@@ -1870,6 +2006,12 @@ async def get_reels(category: str | None = None, exam: str | None = None, user: 
     if exam: targets.append(exam)
     reels.sort(key=lambda r: -sum(1 for tag in r.get("exam_tags", []) if tag.lower() in [x.lower() for x in targets]))
     return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store"})
+
+
+async def _get_reel_in_request_scope(reel_id: str, request: Request) -> dict | None:
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    query = {"id": reel_id} if not scope else {"$and": [{"id": reel_id}, scope]}
+    return await db.exam_reels.find_one(query)
 
 
 REEL_EVENT_TYPES = {"impression", "watch_3s", "watch_complete", "like", "save", "share", "comment", "quiz_started", "channel_click", "source_click"}
@@ -1898,7 +2040,7 @@ async def track_reel_event(reel_id: str, body: ReelTelemetryIn, request: Request
     event_type = body.event_type.strip().lower()
     if event_type not in REEL_EVENT_TYPES:
         raise HTTPException(422, "unsupported reel event_type")
-    reel = await db.exam_reels.find_one({"id": reel_id}, {"_id": 0})
+    reel = await _get_reel_in_request_scope(reel_id, request)
     if not reel:
         raise HTTPException(404, "reel not found")
     now = datetime.now(timezone.utc)
@@ -2035,9 +2177,14 @@ async def _generate_reel_quiz(reel: dict, question_count: int | None = None, dur
             question_text=item["question_en"], question_en=item["question_en"], question_hi=item["question_hi"],
             options=item["options_en"], options_en=item["options_en"], options_hi=item["options_hi"], answer_key=item["answer_key"],
             explanation=item["explanation_en"], heavy_explanation=item["explanation_en"], difficulty=item["difficulty"], created_by="reel-quiz-engine"))
-    await db.questions.insert_many([question.model_dump() for question in question_models])
+    question_records = [question.model_dump() for question in question_models]
+    if reel.get("tenant_id"):
+        for item in question_records: item["tenant_id"] = reel["tenant_id"]
+    await db.questions.insert_many(question_records)
     test = TestSeries(title=f"{reel.get('title', 'Reel')} · Quick CBT Quiz", description="Bilingual practice quiz generated for this reel.", subject=str(reel.get("category") or "Mixed"), subjects=[str(reel.get("category") or "Mixed")], kind="full", exam_category=str(reel.get("category") or "Reel Quiz"), difficulty="medium", duration_mins=duration, marks_per_q=float(config.get("marks_correct", 2)), negative=float(config.get("marks_wrong", 0.5)), marks_correct=float(config.get("marks_correct", 2)), marks_wrong=float(config.get("marks_wrong", 0.5)), question_ids=[question.id for question in question_models], source_url=str(reel.get("video_url", "")), content_provenance="ai_generated", cbt_enabled=True, enforce_fullscreen=True)
-    await db.tests.insert_one(test.model_dump())
+    test_record = test.model_dump()
+    if reel.get("tenant_id"): test_record["tenant_id"] = reel["tenant_id"]
+    await db.tests.insert_one(test_record)
     updated = {"quiz_questions": questions, "linked_cbt_test_id": test.id, "quiz_verification_status": "ai_draft", "quiz_duration_minutes": duration, "quiz_question_count": len(questions), "quiz_generated_at": datetime.now(timezone.utc)}
     await db.exam_reels.update_one({"id": reel["id"]}, {"$set": updated})
     return {**reel, **updated}
@@ -2115,8 +2262,8 @@ async def admin_partner_payout(partner_id: str, admin: dict = Depends(_require_s
 
 
 @app.post("/api/reels/{reel_id}/like")
-async def reel_like(reel_id: str, user: dict = Depends(_require_user)):
-    reel = await db.exam_reels.find_one({"id": reel_id})
+async def reel_like(reel_id: str, request: Request, user: dict = Depends(_require_user)):
+    reel = await _get_reel_in_request_scope(reel_id, request)
     if not reel: raise HTTPException(404, "reel not found")
     liked = user["id"] in reel.get("liked_by", [])
     update = {"$inc": {"likes_count": -1 if liked else 1}}
@@ -2126,7 +2273,8 @@ async def reel_like(reel_id: str, user: dict = Depends(_require_user)):
 
 
 @app.post("/api/reels/{reel_id}/comment")
-async def reel_comment(reel_id: str, body: ReelCommentIn, user: dict = Depends(_require_user)):
+async def reel_comment(reel_id: str, body: ReelCommentIn, request: Request, user: dict = Depends(_require_user)):
+    if not await _get_reel_in_request_scope(reel_id, request): raise HTTPException(404, "reel not found")
     comment = {"user_name": user.get("name", "Aspirant"), "text": body.text.strip(), "created_at": datetime.now(timezone.utc)}
     await db.exam_reels.update_one({"id": reel_id}, {"$push": {"comments": comment}})
     return comment
@@ -2156,7 +2304,8 @@ async def reel_reply(reel_id: str, body: ReelReplyIn, user: dict = Depends(_requ
 
 
 @app.post("/api/reels/{reel_id}/share")
-async def reel_share(reel_id: str):
+async def reel_share(reel_id: str, request: Request):
+    if not await _get_reel_in_request_scope(reel_id, request): raise HTTPException(404, "reel not found")
     await db.exam_reels.update_one({"id": reel_id}, {"$inc": {"shares_count": 1}})
     reel = await db.exam_reels.find_one({"id": reel_id}, {"shares_count": 1})
     return {"shares_count": int(reel.get("shares_count", 0)) if reel else 0}
@@ -2178,8 +2327,8 @@ async def put_followed_teachers(body: dict, user: dict = Depends(_require_user))
 
 
 @app.post("/api/reels/{reel_id}/quiz")
-async def reel_quiz(reel_id: str, user: dict = Depends(_require_user)):
-    reel = await db.exam_reels.find_one({"id": reel_id})
+async def reel_quiz(reel_id: str, request: Request, user: dict = Depends(_require_user)):
+    reel = await _get_reel_in_request_scope(reel_id, request)
     if not reel:
         raise HTTPException(404, "reel not found")
     if reel.get("linked_cbt_test_id") and await db.tests.find_one({"id": reel["linked_cbt_test_id"]}):
@@ -2207,17 +2356,19 @@ async def reel_quiz(reel_id: str, user: dict = Depends(_require_user)):
 
 
 @app.post("/api/partner/reels")
-async def partner_create_reel(body: ReelIn, user: dict = Depends(_require_partner)):
+async def partner_create_reel(body: ReelIn, request: Request, user: dict = Depends(_require_partner)):
     teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
     status = "approved" if teacher.get("trusted_partner") else "pending"
     reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_id": user.get("partner_id",""), "teacher_name": teacher.get("teacher_name", body.teacher_name), "teacher_brand": teacher.get("brand_name", body.teacher_brand), "teacher_logo_url": teacher.get("logo_url",""), "teacher_channel_url": teacher.get("channel_url", body.teacher_channel_url), "likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":status,"created_at":datetime.now(timezone.utc)}
+    tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    if tenant_id: reel["tenant_id"] = tenant_id
     await db.exam_reels.insert_one(reel)
     reel = await _maybe_generate_reel_quiz(reel)
     return reel
 
 
 @app.post("/api/partner/reels/import-youtube")
-async def partner_import_youtube_reels(body: YouTubeReelImportIn, user: dict = Depends(_require_partner)):
+async def partner_import_youtube_reels(body: YouTubeReelImportIn, request: Request, user: dict = Depends(_require_partner)):
     teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
     status = "approved" if teacher.get("trusted_partner") else "pending"
     return await _youtube_import(
@@ -2226,6 +2377,7 @@ async def partner_import_youtube_reels(body: YouTubeReelImportIn, user: dict = D
         str(teacher.get("brand_name") or body.teacher_brand),
         str(teacher.get("channel_url") or body.teacher_channel_url),
         body.summary, status, str(user.get("partner_id", "")),
+        await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host")),
     )
 
 

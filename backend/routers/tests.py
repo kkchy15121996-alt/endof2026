@@ -3,12 +3,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from lib.access import active_course_ids
 from lib.auth import add_xp, current_user, require_user, touch_activity
 from lib.activity import record_activity
 from lib.db import db
+from lib.tenant import content_scope
 from lib.i18n import translate_docs
 from models.content import (
     Question,
@@ -68,8 +69,11 @@ def _out(doc: dict) -> TestSeriesOut:
 
 
 @router.get("", response_model=list[TestSeriesOut])
-async def list_tests(user: dict | None = Depends(current_user)):
-    docs = await db.tests.find({"owner_id": None, "kind": {"$ne": "daily_quiz"}}).sort("created_at", -1).to_list(100)
+async def list_tests(request: Request, user: dict | None = Depends(current_user)):
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    query = {"owner_id": None, "kind": {"$ne": "daily_quiz"}}
+    if scope: query = {"$and": [query, scope]}
+    docs = await db.tests.find(query).sort("created_at", -1).to_list(100)
     owned = await active_course_ids(user)
     out = [_out(d) for d in docs]
     for t in out:
@@ -171,8 +175,10 @@ async def get_attempt_analysis(test_id: str, attempt_id: str, user: dict = Depen
 
 
 @router.get("/{test_id}", response_model=TestDetail)
-async def get_test(test_id: str, lang: str | None = None, user: dict | None = Depends(current_user)):
-    doc = await db.tests.find_one({"id": test_id})
+async def get_test(test_id: str, request: Request, lang: str | None = None, user: dict | None = Depends(current_user)):
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    query = {"id": test_id, **scope} if not scope else {"$and": [{"id": test_id}, scope]}
+    doc = await db.tests.find_one(query)
     if not doc:
         raise HTTPException(status_code=404, detail="test not found")
     await _require_unlocked(doc, user)
@@ -184,8 +190,10 @@ async def get_test(test_id: str, lang: str | None = None, user: dict | None = De
 
 
 @router.post("/{test_id}/submit", response_model=TestResult)
-async def submit_test(test_id: str, input: TestSubmit, user: dict = Depends(require_user)):
-    test = await db.tests.find_one({"id": test_id})
+async def submit_test(test_id: str, input: TestSubmit, request: Request, user: dict = Depends(require_user)):
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    query = {"id": test_id} if not scope else {"$and": [{"id": test_id}, scope]}
+    test = await db.tests.find_one(query)
     if not test:
         raise HTTPException(status_code=404, detail="test not found")
     await _require_unlocked(test, user)

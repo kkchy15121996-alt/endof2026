@@ -48,7 +48,12 @@ export function setStoredAuthToken(token: string | null): void {
 
 export async function getAuthHeaders(): Promise<Record<string, string>> {
   const token = (await getAuthToken?.()) || getStoredAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  if (typeof window !== "undefined") {
+    const previewTenant = new URLSearchParams(window.location.search).get("tenant");
+    headers["X-Tenant-Host"] = previewTenant ? `${previewTenant}.kapaglobal.in` : window.location.host;
+  }
+  return headers;
 }
 
 async function request<T>(method: string, path: string, body?: JsonBody): Promise<T> {

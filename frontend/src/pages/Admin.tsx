@@ -23,6 +23,8 @@ import { PaymentSettingsPanel } from "@/components/admin/PaymentSettings";
 import { ShippingSettingsPanel } from "@/components/admin/ShippingSettings";
 import YoutubeReelImporter from "@/components/YoutubeReelImporter";
 import AdminReelsAnalytics from "@/components/AdminReelsAnalytics";
+import SaasTenantAdmin from "@/components/SaasTenantAdmin";
+import SectionGuideDock from "@/components/SectionGuideDock";
 import { OrdersAdmin } from "@/components/admin/OrdersAdmin";
 import { BusinessAnalytics, Customer360, GstInvoiceStudio, StaffRolesManager } from "@/components/admin/EnterpriseAdmin";
 import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
@@ -1488,8 +1490,9 @@ export default function Admin() {
     { id: "news", title: "News, Alerts & Reels", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Official Exam Eligibility Rules", "exam-notifications"], ["reels", "Reels & Partner Teachers", "tests"], ["official-alerts", "Official 5-Min Auto-Sync Alerts", "tests"]] },
     { id: "branding", title: "Branding, Fonts & App Sync", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
     { id: "users", title: "Users & Cohort Scale", items: [["overview", "Overview", "overview"], ["radar", "Live World & India Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business, Revenue & Exam Analytics", "analytics"], ["roles", "Role-Based Access & Staff Managers", "roles"], ["auth-keys", "Auth, OTP & Messaging Keys", "keys"], ["payments", "Payment Gateway Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["orders", "Orders & Invoices", "orders"], ["shipping", "Shipping & Delivery", "shipping"], ["courses", "Courses", "courses"], ["store", "Store", "store"], ["account", "Admin Password", "account"]] },
+    { id: "saas", title: "SaaS Tenant Control", items: [["saas-tenants", "SaaS Clients, Domains & Approvals", "saas"]] },
   ];
-  const canView = (module: string) => me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
+  const canView = (module: string) => module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
   return (
     <div className="space-y-6" data-testid="admin-page">
       <div>
@@ -1532,6 +1535,7 @@ export default function Admin() {
         <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
         <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><TestEngineStudio /><ExamEngineRulesEditor /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
         <TabsContent value="reels" className="mt-6"><ReelsPartnerAdmin /><AdminReelsAnalytics /><YoutubeReelImporter endpoint="/admin/reels/import-youtube" adminMode onImported={()=>window.location.reload()} /></TabsContent>
+        <TabsContent value="saas-tenants" className="mt-6"><SaasTenantAdmin /></TabsContent>
         <TabsContent value="official-alerts" className="mt-6"><OfficialAlertsAdmin /></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}
@@ -1552,6 +1556,7 @@ export default function Admin() {
             <ChangePasswordForm />
           </div>
         </TabsContent>
+        <SectionGuideDock sectionKey={activeSection} editable={me.email.toLowerCase()==="kkchy15121996@gmail.com"}/>
           </div>
         </div>
       </Tabs>

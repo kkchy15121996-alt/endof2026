@@ -135,11 +135,13 @@ function BrandSpotlightText({ text, color, glow, effect, testid }: {
 export function Logo({ light = false, preview }: { light?: boolean; preview?: Pick<SiteSettings, "brand_name" | "brand_tag" | "logo_url" | "brand_header_config"> }) {
   const { data: site } = useSite();
   const { data: publicSettings } = usePublicSiteSettings();
+  const { data: tenant } = useQuery({ queryKey: ["tenant-resolve", window.location.host, new URLSearchParams(window.location.search).get("tenant")], queryFn: () => apiGet<{status:string;brand_name?:string;logo_url?:string;primary_color?:string}>(`/tenant/resolve${new URLSearchParams(window.location.search).get("tenant")?`?tenant=${encodeURIComponent(new URLSearchParams(window.location.search).get("tenant")!)}`:""}`), staleTime: 60_000 });
   const settings = preview ?? site;
   const header = settings?.brand_header_config;
-  const name = publicSettings?.brand_name?.trim() || header?.title_text.trim() || settings?.brand_name || "KapaGlobal";
+  const tenantReady = tenant?.status === "ready";
+  const name = (tenantReady && tenant.brand_name) || publicSettings?.brand_name?.trim() || header?.title_text.trim() || settings?.brand_name || "KapaGlobal";
   const tagline = publicSettings?.tagline?.trim() || header?.punchline_text.trim() || settings?.brand_tag || "";
-  const image = publicSettings?.logo_url?.trim() || header?.logo_image_url.trim() || settings?.logo_url || "";
+  const image = (tenantReady && tenant.logo_url) || publicSettings?.logo_url?.trim() || header?.logo_image_url.trim() || settings?.logo_url || "";
   const monogram = header?.monogram.trim() || name.slice(0, 1).toUpperCase();
   const animation = header?.animation_style || "rotating-cube";
   const gradient1 = header?.logo_gradient_1 || "#0EA5E9";
@@ -523,6 +525,7 @@ export function SiteHeader() {
 export function SiteFooter() {
   const { data: site } = useSite();
   const { data: publicSettings } = usePublicSiteSettings();
+  const { data: tenant } = useQuery({ queryKey: ["tenant-resolve", window.location.host, new URLSearchParams(window.location.search).get("tenant")], queryFn: () => { const preview=new URLSearchParams(window.location.search).get("tenant");return apiGet<{status:string;brand_name?:string;logo_url?:string;footer_text?:string}>(`/tenant/resolve${preview?`?tenant=${encodeURIComponent(preview)}`:""}`) }, staleTime: 60_000 });
   const footer = site?.footer_config;
   const footerRef = useRef<HTMLElement>(null);
   const [spot, setSpot] = useState({ x: 50, y: 50 });
@@ -534,9 +537,10 @@ export function SiteFooter() {
   if (!footer) return null;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
-  const brandTitle = publicSettings?.brand_name?.trim() || footer.brand_title;
-  const subtitle = publicSettings?.tagline?.trim() || footer.subtitle;
-  const logoUrl = publicSettings?.logo_url?.trim() || footer.logo_url;
+  const tenantReady = tenant?.status === "ready";
+  const brandTitle = (tenantReady && tenant.brand_name) || publicSettings?.brand_name?.trim() || footer.brand_title;
+  const subtitle = (tenantReady && tenant.footer_text) || publicSettings?.tagline?.trim() || footer.subtitle;
+  const logoUrl = (tenantReady && tenant.logo_url) || publicSettings?.logo_url?.trim() || footer.logo_url;
   const supportEmail = publicSettings?.support_email?.trim() || footer.support_email;
   return (
     <footer ref={footerRef} onMouseMove={onMove} className="relative isolate overflow-hidden border-t border-white/10 pt-14" style={{ background: footer.background_color, color: footer.text_color }} data-testid="site-footer">

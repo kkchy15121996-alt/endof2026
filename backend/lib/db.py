@@ -104,6 +104,12 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("user_id", ASCENDING), ("timestamp", DESCENDING)], name="user_recent"),
     ],
     "user_activity_profiles": [IndexModel([("user_id", ASCENDING)], name="user_profile", unique=True)],
+    "saas_tenants": [
+        IndexModel([("tenant_id", ASCENDING)], name="tenant_id", unique=True),
+        IndexModel([("slug", ASCENDING)], name="tenant_slug", unique=True),
+        IndexModel([("custom_domain", ASCENDING)], name="tenant_domain", sparse=True),
+        IndexModel([("approval_status", ASCENDING), ("created_at", DESCENDING)], name="tenant_approval_queue"),
+    ],
 }
 
 

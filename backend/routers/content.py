@@ -2,12 +2,13 @@
 
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from lib.auth import add_xp, current_user, require_user, touch_activity, utcnow
 from lib.activity import record_activity
 from lib.dates import today_iso
 from lib.db import db
+from lib.tenant import content_scope
 from lib.i18n import translate_docs
 from models.content import CurrentAffairDetail, CurrentAffairOut, QuestionPublic, SectionCount
 
@@ -19,6 +20,7 @@ Q_FIELDS = ["question_text", "options", "topic"]
 
 @router.get("", response_model=list[CurrentAffairOut])
 async def list_affairs(
+    request: Request,
     priority: str | None = None, section: str | None = None, gs: str | None = None,
     days: int | None = None, q: str | None = None, lang: str | None = None, limit: int = 60,
     user: dict | None = Depends(current_user),
@@ -34,6 +36,8 @@ async def list_affairs(
         query["date"] = {"$gte": (date.fromisoformat(today_iso()) - timedelta(days=days)).isoformat()}
     if q:
         query["$or"] = [{"title": {"$regex": q, "$options": "i"}}, {"summary": {"$regex": q, "$options": "i"}}]
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    if scope: query = {"$and": [query, scope]}
     docs = await db.current_affairs.find(query, {"_id": 0}).sort("date", -1).to_list(limit)
     read_ids: set[str] = set()
     if user:
@@ -49,8 +53,10 @@ async def sections():
 
 
 @router.get("/{ca_id}", response_model=CurrentAffairDetail)
-async def get_affair(ca_id: str, lang: str | None = None, user: dict | None = Depends(current_user)):
-    doc = await db.current_affairs.find_one({"id": ca_id}, {"_id": 0})
+async def get_affair(ca_id: str, request: Request, lang: str | None = None, user: dict | None = Depends(current_user)):
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    query = {"id": ca_id} if not scope else {"$and": [{"id": ca_id}, scope]}
+    doc = await db.current_affairs.find_one(query, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="current affair not found")
     read = False
