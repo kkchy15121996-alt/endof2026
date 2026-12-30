@@ -6,13 +6,12 @@ import { toast } from "sonner";
 import { apiGet, ApiError, apiPost } from "@/lib/api";
 import { beginSession } from "@/lib/session";
 import type { AuthResponse } from "@/lib/types";
+import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 
-type AuthStage = { style: "minimal_gradient" | "exam_stats" | "custom_image"; background_image_url: string; default_tab: "login" | "signup" };
-type PublicSettings = { brand_name?: string; logo_url?: string; auth_stage?: Partial<AuthStage> };
+type PublicSettings = { brand_name?: string; logo_url?: string; auth_stage?: Partial<AuthStageSettings> };
 type Mode = "login" | "signup";
 type Method = "phone" | "email" | "password";
 type OtpChannel = "sms" | "whatsapp" | "email";
-const DEFAULT_STAGE: AuthStage = { style: "minimal_gradient", background_image_url: "", default_tab: "login" };
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -28,7 +27,13 @@ function GoogleMark() { return <svg aria-hidden="true" viewBox="0 0 48 48" class
 export default function Login() {
   const navigate = useNavigate();
   const { data: settings } = useQuery({ queryKey: ["public-auth-settings"], queryFn: () => apiGet<PublicSettings>(`/site-settings?t=${Date.now()}`), retry: false });
-  const stage: AuthStage = { ...DEFAULT_STAGE, ...(settings?.auth_stage || {}) };
+  const stage: AuthStageSettings = {
+    ...DEFAULT_AUTH_STAGE,
+    ...(settings?.auth_stage || {}),
+    side_highlights: settings?.auth_stage?.side_highlights?.length === 4
+      ? settings.auth_stage.side_highlights
+      : DEFAULT_AUTH_STAGE.side_highlights,
+  };
   const [mode, setMode] = useState<Mode>("login");
   const [method, setMethod] = useState<Method>("phone");
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("whatsapp");
@@ -61,8 +66,41 @@ export default function Login() {
   const inputClass = "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:ring-4 focus:ring-sky-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-sky-900/40";
   const labelClass = "mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400";
   const sendTargetOtp = () => { if (!target.trim()) return toast.error(method === "email" ? "Enter your email address" : "Enter your mobile number"); if (method === "phone" && target.replace(/\D/g, "").length < 10) return toast.error("Enter a valid 10-digit mobile number"); if (mode === "signup" && !name.trim()) return toast.error("Enter your name to create your account"); sendOtp.mutate(); };
+  const leftIcons = [Check, LockKeyhole] as const;
+  const rightIcons = [MessageCircle, Smartphone] as const;
   return <div className="relative flex h-[100dvh] min-h-[100dvh] items-center justify-center overflow-hidden p-4 text-slate-900 dark:text-white" style={background}>
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true"><div className="absolute left-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-sky-300/20 blur-3xl dark:bg-sky-500/10"/><div className="absolute right-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-indigo-300/20 blur-3xl dark:bg-indigo-500/10"/></div>
     {stage.style === "exam_stats" && <div className="absolute left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/70 bg-white/55 px-3 py-1.5 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur-xl sm:top-6 sm:text-xs"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500"/>Live exam prep · Daily tests · Progress insights</div>}
+    {stage.show_side_motto_cards && <>
+      <aside aria-label="Platform motto and purpose" className="absolute left-[calc(50%-31rem)] top-1/2 z-0 hidden w-72 -translate-y-1/2 flex-col gap-3 lg:flex">
+        <div className="rounded-[1.65rem] border border-white/60 bg-white/40 p-5 shadow-[0_24px_80px_-48px_rgba(15,23,42,.55)] backdrop-blur-2xl dark:border-white/10 dark:bg-slate-900/40">
+          <span className="inline-flex rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-1 text-[9px] font-black tracking-[.13em] text-sky-800 dark:border-sky-300/15 dark:bg-sky-400/10 dark:text-sky-200">{stage.motto_badge}</span>
+          <h2 className="mt-4 whitespace-pre-line font-heading text-[1.7rem] font-black leading-[1.08] tracking-tight text-slate-900 dark:text-white">{stage.motto_headline}</h2>
+          <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{stage.motto_subtext}</p>
+        </div>
+        {stage.side_highlights.slice(0, 2).map((item, index) => {
+          const Icon = leftIcons[index];
+          return <div key={`left-${item.title}`} className="flex items-start gap-3 rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/45">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sky-100/80 text-sky-700 dark:bg-sky-400/10 dark:text-sky-200"><Icon className="size-4"/></span>
+            <span><span className="block text-xs font-bold leading-snug text-slate-800 dark:text-slate-100">{item.title}</span><span className="mt-1 block text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">{item.subtitle}</span></span>
+          </div>;
+        })}
+      </aside>
+      <aside aria-label="Live trust and learning ecosystem" className="absolute right-[calc(50%-31rem)] top-1/2 z-0 hidden w-72 -translate-y-1/2 flex-col gap-3 lg:flex">
+        <div className="rounded-[1.65rem] border border-white/60 bg-white/40 p-5 shadow-[0_24px_80px_-48px_rgba(15,23,42,.55)] backdrop-blur-2xl dark:border-white/10 dark:bg-slate-900/40">
+          <span className="text-[9px] font-black tracking-[.16em] text-indigo-700 dark:text-indigo-300">BUILT FOR THE LONG GAME</span>
+          <h2 className="mt-3 font-heading text-xl font-black leading-tight tracking-tight text-slate-900 dark:text-white">A smarter rhythm for every exam day.</h2>
+          <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">Stay connected to your community and keep revision moving, one day at a time.</p>
+        </div>
+        {stage.side_highlights.slice(2, 4).map((item, index) => {
+          const Icon = rightIcons[index];
+          return <div key={`right-${item.title}`} className="flex items-start gap-3 rounded-2xl border border-white/60 bg-white/45 p-3.5 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/45">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-indigo-100/80 text-indigo-700 dark:bg-indigo-400/10 dark:text-indigo-200"><Icon className="size-4"/></span>
+            <span><span className="block text-xs font-bold leading-snug text-slate-800 dark:text-slate-100">{item.title}</span><span className="mt-1 block text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">{item.subtitle}</span></span>
+          </div>;
+        })}
+      </aside>
+    </>}
     <section className="relative z-10 w-full max-w-[400px] rounded-2xl border border-slate-200/80 bg-white/95 p-5 shadow-2xl backdrop-blur-xl dark:border-slate-700/80 dark:bg-slate-900/95 sm:p-6" aria-label="KapaGlobal account access">
       <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="truncate font-heading text-lg font-black tracking-tight text-slate-900 dark:text-white">Welcome to {settings?.brand_name || "KapaGlobal"}</h1><p className="text-xs text-slate-500 dark:text-slate-400">Your learning journey, all in one place</p></div><Link to="/" aria-label="Back to home" className="rounded-full px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">Home</Link></header>
 

@@ -31,6 +31,7 @@ import { OrdersAdmin } from "@/components/admin/OrdersAdmin";
 import { BusinessAnalytics, Customer360, GstInvoiceStudio, StaffRolesManager } from "@/components/admin/EnterpriseAdmin";
 import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
 import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
+import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1218,12 +1219,22 @@ function ThemeStudio() {
 
 function LoginSliderStudio() {
   const qc = useQueryClient();
+  const { data: me } = useMe();
   const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
-  const { data: publicSettings } = useQuery({ queryKey: ["auth-stage-settings"], queryFn: () => apiGet<{ auth_stage?: { style?: string; background_image_url?: string; default_tab?: string } }>("/site-settings") });
+  const { data: publicSettings } = useQuery({ queryKey: ["auth-stage-settings"], queryFn: () => apiGet<{ auth_stage?: Partial<AuthStageSettings> }>("/site-settings") });
   const [draft, setDraft] = useState<SiteSettings | null>(null);
-  const [authStage, setAuthStage] = useState({ style: "minimal_gradient", background_image_url: "", default_tab: "login" });
+  const [authStage, setAuthStage] = useState<AuthStageSettings>(() => ({ ...DEFAULT_AUTH_STAGE, side_highlights: DEFAULT_AUTH_STAGE.side_highlights.map(item => ({ ...item })) }));
+  const isSuperAdmin = me?.email?.trim().toLowerCase() === "kkchy15121996@gmail.com";
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
-  useEffect(() => { if (publicSettings?.auth_stage) setAuthStage({ style: publicSettings.auth_stage.style || "minimal_gradient", background_image_url: publicSettings.auth_stage.background_image_url || "", default_tab: publicSettings.auth_stage.default_tab || "login" }); }, [publicSettings?.auth_stage]);
+  useEffect(() => {
+    if (!publicSettings?.auth_stage) return;
+    const savedHighlights = publicSettings.auth_stage.side_highlights;
+    setAuthStage({
+      ...DEFAULT_AUTH_STAGE,
+      ...publicSettings.auth_stage,
+      side_highlights: savedHighlights?.length === 4 ? savedHighlights.map(item => ({ ...item })) : DEFAULT_AUTH_STAGE.side_highlights.map(item => ({ ...item })),
+    });
+  }, [publicSettings?.auth_stage]);
   const save = useMutation({
     mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
     onSuccess: () => { toast.success("Login slider saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
@@ -1245,8 +1256,26 @@ function LoginSliderStudio() {
     <div className="space-y-5" data-testid="login-slider-studio">
       <div className={card + " space-y-3"}>
         <div><h3 className="font-heading text-xl">Centered Login Card · Outer Stage</h3><p className="mt-1 text-xs text-slate-500">Controls the background surrounding the compact login card and its initial tab.</p></div>
-        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">Stage style<select value={authStage.style} onChange={event=>setAuthStage({...authStage,style:event.target.value})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="minimal_gradient">Clean Minimal Gradient</option><option value="exam_stats">Subtle Exam Stats Pill</option><option value="custom_image">Custom Background Image / Banner URL</option></select></label><label className="text-xs font-bold">Default login tab<select value={authStage.default_tab} onChange={event=>setAuthStage({...authStage,default_tab:event.target.value})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="login">Login</option><option value="signup">Sign Up</option></select></label>{authStage.style==="custom_image"&&<label className="text-xs font-bold sm:col-span-2">Background image URL<Input value={authStage.background_image_url} onChange={event=>setAuthStage({...authStage,background_image_url:event.target.value})} placeholder="https://… or /uploads/banner.webp"/></label>}</div>
+        {isSuperAdmin && <>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">Stage style<select value={authStage.style} onChange={event=>setAuthStage({...authStage,style:event.target.value as AuthStageSettings["style"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="minimal_gradient">Clean Minimal Gradient</option><option value="exam_stats">Subtle Exam Stats Pill</option><option value="custom_image">Custom Background Image / Banner URL</option></select></label><label className="text-xs font-bold">Default login tab<select value={authStage.default_tab} onChange={event=>setAuthStage({...authStage,default_tab:event.target.value as AuthStageSettings["default_tab"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="login">Login</option><option value="signup">Sign Up</option></select></label>{authStage.style==="custom_image"&&<label className="text-xs font-bold sm:col-span-2">Background image URL<Input value={authStage.background_image_url} onChange={event=>setAuthStage({...authStage,background_image_url:event.target.value})} placeholder="https://… or /uploads/banner.webp"/></label>}</div>
+        <div className="space-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4">
+          <div><h4 className="font-heading text-base font-bold">Desktop Motto & Trust Cards</h4><p className="mt-1 text-xs text-slate-500">Shown on wide screens beside the centered login card; automatically hidden on mobile and tablet.</p></div>
+          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={authStage.show_side_motto_cards} onChange={event=>setAuthStage({...authStage,show_side_motto_cards:event.target.checked})}/> Show side motto cards</label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-bold">Motto badge<Input maxLength={80} value={authStage.motto_badge} onChange={event=>setAuthStage({...authStage,motto_badge:event.target.value})}/></label>
+            <label className="text-xs font-bold">Motto headline<Textarea maxLength={120} rows={2} value={authStage.motto_headline} onChange={event=>setAuthStage({...authStage,motto_headline:event.target.value})}/></label>
+            <label className="text-xs font-bold sm:col-span-2">Motto subtext<Textarea maxLength={220} rows={2} value={authStage.motto_subtext} onChange={event=>setAuthStage({...authStage,motto_subtext:event.target.value})}/></label>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {authStage.side_highlights.map((item,index)=><div key={index} className="space-y-2 rounded-xl border border-white bg-white/80 p-3">
+              <h5 className="text-xs font-black uppercase tracking-wide text-slate-500">{index < 2 ? `Left highlight ${index + 1}` : `Right highlight ${index - 1}`}</h5>
+              <label className="block text-xs font-semibold">Title<Input maxLength={90} value={item.title} onChange={event=>setAuthStage({...authStage,side_highlights:authStage.side_highlights.map((current,i)=>i===index?{...current,title:event.target.value}:current)})}/></label>
+              <label className="block text-xs font-semibold">Subtitle<Textarea maxLength={160} rows={2} value={item.subtitle} onChange={event=>setAuthStage({...authStage,side_highlights:authStage.side_highlights.map((current,i)=>i===index?{...current,subtitle:event.target.value}:current)})}/></label>
+            </div>)}
+          </div>
+        </div>
         <Button type="button" disabled={saveAuthStage.isPending} onClick={()=>saveAuthStage.mutate()}>{saveAuthStage.isPending?"Saving…":"Save Outer Stage"}</Button>
+        </>}
       </div>
       <div className={card + " space-y-3"}>
         <h3 className="font-heading text-xl">Slider Settings</h3>

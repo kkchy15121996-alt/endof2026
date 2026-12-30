@@ -518,13 +518,30 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "partner_revenue_share_pct": 60.0,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
     "section_guides": {},
-    "auth_stage": {"style": "minimal_gradient", "background_image_url": "", "default_tab": "login"},
+    "auth_stage": {
+        "style": "minimal_gradient",
+        "background_image_url": "",
+        "default_tab": "login",
+        "show_side_motto_cards": True,
+        "motto_badge": "INDIA'S EXAM COMMAND CENTER",
+        "motto_headline": "Your next rank\nstarts here.",
+        "motto_subtext": "A focused home for smarter practice, sharper revision, and your next big result.",
+        "side_highlights": [
+            {"title": "Exact NTA & TCS iON CBT Engine", "subtitle": "Practice in an exam-ready test flow."},
+            {"title": "AI Mistake Surgery & Rank Analytics", "subtitle": "Turn every wrong answer into a clear next step."},
+            {"title": "1,12,000+ Serious Aspirants", "subtitle": "A growing community working toward the same goal."},
+            {"title": "60-Sec Exam Reels + 5-Q Daily Quiz", "subtitle": "Quick revision loops that fit into every day."},
+        ],
+    },
 }
 
 
 def _public_site_settings_response(values: dict, download_count: int = 0) -> dict:
     out = dict(PUBLIC_SITE_SETTINGS_DEFAULTS)
     out.update({key: values[key] for key in PUBLIC_SITE_SETTINGS_DEFAULTS if key in values})
+    saved_auth_stage = values.get("auth_stage")
+    if isinstance(saved_auth_stage, dict):
+        out["auth_stage"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["auth_stage"], **saved_auth_stage}
     out["apk_download_count"] = download_count
     return out
 
@@ -1675,9 +1692,16 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for auth stage settings")
-        stage = updates["auth_stage"]
-        if not isinstance(stage, dict):
+        stage_updates = updates["auth_stage"]
+        if not isinstance(stage_updates, dict):
             raise HTTPException(status_code=422, detail="auth_stage must be an object")
+        current_settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "auth_stage": 1}) or {}
+        saved_stage = current_settings.get("auth_stage")
+        stage = {
+            **PUBLIC_SITE_SETTINGS_DEFAULTS["auth_stage"],
+            **(saved_stage if isinstance(saved_stage, dict) else {}),
+            **stage_updates,
+        }
         style = str(stage.get("style", "minimal_gradient"))
         default_tab = str(stage.get("default_tab", "login"))
         if style not in {"minimal_gradient", "exam_stats", "custom_image"}:
@@ -1687,7 +1711,38 @@ async def update_public_site_settings(
         image_url = str(stage.get("background_image_url", "")).strip()[:2000]
         if style == "custom_image" and image_url and not image_url.lower().startswith(("https://", "/")):
             raise HTTPException(status_code=422, detail="auth_stage background image must be an HTTPS or site-relative URL")
-        updates["auth_stage"] = {"style": style, "background_image_url": image_url, "default_tab": default_tab}
+        show_side_motto_cards = stage.get("show_side_motto_cards")
+        if not isinstance(show_side_motto_cards, bool):
+            raise HTTPException(status_code=422, detail="auth_stage.show_side_motto_cards must be a boolean")
+        text_limits = {"motto_badge": 80, "motto_headline": 120, "motto_subtext": 220}
+        normalized_text = {}
+        for key, limit in text_limits.items():
+            value = stage.get(key)
+            if not isinstance(value, str) or len(value.strip()) > limit:
+                raise HTTPException(status_code=422, detail=f"auth_stage.{key} must be text no longer than {limit} characters")
+            normalized_text[key] = value.strip()
+        highlights = stage.get("side_highlights")
+        if not isinstance(highlights, list) or len(highlights) != 4:
+            raise HTTPException(status_code=422, detail="auth_stage.side_highlights must contain exactly four highlights")
+        normalized_highlights = []
+        for index, item in enumerate(highlights):
+            if not isinstance(item, dict):
+                raise HTTPException(status_code=422, detail=f"auth_stage.side_highlights[{index}] must be an object")
+            highlight = {}
+            for key, limit in (("title", 90), ("subtitle", 160)):
+                value = item.get(key)
+                if not isinstance(value, str) or len(value.strip()) > limit:
+                    raise HTTPException(status_code=422, detail=f"auth_stage.side_highlights[{index}].{key} must be text no longer than {limit} characters")
+                highlight[key] = value.strip()
+            normalized_highlights.append(highlight)
+        updates["auth_stage"] = {
+            "style": style,
+            "background_image_url": image_url,
+            "default_tab": default_tab,
+            "show_side_motto_cards": show_side_motto_cards,
+            **normalized_text,
+            "side_highlights": normalized_highlights,
+        }
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         return _public_site_settings_response(doc, await _apk_download_count())
