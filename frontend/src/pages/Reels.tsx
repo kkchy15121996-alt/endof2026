@@ -67,6 +67,8 @@ export default function Reels() {
   const [mediaFeedback, setMediaFeedback] = useState<"muted" | "unmuted" | "play" | "pause" | null>(null);
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [savedIdsOwner, setSavedIdsOwner] = useState("");
+  const savedStorageKey = me ? `kapaglobal-saved-reels:${me.id}` : "";
   const [heartBurst, setHeartBurst] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
   const [comment, setComment] = useState("");
@@ -83,6 +85,35 @@ export default function Reels() {
     try { return JSON.parse(localStorage.getItem("kapaglobal-followed-teachers") || "[]"); } catch { return []; }
   });
   const reelSignature = reels.map(reel => reel.id).join("|");
+
+  useEffect(() => {
+    const reelId = window.location.hash.slice(1);
+    if (!reelId) return;
+    const index = reelSignature.split("|").indexOf(reelId);
+    if (index < 0) return;
+    setActive(index);
+    const root = scrollRef.current;
+    if (root) root.scrollTo({ top: index * root.clientHeight, behavior: "smooth" });
+  }, [reelSignature]);
+
+  useEffect(() => {
+    if (!savedStorageKey) return;
+    setSavedIdsOwner("");
+    try {
+      const saved = JSON.parse(localStorage.getItem(savedStorageKey) || "[]") as unknown;
+      setSavedIds(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+      setSavedIdsOwner(savedStorageKey);
+    } catch (error) {
+      console.warn("Could not load saved reels", error);
+      setSavedIds([]);
+      setSavedIdsOwner(savedStorageKey);
+    }
+  }, [savedStorageKey]);
+  useEffect(() => {
+    if (savedStorageKey && savedIdsOwner === savedStorageKey) {
+      localStorage.setItem(savedStorageKey, JSON.stringify(savedIds));
+    }
+  }, [savedIds, savedIdsOwner, savedStorageKey]);
 
   useEffect(() => {
     let live = true;

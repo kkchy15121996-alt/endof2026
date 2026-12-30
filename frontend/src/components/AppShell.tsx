@@ -3,9 +3,9 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BookOpen, BrainCircuit, ChevronDown, ChevronRight, Flame, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu, Moon, Sun,
+  BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, Flame, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, Sun,
   MessageCircle, Newspaper, PenLine, Phone, Settings, Smartphone, Target, Zap, ClipboardList, Bot, Megaphone,
-  Package, ShoppingBag,
+  Package, ShoppingBag, Sparkles, SquarePlay,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
@@ -29,7 +29,6 @@ export function Accent({ text, className = "text-sky-500" }: { text: string; cla
 }
 
 export const DEFAULT_NAV: NavItem[] = [
-  { label: "Dashboard", to: "/dashboard", group: "main", highlight: false, badge: "" },
   { label: "Current Affairs", to: "/current-affairs", group: "main", highlight: false, badge: "LIVE" },
   { label: "Tests / Exams", to: "/test-series", group: "main", highlight: false, badge: "" },
   { label: "Mains", to: "/mains-evaluator", group: "more", highlight: false, badge: "" },
@@ -37,8 +36,6 @@ export const DEFAULT_NAV: NavItem[] = [
   { label: "AI Examiner", to: "/ai-examiner", group: "more", highlight: false, badge: "" },
   { label: "AI Mentor", to: "/ai-mentor", group: "more", highlight: false, badge: "" },
   { label: "Material", to: "/study-material", group: "more", highlight: false, badge: "" },
-  { label: "Analytics", to: "/analytics", group: "more", highlight: false, badge: "" },
-  { label: "Exam Alerts", to: "/alerts", group: "more", highlight: false, badge: "" },
 ];
 
 const ICONS: [string, typeof Bell][] = [
@@ -89,7 +86,8 @@ const FALLBACK_FOLDERS: ExamFolderItem[] = [
 export function useNavItems(): NavItem[] {
   const { data: site } = useSite();
   const { data: boards } = useQuery({ queryKey: ["boards"], queryFn: () => apiGet<Board[]>("/boards"), staleTime: 60_000 });
-  if (site?.nav_items?.length) return site.nav_items.filter((n) => n.group !== "hidden" && !["/courses", "/store"].includes(n.to));
+  const consolidatedPaths = ["/dashboard", "/analytics", "/alerts"];
+  if (site?.nav_items?.length) return site.nav_items.filter((n) => n.group !== "hidden" && !["/courses", "/store", ...consolidatedPaths].includes(n.to));
   const desks: NavItem[] = (boards ?? []).filter((b) => b.show_in_nav).map((b) => ({ label: b.name, to: `/desk/${b.slug}`, group: "main", highlight: false, badge: "NEW" }));
   return [...DEFAULT_NAV.slice(0, 2), ...desks, ...DEFAULT_NAV.slice(2)].filter((n) => !["/courses", "/store"].includes(n.to));
 }
@@ -363,27 +361,36 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
   const categories = catalog?.categories ?? [];
   const active = activeCategory || categories[0]?.id || "";
   const all = [
-    { label: "Current Affairs", to: "/current-affairs" },
-    { label: `Exam Notifications${site?.new_badge_visible ? ` ${site.new_badge_text || "NEW"}` : ""}`, to: "/desk/exam-notifications" },
-    { label: "Reels", to: "/reels" },
-    { label: "Mains PYQ Practice", to: "/pyq-practice" },
-    { label: "AI Examiner", to: "/ai-examiner" },
-    { label: "AI Mentor", to: "/ai-mentor" },
-    { label: "Study Material", to: "/study-material" },
-    ...(me ? [{ label: "Dashboard", to: "/dashboard" }, { label: "Analytics", to: "/analytics" }, { label: "Exam Alerts", to: "/alerts" }] : []),
-    ...(me?.role === "admin" || me?.role === "manager" || me?.is_admin ? [{ label: "Admin", to: "/admin" }] : []),
+    { label: "Exams", to: "/test-series", Icon: Layers, iconStyle: "bg-indigo-50 text-indigo-600" },
+    { label: "Exam Notifications", to: "/desk/exam-notifications", Icon: BellRing, iconStyle: "bg-rose-50 text-rose-600" },
+    { label: "Current Affairs", to: "/current-affairs", Icon: Newspaper, iconStyle: "bg-amber-50 text-amber-600" },
+    { label: "Reels", to: "/reels", Icon: SquarePlay, iconStyle: "bg-fuchsia-50 text-fuchsia-600" },
+    { label: "Mains PYQ", to: "/pyq-practice", Icon: FileText, iconStyle: "bg-emerald-50 text-emerald-600" },
+    { label: "AI Examiner", to: "/ai-examiner", Icon: Sparkles, iconStyle: "bg-violet-50 text-violet-600" },
+    { label: "AI Mentor", to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
+    { label: "Study Material", to: "/study-material", Icon: BookOpen, iconStyle: "bg-teal-50 text-teal-600" },
   ];
+  const isAdmin = me?.role === "admin" || me?.role === "manager" || me?.is_admin;
+  const tileClass = "flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-slate-200/80 bg-white p-3 text-left text-xs font-bold text-slate-700 shadow-[0_4px_14px_-10px_rgba(15,23,42,.45)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md";
   return (
     <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
-      {all.map((item) => (
-        <NavLink key={item.to} to={item.to} onClick={onNavigate} data-testid={`mobile-nav-${slug(item.to)}`}
-          className={({ isActive }) => `flex flex-col items-start gap-2 rounded-2xl border p-3 text-sm font-semibold transition-colors ${isActive ? "border-sky-300 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
-          <Zap className="size-5 text-sky-600" />{item.label}
-        </NavLink>
-      ))}
-      <div className="col-span-2 rounded-2xl border border-slate-200">
-        <button onClick={() => setExamsOpen((open) => !open)} className="flex w-full items-center justify-between p-3 text-sm font-bold"><span>Exams</span><ChevronDown className={`size-4 ${examsOpen ? "rotate-180" : ""}`}/></button>
-        {examsOpen && <div className="border-t p-2">
+      {all.map((item) => {
+        const Icon = item.Icon;
+        return item.to === "/test-series" ? (
+          <button key={item.to} type="button" onClick={() => setExamsOpen((open) => !open)} aria-expanded={examsOpen} data-testid="mobile-nav-test-series" className={tileClass}>
+            <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
+            <span className="flex w-full items-center justify-between">Exams <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
+          </button>
+        ) : (
+          <NavLink key={item.to} to={item.to} onClick={onNavigate} data-testid={`mobile-nav-${slug(item.to)}`}
+            className={({ isActive }) => `${tileClass} ${isActive ? "border-sky-300 bg-sky-50/70 text-sky-800" : ""}`}>
+            <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
+            <span className="flex items-center gap-1.5">{item.label}{item.to === "/desk/exam-notifications" && site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}</span>
+          </NavLink>
+        );
+      })}
+      {examsOpen && <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-2">
+        <div className="border-t p-2">
           {categories.map((category) => (
             <div key={category.id}>
               <button onClick={() => setActiveCategory(category.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold ${active === category.id ? "bg-sky-50 text-sky-700" : ""}`}>
@@ -396,8 +403,9 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
               ))}</div>}
             </div>
           ))}
-        </div>}
-      </div>
+        </div>
+      </div>}
+      {isAdmin && <NavLink to="/admin" onClick={onNavigate} data-testid="mobile-nav-admin" className="col-span-2 flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-700"><Settings className="size-4 text-slate-500" />Admin</NavLink>}
     </nav>
   );
 }
@@ -459,14 +467,11 @@ function UserArea() {
             <span className="flex items-center gap-0.5 text-emerald-700" data-testid="header-xp-pill"><Zap className="size-3.5" />{me.xp.toLocaleString("en-IN")}</span>
           </span>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuContent align="end" className="w-72">
           <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
           <DropdownMenuSeparator />
-          <DropdownMenuItem render={<Link to="/alerts" data-testid="menu-alerts"><Bell className="size-4" /> Exam Alerts</Link>} />
-          <DropdownMenuItem render={<Link to="/dashboard"><LayoutDashboard className="size-4" /> Dashboard</Link>} />
-          <DropdownMenuItem render={<Link to="/analytics"><BarChart3 className="size-4" /> Analytics</Link>} />
-          {(me.role === "admin" || me.role === "manager" || me.is_admin) && <DropdownMenuItem render={<Link to="/admin" data-testid="menu-admin"><Settings className="size-4" /> Admin panel</Link>} />}
-          <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change password</DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/dashboard" data-testid="menu-workspace"><LayoutDashboard className="size-4" /> My Workspace (Dashboard &amp; Analytics)</Link>} />
+          <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change Password</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem data-testid="header-logout-button" variant="destructive" onClick={() => void endSession("/")}><LogOut className="size-4" /> Log out</DropdownMenuItem>
         </DropdownMenuContent>

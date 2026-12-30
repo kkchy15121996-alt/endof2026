@@ -50,6 +50,7 @@ async def list_questions(
 @router.get("/questions/next", response_model=QuestionPublic)
 async def next_question(
     subject: str | None = None,
+    topic: str | None = None,
     year: int | None = None,
     difficulty: str | None = None,
     lang: str | None = None,
@@ -59,6 +60,8 @@ async def next_question(
     query: dict = {"kind": "pyq"}
     if subject:
         query["subject"] = subject
+    if topic:
+        query["$or"] = [{"topic": topic}, {"topic_tag": topic}, {"chapter": topic}]
     if year:
         query["year"] = year
     if difficulty:

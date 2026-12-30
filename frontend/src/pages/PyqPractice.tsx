@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowRight, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { ApiError, apiGet, apiPost } from "@/lib/api";
@@ -13,6 +14,8 @@ const YEARS = [2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017];
 const DIFFICULTIES = ["easy", "medium", "hard"];
 
 export default function PyqPractice() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const topic = searchParams.get("topic")?.trim() || "";
   const [subject, setSubject] = useState<string | null>(null);
   const [year, setYear] = useState<number | null>(null);
   const [difficulty, setDifficulty] = useState<string | null>(null);
@@ -21,11 +24,12 @@ export default function PyqPractice() {
 
   const params = new URLSearchParams();
   if (subject) params.set("subject", subject);
+  if (topic) params.set("topic", topic);
   if (year) params.set("year", String(year));
   if (difficulty) params.set("difficulty", difficulty);
 
   const question = useQuery({
-    queryKey: ["pyq-next", subject, year, difficulty, lang],
+    queryKey: ["pyq-next", subject, topic, year, difficulty, lang],
     queryFn: () => apiGet<QuestionPublic>(withLang(`/questions/next?${params.toString()}`, lang)),
   });
 
@@ -48,6 +52,11 @@ export default function PyqPractice() {
   const next = () => {
     question.refetch();
   };
+  const clearTopic = () => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("topic");
+    setSearchParams(nextParams);
+  };
 
   const filterBtn = (active: boolean) =>
     cn(
@@ -60,6 +69,7 @@ export default function PyqPractice() {
       <div className="lg:col-span-8">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">PYQ Practice Arena</p>
         <h1 className="mt-2 font-heading text-4xl tracking-tight text-slate-900">Train on the real thing.</h1>
+        {topic && <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700">Practice focus: {topic}<button type="button" onClick={clearTopic} className="rounded-full px-1 text-indigo-500 hover:bg-indigo-100" aria-label="Clear topic focus">×</button></p>}
 
         {/* Filters */}
         <div className="mt-6 flex flex-wrap items-center gap-2" data-testid="pyq-filters">
@@ -93,7 +103,7 @@ export default function PyqPractice() {
               <p className="mt-1 text-sm text-slate-500">Loosen the year or subject and try again.</p>
               <button
                 data-testid="pyq-error-reset"
-                onClick={() => { setSubject(null); setYear(null); setDifficulty(null); }}
+                onClick={() => { setSubject(null); setYear(null); setDifficulty(null); clearTopic(); }}
                 className="mt-4 rounded-full bg-sky-600 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-700"
               >
                 Reset filters

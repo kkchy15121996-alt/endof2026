@@ -1,152 +1,384 @@
-import { useEffect, useMemo, useState } from "react";
-import { motion } from "motion/react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Check, ChevronLeft, ChevronRight, Flame, Share2, Target, Zap } from "lucide-react";
+import { Activity, ArrowRight, Check, ChevronDown, Flame, FolderOpen, Play, Share2, Target, Trophy } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { usePublicSiteSettings } from "@/hooks/useSite";
-import type { TestAttemptOut } from "@/lib/types";
+import type { TestAttemptAnalytics, TestAttemptOut, TestResult } from "@/lib/types";
+import PostTestAnalytics from "@/components/PostTestAnalytics";
 
-interface TargetExam { exam_id: string; exam_name: string; exam_date: string; target_date?: string; category_target: string }
-interface ExamSetting { exam_id: string; exam_name: string; exam_date: string; default_cohort_size: number }
+interface TargetExam {
+  exam_id: string;
+  exam_name: string;
+  exam_date: string;
+  target_date?: string;
+  form_last_date?: string;
+  category_target: string;
+}
+interface ExamSetting {
+  exam_id: string;
+  exam_name: string;
+  exam_date: string;
+  form_last_date?: string;
+  application_deadline?: string;
+  last_date?: string;
+  default_cohort_size: number;
+}
 interface Catalog { folders: { id: string; name: string; logo_url: string }[]; settings: ExamSetting[] }
 interface Mission { id: string; title: string; detail: string; action: string; href: string }
-interface OfficialAlert { id:string; title:string; conducting_body:string; synced_at:string }
+interface SavedReel { id: string; title: string; thumbnail_url?: string; category?: string }
+interface OfficialAlert { id: string; title: string; conducting_body?: string; matched_exam_id?: string; apply_last_date?: string; last_date?: string; exam_date?: string }
+type FolderKey = "countdowns" | "performance" | "analytics" | "library";
+type LibraryTab = "saved" | "mistakes" | "recent";
 
 const quotes = [
-  "The exam does not reward the busiest aspirant. It rewards the most precise one.",
-  "One clean 15-minute sprint today beats a perfect plan you never start.",
-  "Your rank is built in the questions you refuse to leave unanswered.",
-  "आज का 15 मिनट कल का चयन तय कर सकता है।",
-  "सफलता का रास्ता वही है — एक सवाल, एक सुधार, एक दिन।",
-  "रैंक गिरता नहीं, तैयारी रुकती है। आज फिर शुरू करो।",
-  "जो छात्र कठिन सवाल से भागता है, वही उसे सबसे अधिक खो देता है।",
+  "One precise strike at a time. Today is yours to own.",
+  "Every wrong question is a map to your next five marks.",
   "Speed comes from calm. Accuracy comes from clarity.",
-  "Do not chase 100% today. Chase one fewer silly mistake.",
-  "The cutoff is not a wall. It is a number your preparation can move.",
-  "A topper is not born in the exam hall; the topper is built in revision.",
-  "Exam pressure is a signal. Breathe, read, eliminate, decide.",
-  "Consistency is the quiet weapon that defeats talent without discipline.",
   "आज का छोटा अभ्यास, कल का बड़ा विश्वास बनाता है।",
-  "Your best attempt begins after your worst mock.",
-  "Read slowly. Eliminate faster. Decide with certainty.",
-  "Every wrong question is a map to your next 5 marks.",
 ];
 
-function Countdown({ date }: { date: string }) {
+function Countdown({ label, date }: { label: string; date: string }) {
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(id); }, []);
-  const diff = Math.max(0, new Date(date).getTime() - now);
-  const days = Math.floor(diff / 86400000);
-  const hrs = Math.floor(diff / 3600000) % 24;
-  const mins = Math.floor(diff / 60000) % 60;
-  const secs = Math.floor(diff / 1000) % 60;
-  return <div className="grid grid-cols-4 gap-2 font-mono">{[days, hrs, mins, secs].map((value, i) => <div key={i} className="rounded-xl bg-slate-950 px-2 py-3 text-center text-lg font-black text-sky-300 shadow-[0_0_18px_rgba(56,189,248,.25)]">{String(value).padStart(2,"0")}</div>)}</div>;
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const timestamp = date ? new Date(date).getTime() : Number.NaN;
+  const valid = Number.isFinite(timestamp);
+  const diff = valid ? Math.max(0, timestamp - now) : 0;
+  const values = [
+    Math.floor(diff / 86400000),
+    Math.floor(diff / 3600000) % 24,
+    Math.floor(diff / 60000) % 60,
+    Math.floor(diff / 1000) % 60,
+  ];
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3 text-white shadow-[0_12px_35px_-22px_rgba(2,132,199,.8)]">
+      <p className="text-[9px] font-black uppercase tracking-[0.18em] text-sky-300">{label}</p>
+      {valid ? (
+        <div className="mt-2 flex items-center justify-between gap-1 font-mono">
+          {values.map((value, index) => (
+            <div key={index} className="flex items-center gap-1">
+              {index > 0 && <span className="animate-pulse text-sky-400">:</span>}
+              <span className="text-base font-black tabular-nums text-sky-100">{String(value).padStart(2, "0")}</span>
+            </div>
+          ))}
+        </div>
+      ) : <p className="mt-2 font-mono text-base font-black tracking-widest text-slate-400">-- : -- : -- : --</p>}
+      <p className="mt-1 text-[10px] text-slate-400">{valid ? new Date(date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Date not announced"}</p>
+    </div>
+  );
+}
+
+function FolderFrame({
+  id, title, summary, icon: Icon, open, onToggle, children,
+}: {
+  id: FolderKey;
+  title: string;
+  summary: string;
+  icon: LucideIcon;
+  open: boolean;
+  onToggle: (id: FolderKey) => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_18px_45px_-38px_rgba(15,23,42,.45)]" data-testid={`workspace-folder-${id}`}>
+      <button type="button" onClick={() => onToggle(id)} aria-expanded={open} className="flex w-full items-center gap-3 p-4 text-left sm:p-5">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700"><Icon className="size-5" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-heading text-sm font-bold text-slate-900 sm:text-base">{title}</span>
+          <span className="mt-0.5 block truncate text-xs text-slate-500">{summary}</span>
+        </span>
+        <ChevronDown className={`size-4 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && <div className="border-t border-slate-100 p-4 sm:p-5">{children}</div>}
+    </section>
+  );
 }
 
 export default function Dashboard() {
   const { data: me } = useMe();
+  const [searchParams] = useSearchParams();
   const catalog = useQuery({ queryKey: ["exams", "catalog", "command"], queryFn: () => apiGet<Catalog>("/exams/catalog") });
   const targets = useQuery({ queryKey: ["user", "target-exams"], queryFn: () => apiGet<{ target_exams: TargetExam[] }>("/user/target-exams") });
-  const missions = useQuery({ queryKey: ["user", "daily-missions"], queryFn: () => apiGet<{ missions: Mission[] }>("/user/daily-missions") });
+  const targetData = targets.data;
+  const refetchTargets = targets.refetch;
+  const missions = useQuery({ queryKey: ["user", "daily-missions"], queryFn: () => apiGet<{ missions: Mission[]; wrong_question_ids: string[] }>("/user/daily-missions") });
   const attempts = useQuery({ queryKey: ["tests", "my-attempts"], queryFn: () => apiGet<TestAttemptOut[]>("/tests/my-attempts") });
-  const officialAlerts = useQuery({ queryKey: ["official-alerts", "ticker"], queryFn: () => apiGet<OfficialAlert[]>("/official-alerts") });
+  const officialAlerts = useQuery({ queryKey: ["official-alerts", "countdowns"], queryFn: () => apiGet<OfficialAlert[]>("/official-alerts") });
+  const { data: publicSettings } = usePublicSiteSettings();
   const [selectorOpen, setSelectorOpen] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<LibraryTab>("saved");
+  const [quoteIndex, setQuoteIndex] = useState(0);
+  const [openSection, setOpenSection] = useState<FolderKey | null>(() => searchParams.get("section") === "analytics" ? "analytics" : "countdowns");
   const [pinnedTargets, setPinnedTargets] = useState<TargetExam[]>(() => {
     try { return JSON.parse(window.localStorage.getItem("kapaglobal-target-exams") || "[]") as TargetExam[]; } catch { return []; }
   });
-  const [quoteIndex, setQuoteIndex] = useState(0);
-  const [quoteDirection, setQuoteDirection] = useState(1);
-  const { data: publicSettings } = usePublicSiteSettings();
   const carouselQuotes = useMemo(() => [...quotes, ...(publicSettings?.motivational_quotes ?? [])], [publicSettings?.motivational_quotes]);
   const activeQuote = carouselQuotes[quoteIndex % carouselQuotes.length] || quotes[0];
-  useEffect(() => { const id = window.setInterval(() => { setQuoteDirection(1); setQuoteIndex((i) => (i + 1) % carouselQuotes.length); }, 6000); return () => window.clearInterval(id); }, [carouselQuotes.length]);
-  useEffect(() => {
-    if (targets.data?.target_exams?.length) setPinnedTargets(targets.data.target_exams);
-  }, [targets.data?.target_exams]);
-  useEffect(() => {
-    if (!me || !targets.data || targets.data.target_exams.length || !pinnedTargets.length) return;
-    void apiPut("/user/target-exams", { target_exams: pinnedTargets }).then(() => targets.refetch()).catch(() => undefined);
-  }, [me, targets.data, pinnedTargets]);
-  const currentTargets = pinnedTargets;
+  const orderedAttempts = useMemo(
+    () => (attempts.data ?? []).slice().sort((a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at)),
+    [attempts.data],
+  );
+  const latestAttempt = orderedAttempts[0];
+  const latestResult = useQuery({
+    queryKey: ["tests", latestAttempt?.test_id, "attempt", latestAttempt?.id],
+    queryFn: () => apiGet<TestResult>(`/tests/${latestAttempt!.test_id}/attempts/${latestAttempt!.id}`),
+    enabled: Boolean(latestAttempt),
+    retry: false,
+  });
+  const latestAnalytics = useQuery({
+    queryKey: ["tests", "attempt", latestAttempt?.id, "analytics"],
+    queryFn: () => apiGet<TestAttemptAnalytics>(`/tests/attempts/${latestAttempt!.id}/analytics`),
+    enabled: Boolean(latestAttempt),
+    retry: false,
+  });
+  const selectedAttempt = searchParams.get("attempt");
+  const selectedTest = searchParams.get("test");
+  const selectedResult = useQuery({
+    queryKey: ["tests", selectedTest, "attempt", selectedAttempt],
+    queryFn: () => apiGet<TestResult>(`/tests/${selectedTest}/attempts/${selectedAttempt}`),
+    enabled: Boolean(selectedAttempt && selectedTest),
+    retry: false,
+  });
+  const selectedAnalytics = useQuery({
+    queryKey: ["tests", "attempt", selectedAttempt, "analytics"],
+    queryFn: () => apiGet<TestAttemptAnalytics>(`/tests/attempts/${selectedAttempt}/analytics`),
+    enabled: Boolean(selectedAttempt),
+    retry: false,
+  });
+  const fallbackResult = useMemo(() => {
+    if (searchParams.get("fallback") !== "1") return null;
+    try { return JSON.parse(sessionStorage.getItem("kapaglobal-fallback-result") || "null") as TestResult | null; } catch { return null; }
+  }, [searchParams]);
+  const userId = me?.id;
+  const savedReelIds = useMemo(() => {
+    if (!userId) return [];
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(`kapaglobal-saved-reels:${userId}`) || "[]") as unknown;
+      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+    } catch (error) {
+      console.warn("Could not read saved reels", error);
+      return [];
+    }
+  }, [userId]);
+  const savedReels = useQuery({
+    queryKey: ["reels", "saved", me?.id, savedReelIds],
+    queryFn: async () => {
+      const reels = await apiGet<SavedReel[]>("/reels");
+      const byId = new Map(reels.map((reel) => [reel.id, reel]));
+      return savedReelIds.map((id) => byId.get(id)).filter((reel): reel is SavedReel => Boolean(reel));
+    },
+    enabled: openSection === "library" && libraryTab === "saved" && savedReelIds.length > 0,
+  });
   const settings = catalog.data?.settings ?? [];
-  const latest = attempts.data ?? [];
-  const avgAccuracy = latest.length ? latest.reduce((sum, item) => sum + item.accuracy, 0) / latest.length : 62;
-  const probability = Math.round(Math.min(96, Math.max(12, avgAccuracy * .72 + 18)));
-  const trajectory = latest.slice(-12).reverse().map((item, i) => ({ label: `T${i+1}`, score: item.score, percentile: item.accuracy, cutoff: 55 }));
-  const radar = [
-    { axis: "Speed", you: 68, topper: 88 },
-    { axis: "Accuracy", you: avgAccuracy, topper: 92 },
-    { axis: "Question Selection", you: 72, topper: 90 },
-    { axis: "Stamina", you: 65, topper: 86 },
-    { axis: "Cutoff Margin", you: 58, topper: 94 },
+  const currentTargets = pinnedTargets;
+  const selectedTarget = currentTargets[0];
+  const selectedSetting = settings.find((item) => item.exam_id === selectedTarget?.exam_id);
+  const targetName = selectedTarget?.exam_name.toLowerCase() || "";
+  const targetAgency = targetName.includes("ssc") ? "ssc"
+    : targetName.includes("upsc") || targetName.includes("civil services") ? "upsc"
+      : targetName.includes("rail") || targetName.includes("rrb") ? "rrb"
+        : targetName.includes("bank") || targetName.includes("ibps") ? "ibps"
+          : targetName.includes("nta") || targetName.includes("jee") || targetName.includes("neet") || targetName.includes("cuet") ? "nta" : "";
+  const matchesTarget = (alert: OfficialAlert) => alert.matched_exam_id === selectedTarget?.exam_id
+    || Boolean(targetAgency && alert.conducting_body?.toLowerCase().includes(targetAgency));
+  const applicationAlert = officialAlerts.data?.find((alert) => matchesTarget(alert) && (alert.apply_last_date || alert.last_date));
+  const examAlert = officialAlerts.data?.find((alert) => matchesTarget(alert) && alert.exam_date);
+  const targetFolders = catalog.data?.folders ?? [];
+  const latest = orderedAttempts;
+  const latestDetail = latestResult.data;
+  const avgAccuracy = latest.length ? latest.reduce((sum, item) => sum + item.accuracy, 0) / latest.length : 0;
+  const totalSolved = latest.reduce((sum, item) => sum + item.correct + item.wrong, 0);
+  const trajectory = latest.slice(0, 12).reverse().map((item, i) => ({ label: `T${i + 1}`, score: item.score, percentile: item.accuracy, cutoff: 55 }));
+  const radarValues = [
+    { axis: "Speed", fallback: 68, topper: 88 },
+    { axis: "Accuracy", fallback: avgAccuracy, topper: 92 },
+    { axis: "Question Selection", fallback: 72, topper: 90 },
+    { axis: "Stamina", fallback: 65, topper: 86 },
+    { axis: "Cutoff Margin", fallback: 58, topper: 94 },
   ];
-  const heat = useMemo(() => Array.from({ length: 140 }, (_, i) => ({ day: i, count: (i * 7 + i * i) % 7 })), []);
+  const radar = radarValues.map((item) => ({
+    axis: item.axis,
+    you: latestAnalytics.data?.readiness_radar.find((point) => point.axis === item.axis)?.value ?? item.fallback,
+    topper: item.topper,
+  }));
+  const activityByDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const attempt of orderedAttempts) {
+      const date = new Date(attempt.submitted_at);
+      if (Number.isNaN(date.getTime())) continue;
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from({ length: 140 }, (_, index) => {
+      const date = new Date();
+      date.setDate(date.getDate() - (139 - index));
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      return { day: index, date: key, count: counts.get(key) ?? 0 };
+    });
+  }, [orderedAttempts]);
+  const completedTests = latest.length;
+  const progress = Math.min(100, completedTests / 20 * 100);
+  const weakTopics = latestAnalytics.data?.weak_chapters ?? [];
+  const wrongQuestions = (latestDetail?.review ?? []).filter((item) => !item.correct && item.selected);
+
+  useEffect(() => {
+    const section = searchParams.get("section");
+    setOpenSection(section === "analytics" ? "analytics" : "countdowns");
+  }, [searchParams]);
+  useEffect(() => {
+    const id = window.setInterval(() => setQuoteIndex((index) => (index + 1) % carouselQuotes.length), 6000);
+    return () => window.clearInterval(id);
+  }, [carouselQuotes.length]);
+  useEffect(() => {
+    if (targetData?.target_exams?.length) setPinnedTargets(targetData.target_exams);
+  }, [targetData]);
+  useEffect(() => {
+    if (!me || !targetData || targetData.target_exams.length || !pinnedTargets.length) return;
+    void apiPut("/user/target-exams", { target_exams: pinnedTargets }).then(() => refetchTargets()).catch(() => undefined);
+  }, [me, targetData, refetchTargets, pinnedTargets]);
+
   const toggleTarget = async (folder: { id: string; name: string }) => {
     const setting = settings.find((item) => item.exam_id === folder.id);
     const exists = currentTargets.some((item) => item.exam_id === folder.id);
-    const next = exists ? currentTargets.filter((item) => item.exam_id !== folder.id) : [...currentTargets, { exam_id: folder.id, exam_name: folder.name, exam_date: setting?.exam_date || "", target_date: setting?.exam_date || "", category_target: "UR" }];
+    const next = exists
+      ? currentTargets.filter((item) => item.exam_id !== folder.id)
+      : [...currentTargets, { exam_id: folder.id, exam_name: folder.name, exam_date: setting?.exam_date || "", target_date: setting?.exam_date || "", category_target: "UR" }];
     setPinnedTargets(next);
     window.localStorage.setItem("kapaglobal-target-exams", JSON.stringify(next));
-    try { await apiPut("/user/target-exams", { target_exams: next }); await targets.refetch(); } catch { /* localStorage remains the fallback */ }
+    try { await apiPut("/user/target-exams", { target_exams: next }); await refetchTargets(); } catch { /* retain the local target selection */ }
   };
   const shareQuote = async () => {
-    const text = activeQuote;
-    if (navigator.share) await navigator.share({ title: "KapaGlobal Exam Quote", text });
-    else await navigator.clipboard.writeText(text);
+    if (navigator.share) await navigator.share({ title: "KapaGlobal Exam Quote", text: activeQuote });
+    else await navigator.clipboard.writeText(activeQuote);
   };
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good Morning" : hour < 17 ? "Good Afternoon" : "Good Evening";
+  const toggleSection = (section: FolderKey) => setOpenSection((current) => current === section ? null : section);
+  const formLastDate = applicationAlert?.apply_last_date || applicationAlert?.last_date || selectedTarget?.form_last_date || selectedSetting?.form_last_date || selectedSetting?.application_deadline || selectedSetting?.last_date || "";
+  const examDate = examAlert?.exam_date || selectedSetting?.exam_date || selectedTarget?.exam_date || "";
+
   return (
-    <div className="space-y-6 p-4 sm:p-6">
-      <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-indigo-950 to-sky-900 p-6 text-white shadow-[0_24px_70px_-32px_rgba(79,70,229,.8)]">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div><p className="text-xs font-black uppercase tracking-[0.22em] text-sky-300">Personal Exam Command Center</p><h1 className="mt-2 font-heading text-3xl font-black sm:text-5xl">{greeting}, {me?.name || "Aspirant"}.</h1><p className="mt-2 text-sm text-sky-100">One precise strike at a time. Today is yours to own.</p></div>
-          <div className="flex items-center gap-3"><span className="rounded-full bg-orange-500/20 px-4 py-2 text-sm font-black text-orange-300"><Flame className="mr-1 inline size-4"/>{me?.streak_count || 0}-day streak</span><button onClick={() => void shareQuote()} className="rounded-full border border-white/20 px-3 py-2 text-xs font-bold"><Share2 className="mr-1 inline size-3"/>Share Quote</button></div>
+    <div className="mx-auto max-w-6xl space-y-3 p-3 sm:space-y-4 sm:p-6">
+      <header className="flex flex-wrap items-center gap-3 rounded-3xl border border-slate-200 bg-white p-3 shadow-sm sm:px-5">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 font-heading text-lg font-black text-white">{me?.name?.slice(0, 1).toUpperCase() || "A"}</span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-heading text-base font-bold text-slate-900">{me?.name || "Aspirant"}</p>
+          <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-bold text-indigo-700"><Target className="size-3" />{selectedTarget?.exam_name || "Choose target exam"}</span>
         </div>
-        <div className="mt-6 rounded-2xl border border-white/10 bg-white/5 p-4">
-          <motion.div key={quoteIndex} initial={{ opacity: 0, x: quoteDirection * 25 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="min-h-14 text-lg font-semibold italic">“{activeQuote}”</motion.div>
-          <div className="mt-3 flex items-center justify-between gap-3"><button onClick={() => { setQuoteDirection(-1); setQuoteIndex((i) => (i - 1 + carouselQuotes.length) % carouselQuotes.length); }} className="rounded-full border border-white/20 px-3 py-1"><ChevronLeft className="size-4"/></button><div className="flex gap-1">{carouselQuotes.slice(0, 15).map((_, i) => <button key={i} onClick={() => setQuoteIndex(i)} className={`size-1.5 rounded-full ${i === quoteIndex % carouselQuotes.length ? "bg-sky-300" : "bg-white/30"}`}/>)}</div><button onClick={() => { setQuoteDirection(1); setQuoteIndex((i) => (i + 1) % carouselQuotes.length); }} className="rounded-full border border-white/20 px-3 py-1"><ChevronRight className="size-4"/></button></div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-xl bg-amber-50 px-2.5 py-2 text-[10px] font-black text-amber-800"><Trophy className="mr-1 inline size-3.5" />{latestDetail?.rank ? `AIR #${latestDetail.rank}` : "AIR —"}</span>
+          <span className="rounded-xl bg-orange-50 px-2.5 py-2 text-[10px] font-black text-orange-700"><Flame className="mr-1 inline size-3.5" />{me?.streak_count || 0}</span>
         </div>
-        <div className="mt-4 flex flex-wrap gap-3 text-xs"><span className="rounded-full bg-emerald-500/20 px-3 py-2 font-bold text-emerald-300"><span className="mr-2 inline-block size-2 animate-pulse rounded-full bg-emerald-400"/>1,284 aspirants practicing now</span><span className="rounded-full bg-rose-500/20 px-3 py-2 font-bold text-rose-200">Streak risk: complete 15 mins today to protect your rank</span></div>
-      </motion.section>
-      {officialAlerts.data?.length ? <div className="overflow-hidden rounded-xl bg-emerald-950 px-3 py-2 text-xs font-bold text-emerald-100"><div className="flex w-max animate-[ticker_35s_linear_infinite] gap-10">{officialAlerts.data.slice(0,8).map((alert)=><span key={alert.id}><span className="mr-2 text-emerald-400">● LIVE OFFICIAL {alert.conducting_body}</span>{alert.title}</span>)}</div></div> : null}
+        <div className="w-full overflow-hidden rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 sm:w-[min(100%,360px)]">
+          <motion.div key={quoteIndex} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} className="truncate">{activeQuote}</motion.div>
+        </div>
+        <button type="button" onClick={() => void shareQuote()} aria-label="Share today's quote" className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50"><Share2 className="size-4" /></button>
+      </header>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5">
-        <div className="flex items-center justify-between"><h2 className="font-heading text-xl">Pinned Target Exams</h2><button onClick={() => setSelectorOpen((open) => !open)} className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white">+ Pin Target Exams</button></div>
-        {selectorOpen && <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{(catalog.data?.folders ?? []).map((folder) => {
+      <FolderFrame id="countdowns" title="Live Exam Countdowns & Readiness" summary={`${completedTests} tests completed · ${currentTargets.length} target exams`} icon={Target} open={openSection === "countdowns"} onToggle={toggleSection}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-slate-600">{selectedTarget ? `Tracking ${selectedTarget.exam_name}` : "Pin an exam to track its application and exam dates."}</p>
+          <button type="button" onClick={() => setSelectorOpen((open) => !open)} className="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">{selectorOpen ? "Done" : "Choose target"}</button>
+        </div>
+        {selectorOpen && <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{targetFolders.map((folder) => {
           const selected = currentTargets.some((item) => item.exam_id === folder.id);
-          return <button key={folder.id} onClick={() => void toggleTarget(folder)} className={`flex items-center gap-2 rounded-xl border p-3 text-left text-sm font-bold ${selected ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200" : "hover:border-indigo-400"}`}>{folder.logo_url ? <img src={folder.logo_url} alt="" className="size-8 rounded-full object-cover"/> : <Target className="size-5 text-indigo-600"/>}<span className="flex-1">{folder.name}</span>{selected && <Check className="size-4 text-indigo-600"/>}</button>;
+          return <button key={folder.id} onClick={() => void toggleTarget(folder)} className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-bold ${selected ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-200" : "border-slate-200 hover:border-indigo-300"}`}>
+            {folder.logo_url ? <img src={folder.logo_url} alt="" className="size-7 rounded-full object-cover" /> : <Target className="size-4 text-indigo-600" />}
+            <span className="flex-1">{folder.name}</span>{selected && <Check className="size-4 text-indigo-600" />}
+          </button>;
         })}</div>}
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">{currentTargets.map((target) => {
-          const setting = settings.find((item) => item.exam_id === target.exam_id);
-          const folder = catalog.data?.folders.find((item) => item.id === target.exam_id);
-          const date = target.target_date || target.exam_date || setting?.exam_date || "";
-          const remaining = Math.max(0, 20 - latest.filter((item) => item.test_id.includes(target.exam_id)).length);
-          return <motion.article key={target.exam_id} initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} className="rounded-3xl border border-slate-200 bg-gradient-to-br from-white to-sky-50 p-5">
-            <div className="flex items-center gap-3"><div className="flex size-12 items-center justify-center overflow-hidden rounded-full bg-indigo-100">{folder?.logo_url ? <img src={folder.logo_url} alt="" className="size-full object-cover"/> : <Target className="size-6 text-indigo-700"/>}</div><h3 className="flex-1 font-heading text-xl">{target.exam_name}</h3><span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-black text-indigo-700">{probability}% selection probability</span></div>
-            <label className="mt-3 block text-xs font-semibold text-slate-600">Official / personal target date<input type="date" value={date} onChange={(e) => { const next = currentTargets.map((item) => item.exam_id === target.exam_id ? { ...item, target_date: e.target.value } : item); setPinnedTargets(next); window.localStorage.setItem("kapaglobal-target-exams", JSON.stringify(next)); void apiPut("/user/target-exams",{target_exams:next}).catch(()=>undefined); }} className="mt-1 h-9 w-full rounded-lg border px-3"/></label>
-            {date ? <Countdown date={date}/> : <p className="mt-3 rounded-xl bg-slate-100 p-3 text-sm text-slate-500">Official date pending</p>}
-            <div className="mt-4"><div className="mb-1 flex justify-between text-xs"><span>Attempted vs remaining tests</span><b>{remaining} remaining</b></div><div className="h-3 rounded-full bg-slate-200"><div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400" style={{ width: `${Math.min(100, (20 - remaining)*5)}%` }}/></div></div>
-            <p className="mt-3 text-sm font-semibold text-rose-700">{Math.max(0, Math.round(55 - avgAccuracy * .55))} marks needed to cross safe-zone cutoff.</p>
-            <button className="mt-4 w-full rounded-full bg-indigo-600 px-4 py-2 text-sm font-bold text-white">Start Next Remaining Test →</button>
-          </motion.article>;
-        })}</div>
-      </section>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Countdown label="Form Last Date" date={formLastDate} />
+          <Countdown label="Exam Date" date={examDate} />
+        </div>
+        {selectedTarget && officialAlerts.isError && <p className="mt-2 text-[11px] text-amber-700">Official date feed is unavailable; displayed dates may be incomplete.</p>}
+        <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
+          <div className="flex items-center justify-between text-xs"><span className="font-bold text-slate-700">Tests completed</span><b className="text-indigo-700">{completedTests} / 20</b></div>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-[width]" style={{ width: `${progress}%` }} /></div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-slate-500">{totalSolved.toLocaleString("en-IN")} questions · {Math.round(avgAccuracy)}% average accuracy</span>
+            <Link to={`/test-series${selectedTarget ? `?exam=${encodeURIComponent(selectedTarget.exam_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}` : ""}`} className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700">Start Next Test <ArrowRight className="size-3.5" /></Link>
+          </div>
+        </div>
+        {missions.data?.missions.length ? <div className="mt-4 grid gap-2 md:grid-cols-3">{missions.data.missions.map((mission) => <article key={mission.id} className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-3"><p className="text-xs font-bold text-slate-800">{mission.title}</p><p className="mt-1 text-[11px] text-slate-500">{mission.detail}</p><Link to={mission.href} className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700">{mission.action} <ArrowRight className="size-3" /></Link></article>)}</div> : null}
+      </FolderFrame>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5">
-        <h2 className="font-heading text-xl">Today's 3-Step Strike Plan</h2>
-        <div className="mt-4 grid gap-3 md:grid-cols-3">{(missions.data?.missions ?? []).map((mission, i) => <motion.article key={mission.id} initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i*.12 }} className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4"><span className="text-xs font-black text-indigo-600">STEP {i+1}</span><h3 className="mt-2 font-heading text-lg">{mission.title}</h3><p className="mt-1 text-sm text-slate-600">{mission.detail}</p><a href={mission.href} className="mt-4 block rounded-full bg-indigo-600 px-3 py-2 text-center text-xs font-bold text-white">{mission.action}</a></motion.article>)}</div>
-      </section>
+      <FolderFrame id="performance" title="Topic & Subject-Wise Performance Frame" summary={`${latestDetail?.subject_analysis.length ?? 0} subjects · ${weakTopics.length} weak topics identified`} icon={Activity} open={openSection === "performance"} onToggle={toggleSection}>
+        {latestAnalytics.isError ? <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">Topic analytics could not be loaded. Please reopen your latest test for updated analysis.</p> : null}
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div>
+            <h3 className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Subject accuracy · latest test</h3>
+            <div className="space-y-2">{(latestDetail?.subject_analysis ?? []).map((subject) => <div key={subject.subject} className="rounded-xl border border-slate-100 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs"><b className="truncate">{subject.subject}</b><span className="text-slate-500">{subject.correct}/{subject.attempted} correct · {Math.round(subject.accuracy)}%</span></div>
+              <div className="mt-2 h-1.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, Math.max(0, subject.accuracy))}%` }} /></div>
+            </div>)}
+            {!latestDetail?.subject_analysis.length && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">Complete a test to see subject accuracy.</p>}</div>
+          </div>
+          <div>
+            <h3 className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Weak chapters · latest test</h3>
+            <div className="space-y-2">{weakTopics.slice(0, 5).map((topic) => <div key={topic.name} className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-100 bg-rose-50/40 p-3">
+              <div className="min-w-0 flex-1"><b className="block truncate text-xs text-slate-800">{topic.name}</b><span className="text-[11px] text-slate-500">{topic.correct_pct}% accuracy · {topic.attempted} attempted</span></div>
+              <Link to={`/pyq-practice?topic=${encodeURIComponent(topic.name)}`} className="rounded-full bg-white px-3 py-1.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-100 hover:bg-indigo-50">Practice Weak Topic <ArrowRight className="ml-1 inline size-3" /></Link>
+            </div>)}
+            {!weakTopics.length && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">Your topic breakdown will appear after a test with question analytics.</p>}</div>
+          </div>
+        </div>
+      </FolderFrame>
 
-      <section className="grid gap-5 lg:grid-cols-2">
-        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">Daily Consistency Heatmap</h2><div className="mt-4 grid grid-cols-[repeat(20,minmax(8px,1fr))] gap-1">{heat.map((item) => <span key={item.day} title={`${item.count} questions`} className={`aspect-square rounded-sm ${item.count > 5 ? "bg-emerald-500" : item.count > 3 ? "bg-emerald-300" : item.count > 1 ? "bg-sky-200" : "bg-slate-100"}`}/>)}</div><p className="mt-3 text-xs text-slate-500">Total questions solved: {latest.reduce((sum,item)=>sum+item.correct+item.wrong,0)} · Longest streak: {me?.streak_count || 0} days</p></div>
-        <div className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">5-Axis Readiness Radar</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><RadarChart data={radar}><PolarGrid/><PolarAngleAxis dataKey="axis"/><Radar dataKey="you" stroke="#4F46E5" fill="#6366F1" fillOpacity={.35}/><Radar dataKey="topper" stroke="#F59E0B" fill="#F59E0B" fillOpacity={.12}/><Tooltip/></RadarChart></ResponsiveContainer></div></div>
-      </section>
+      <FolderFrame id="analytics" title="Visual Analytics & Rank Graphs" summary={`${latest.length} scorecards · ${latestDetail?.rank ? `latest AIR #${latestDetail.rank}` : "rank appears after a test"}`} icon={Activity} open={openSection === "analytics"} onToggle={toggleSection}>
+        {fallbackResult?.analytics && <div className="mb-5"><PostTestAnalytics result={fallbackResult} /></div>}
+        {selectedAttempt && (selectedResult.isError || selectedAnalytics.isError) && <p className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">Attempt analytics are unavailable. Reopen this test from Recent Tests to try again.</p>}
+        {selectedAttempt && selectedResult.data && selectedAnalytics.isLoading && <p className="mb-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">Loading detailed post-test analytics…</p>}
+        {selectedAttempt && selectedResult.data && selectedAnalytics.data && <div className="mb-5"><PostTestAnalytics result={{ ...selectedResult.data, analytics: selectedAnalytics.data }} /></div>}
+        <div className="grid gap-4 lg:grid-cols-2">
+          <article className="rounded-2xl border border-slate-100 bg-white p-4">
+            <h3 className="font-heading text-sm font-bold">20-Week Study Consistency</h3>
+            <div className="mt-3 grid grid-cols-[repeat(20,minmax(8px,1fr))] gap-1">{activityByDate.map((item) => <span key={item.day} title={`${item.date}: ${item.count} completed test${item.count === 1 ? "" : "s"}`} className={`aspect-square rounded-sm ${item.count > 2 ? "bg-emerald-600" : item.count > 0 ? "bg-emerald-300" : "bg-slate-100"}`} />)}</div>
+            <p className="mt-2 text-[10px] text-slate-500">Activity shown from completed test attempts · {totalSolved.toLocaleString("en-IN")} questions solved</p>
+          </article>
+          <article className="rounded-2xl border border-slate-100 bg-white p-4">
+            <h3 className="font-heading text-sm font-bold">5-Axis Skill Radar · You vs Topper</h3>
+            <div className="h-64"><ResponsiveContainer width="100%" height="100%"><RadarChart data={radar}><PolarGrid /><PolarAngleAxis dataKey="axis" tick={{ fontSize: 10 }} /><Radar dataKey="you" name="You" stroke="#4F46E5" fill="#6366F1" fillOpacity={0.35} /><Radar dataKey="topper" name="Topper" stroke="#F59E0B" fill="#F59E0B" fillOpacity={0.12} /><Tooltip /></RadarChart></ResponsiveContainer></div>
+          </article>
+        </div>
+        <article className="mt-4 rounded-2xl border border-slate-100 bg-white p-4">
+          <h3 className="font-heading text-sm font-bold">Dot-to-Dot Score Trajectory</h3>
+          <div className="h-64"><ResponsiveContainer width="100%" height="100%"><LineChart data={trajectory}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" /><YAxis /><Tooltip /><Line type="monotone" dataKey="score" name="Score" stroke="#4F46E5" strokeWidth={3} dot={{ r: 4 }} /><Line type="monotone" dataKey="percentile" name="Accuracy" stroke="#059669" strokeWidth={2} dot={{ r: 3 }} /><Line type="monotone" dataKey="cutoff" name="Cutoff guide" stroke="#EF4444" strokeDasharray="5 5" /></LineChart></ResponsiveContainer></div>
+          {trajectory.length < 2 && <p className="text-center text-xs text-slate-500">Complete more tests to build a score trajectory.</p>}
+        </article>
+        <article className="mt-4 rounded-2xl border border-slate-100 bg-white p-4">
+          <h3 className="font-heading text-sm font-bold">Effort Curve</h3>
+          <div className="h-56"><ResponsiveContainer width="100%" height="100%"><AreaChart data={trajectory}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="label" /><YAxis /><Tooltip /><Area type="monotone" dataKey="score" name="Score" stroke="#4F46E5" fill="#818CF8" fillOpacity={0.3} /></AreaChart></ResponsiveContainer></div>
+        </article>
+      </FolderFrame>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="font-heading text-xl">Score & Percentile Trajectory</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={trajectory}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="label"/><YAxis/><Tooltip/><Line type="monotone" dataKey="score" stroke="#4F46E5" strokeWidth={3}/><Line type="monotone" dataKey="percentile" stroke="#059669" strokeWidth={2}/><Line type="monotone" dataKey="cutoff" stroke="#EF4444" strokeDasharray="5 5"/></LineChart></ResponsiveContainer></div></section>
-      <section className="rounded-3xl border border-rose-200 bg-rose-50 p-5"><h2 className="flex items-center gap-2 font-heading text-xl"><Zap className="size-5 text-rose-600"/>Marks Left on the Table</h2><div className="mt-3 grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4"><b>Negative guessing</b><p className="mt-1 text-2xl font-black text-rose-700">{latest.reduce((sum,item)=>sum+item.wrong,0)*.66} marks</p></div><div className="rounded-2xl bg-white p-4"><b>Time-trap leak</b><p className="mt-1 text-2xl font-black text-amber-700">{Math.round(latest.reduce((sum,item)=>sum+item.time_taken_seconds,0)/60*.12)} mins</p></div><div className="rounded-2xl bg-white p-4"><b>What-If Clean Attempt</b><p className="mt-1 text-2xl font-black text-emerald-700">Rank #{Math.max(1, 118 - latest.length*2)}</p></div></div></section>
+      <FolderFrame id="library" title="Saved Reels, Wrong Questions & Recent Tests" summary={`${savedReelIds.length} saved reels · ${wrongQuestions.length} recent mistakes · ${latest.length} tests`} icon={FolderOpen} open={openSection === "library"} onToggle={toggleSection}>
+        <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Revision library">
+          {([
+            ["saved", "Saved Reels"],
+            ["mistakes", "Mistake Revision Deck"],
+            ["recent", "Recent Tests"],
+          ] as [LibraryTab, string][]).map(([tab, label]) => <button key={tab} type="button" role="tab" aria-selected={libraryTab === tab} onClick={() => setLibraryTab(tab)} className={`rounded-full px-3 py-2 text-xs font-bold ${libraryTab === tab ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{label}</button>)}
+        </div>
+        {libraryTab === "saved" && <div className="grid gap-2 sm:grid-cols-2">{savedReels.isLoading ? <p className="text-sm text-slate-500">Loading saved reels…</p> : savedReels.isError ? <p className="text-sm text-rose-700">Saved reels could not be loaded.</p> : (savedReels.data ?? []).map((reel) => <Link key={reel.id} to={`/reels#${encodeURIComponent(reel.id)}`} className="flex items-center gap-3 rounded-2xl border border-slate-100 p-2.5 hover:border-indigo-200 hover:bg-indigo-50/40">
+          {reel.thumbnail_url ? <img src={reel.thumbnail_url} alt="" className="size-12 rounded-xl object-cover" /> : <span className="flex size-12 items-center justify-center rounded-xl bg-fuchsia-50 text-fuchsia-600"><Play className="size-5" /></span>}
+          <span className="min-w-0 flex-1"><b className="block truncate text-xs">{reel.title}</b><span className="text-[10px] text-slate-500">{reel.category || "Reel"}</span></span><ArrowRight className="size-4 text-slate-400" />
+        </Link>)}{!savedReels.isLoading && !savedReels.isError && !(savedReels.data?.length) && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">Save a reel to add it to your revision library.</p>}</div>}
+        {libraryTab === "mistakes" && <div className="space-y-2">{latestResult.isLoading ? <p className="text-sm text-slate-500">Loading your latest test review…</p> : latestResult.isError ? <p className="text-sm text-rose-700">Your latest test review could not be loaded.</p> : wrongQuestions.map((item, index) => <article key={item.question.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-rose-100 bg-rose-50/40 p-3">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-black text-rose-700">{index + 1}</span>
+          <div className="min-w-0 flex-1"><b className="line-clamp-2 text-xs">{item.question.question_text}</b><span className="text-[10px] text-slate-500">{item.question.chapter || item.question.topic || item.question.subject}</span></div>
+          <Link to={`/analytics?attempt=${encodeURIComponent(latestAttempt?.id || "")}&test=${encodeURIComponent(latestAttempt?.test_id || "")}`} className="text-[10px] font-bold text-indigo-700">Review answer <ArrowRight className="ml-1 inline size-3" /></Link>
+        </article>)}{!latestResult.isLoading && !latestResult.isError && !wrongQuestions.length && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">{latestAttempt ? "No incorrect answered questions in your latest test." : "Complete a test to build your mistake revision deck."}</p>}</div>}
+        {libraryTab === "recent" && <div className="grid gap-2 sm:grid-cols-2">{latest.slice(0, 6).map((attempt) => <Link key={attempt.id} to={`/analytics?attempt=${encodeURIComponent(attempt.id)}&test=${encodeURIComponent(attempt.test_id)}`} className="rounded-2xl border border-slate-100 p-3 transition hover:border-indigo-200 hover:bg-indigo-50/30">
+          <div className="flex items-start justify-between gap-2"><b className="line-clamp-2 text-xs">{attempt.test_title}</b><span className="shrink-0 rounded-full bg-indigo-50 px-2 py-1 text-[10px] font-black text-indigo-700">{attempt.score}/{attempt.max_score}</span></div>
+          <p className="mt-2 text-[10px] text-slate-500">{Math.round(attempt.accuracy)}% accuracy · {new Date(attempt.submitted_at).toLocaleDateString("en-IN")}</p>
+        </Link>)}{!latest.length && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">Your completed test scorecards will appear here.</p>}</div>}
+      </FolderFrame>
     </div>
   );
 }

@@ -25,6 +25,7 @@ export default function PostTestAnalytics({ result }: { result: TestResult }) {
   const [solutionFilter, setSolutionFilter] = useState("All");
   const [solutionLanguage, setSolutionLanguage] = useState<"en" | "hi">("en");
   const [bookmarked, setBookmarked] = useState<string[]>([]);
+  const distribution = useMemo(() => analytics?.distribution ?? [], [analytics?.distribution]);
   if (!analytics) return null;
   const overall = analytics.overall;
   const cutoff = analytics.cutoffs[category];
@@ -39,7 +40,6 @@ export default function PostTestAnalytics({ result }: { result: TestResult }) {
     ? analytics.compare.overall
     : analytics.compare.sections[subject] ?? analytics.compare.overall;
   const sectionNames = ["Overall", ...analytics.sectional_summary.map((item) => item.name)];
-  const distribution = useMemo(() => analytics.distribution, [analytics.distribution]);
   const solution = solutionIndex === null ? null : result.review[solutionIndex];
   const questionAnalysis = analytics.question_analysis ?? [];
   const analysisById = new Map(questionAnalysis.map((item) => [item.question_id, item]));
