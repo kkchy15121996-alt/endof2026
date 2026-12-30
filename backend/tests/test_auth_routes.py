@@ -274,6 +274,7 @@ async def test_super_admin_quick_reset_sets_new_hash_and_clears_existing_session
         return None
 
     monkeypatch.setattr(auth_routes, "seed_admin", seed_admin)
+    response = Response()
     result = await auth_routes.reset_admin_password(
         auth_routes.AdminQuickResetIn(
             email=f" {SUPER_ADMIN_EMAIL.upper()} ",
@@ -281,9 +282,13 @@ async def test_super_admin_quick_reset_sets_new_hash_and_clears_existing_session
             recovery_pin="dedicated-admin-recovery-pin-123",
         ),
         _request(),
+        response,
     )
 
-    assert result == {"ok": True}
+    assert result.user.email == SUPER_ADMIN_EMAIL
+    assert result.user.role == "admin"
+    assert result.token == "test-session-token"
+    assert "kr_session=" in response.headers["set-cookie"]
     assert users.document["name"] == "Super Admin"
     assert users.document["role"] == "admin"
     assert users.document["is_admin"] is True
@@ -307,6 +312,7 @@ async def test_admin_quick_reset_fails_closed_without_recovery_pin(monkeypatch) 
                 recovery_pin="some-recovery-pin-value",
             ),
             _request(),
+            Response(),
         )
 
     assert error.value.status_code == 503

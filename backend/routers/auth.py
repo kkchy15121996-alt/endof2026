@@ -500,9 +500,9 @@ async def _check_admin_recovery_rate_limit(request: Request, now: datetime) -> N
         raise HTTPException(status_code=429, detail="Too many recovery attempts. Try again later.")
 
 
-@router.post("/reset-admin-password")
-@router.post("/admin-quick-reset")
-async def reset_admin_password(input: AdminQuickResetIn, request: Request):
+@router.post("/reset-admin-password", response_model=AuthResponse)
+@router.post("/admin-quick-reset", response_model=AuthResponse)
+async def reset_admin_password(input: AdminQuickResetIn, request: Request, response: Response):
     email = input.email.strip().lower()
     if email != SUPER_ADMIN_EMAIL:
         raise HTTPException(status_code=403, detail="Admin password recovery is only available for Super Admin")
@@ -538,7 +538,8 @@ async def reset_admin_password(input: AdminQuickResetIn, request: Request):
         {"$set": fields, "$unset": {"hashed_password": ""}},
     )
     await db.sessions.delete_many({"user_id": admin["id"]})
-    return {"ok": True}
+    admin.update(fields)
+    return await _auth_response(admin, response)
 
 
 @router.post("/reset-password")
