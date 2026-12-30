@@ -19,7 +19,7 @@ from fastapi.responses import RedirectResponse
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from lib.auth import current_user, hash_password, require_user, role_of
+from lib.auth import current_user, hash_password, require_portal_permission, require_user, role_of
 from lib.db import db
 
 public = APIRouter()
@@ -43,9 +43,27 @@ def _public_doc(doc: dict | None) -> dict:
     return {key: value for key, value in (doc or {}).items() if key != "_id"}
 
 
-async def _require_partner(user: dict = Depends(require_user)) -> dict:
+async def _require_partner(request: Request, user: dict = Depends(require_user)) -> dict:
     if role_of(user) != "partner" or not user.get("partner_id"):
         raise HTTPException(403, "Partner or vendor access required")
+    path = request.url.path
+    method = request.method.upper()
+    if path == "/api/partner/catalog":
+        permission = ("storefront", "can_view")
+    elif path == "/api/partner/catalog/sync-url" and method == "POST":
+        permission = ("storefront", "can_create")
+    elif path.startswith("/api/partner/catalog/products/"):
+        permission = ("storefront", "can_delete") if method == "DELETE" else ("storefront", "can_edit")
+    elif path.startswith("/api/partner/commerce/analytics") or "/commerce/products/" in path and path.endswith("/events"):
+        permission = ("analytics", "can_view")
+    elif path == "/api/partner/commerce/conversions":
+        permission = ("offers", "can_create")
+    elif path == "/api/partner/commerce/payouts/request":
+        permission = ("payouts", "can_create")
+    else:
+        permission = None
+    if permission:
+        await require_portal_permission(user, *permission)
     return user
 
 

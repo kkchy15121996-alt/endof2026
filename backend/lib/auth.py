@@ -172,6 +172,46 @@ def role_of(user: dict) -> str:
     return "manager" if user.get("staff_role_id") else "student"
 
 
+def _saved_portal_role_permissions(settings: dict, role: str) -> dict:
+    portal_acl = settings.get("portal_acl")
+    if not isinstance(portal_acl, dict):
+        return {}
+    permissions = portal_acl.get(role)
+    return permissions if isinstance(permissions, dict) else {}
+
+
+async def require_portal_permission(
+    user: dict,
+    module: str,
+    action: str,
+    portal_role: str | None = None,
+) -> None:
+    role = portal_role or user.get("portal_role") or ("partner" if role_of(user) == "partner" else "")
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1}) or {}
+    role_permissions = _saved_portal_role_permissions(settings, role)
+    module_permissions = role_permissions.get(module)
+    if isinstance(module_permissions, dict) and module_permissions.get(action) is False:
+        raise HTTPException(status_code=403, detail="This portal action is disabled for your account role")
+
+
+async def require_any_portal_permission(
+    user: dict,
+    permissions: list[tuple[str, str]],
+    portal_role: str | None = None,
+) -> None:
+    role = portal_role or user.get("portal_role") or ("partner" if role_of(user) == "partner" else "")
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1}) or {}
+    role_permissions = _saved_portal_role_permissions(settings, role)
+    if not role_permissions:
+        return
+    if not any(
+        isinstance(role_permissions.get(module), dict)
+        and role_permissions[module].get(action) is not False
+        for module, action in permissions
+    ):
+        raise HTTPException(status_code=403, detail="This portal is disabled for your account role")
+
+
 async def require_admin(request: Request) -> dict:
     user = await require_user(request)
     role = role_of(user)

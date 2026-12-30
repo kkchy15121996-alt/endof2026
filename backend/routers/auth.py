@@ -274,6 +274,9 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
 
 def _out(doc: dict) -> UserOut:
     role = role_of(doc)
+    portal_role = str(doc.get("portal_role") or doc.get("partner_type") or "").strip().lower()
+    if portal_role not in {"partner", "seller", "vendor", "affiliate"}:
+        portal_role = "partner" if role == "partner" else ""
     return UserOut(
         id=doc["id"],
         name=doc["name"],
@@ -282,6 +285,7 @@ def _out(doc: dict) -> UserOut:
         streak_last=doc.get("streak_last"),
         xp=doc.get("xp", 0),
         role=role,
+        portal_role=portal_role or None,
         is_admin=role == "admin",
         created_at=doc.get("created_at") or datetime.now(timezone.utc),
     )

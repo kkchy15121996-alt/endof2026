@@ -4,7 +4,7 @@ import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Activity, ArrowUpRight, ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Rocket, Search, Server, Sparkles, Trash2, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-import { API_BASE, ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload, getAuthHeaders, wakeBackend } from "@/lib/api";
+import { API_BASE, ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload, getAuthHeaders } from "@/lib/api";
 import type { AdminOverview, BrandHeaderConfig, MediaFile, PdfDraft, PdfDraftQuestion, SiteSettings, TestSeriesOut, TestUiConfig } from "@/lib/types";
 import { useMe } from "@/hooks/useMe";
 import { PaymentStatus } from "@/components/PaymentStatus";
@@ -35,9 +35,11 @@ import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 import { DEFAULT_AUTH_INTEGRATIONS, type AdminAuthIntegrationsSettings, type AuthIntegrationsSettings } from "@/lib/authIntegrations";
 import { APPEARANCE_THEMES } from "@/lib/appearanceThemes";
+import { SITE_UI_CONTROLS, PORTAL_ACL_MODULES, PORTAL_ACL_ROLES } from "@/lib/siteControls";
 import AdminCoins from "@/components/AdminCoins";
 import AdminCommerce from "@/components/AdminCommerce";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
+import SiteControlStudio from "@/components/admin/SiteControlStudio";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1196,30 +1198,170 @@ function BrandHeaderStudio() {
   );
 }
 
+type ServerStatus = {
+  status: "online" | "degraded";
+  db_connected: boolean;
+  db_latency_ms: number | null;
+  uptime: string;
+  started_at: string;
+  keep_alive_interval_seconds: number;
+  keep_alive_logs: { timestamp: string; latency_ms: number; status: string; source: string }[];
+};
+
+function ServerHeartbeatStudio() {
+  const qc = useQueryClient();
+  const healthUrl = "https://endof2026.onrender.com/api/health";
+  const status = useQuery({
+    queryKey: ["admin", "server-status"],
+    queryFn: () => apiGet<ServerStatus>("/admin/server-status"),
+    refetchInterval: 60_000,
+    retry: 1,
+  });
+  const sync = useMutation({
+    mutationFn: () => apiPost<ServerStatus & { ok: boolean; settings_synced: boolean }>("/admin/server-wake-sync", {}),
+    onSuccess: (result) => {
+      qc.setQueryData(["admin", "server-status"], result);
+      void qc.invalidateQueries({ queryKey: ["site-settings"] });
+      void qc.invalidateQueries({ queryKey: ["site"] });
+      toast.success(result.settings_synced ? "Server is awake and settings are synced" : "Server is awake; site settings have not been initialized yet");
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not wake and sync the server"),
+  });
+  const copyHealthUrl = () => {
+    void navigator.clipboard.writeText(healthUrl)
+      .then(() => toast.success("Health-check URL copied"))
+      .catch(() => toast.error("Could not copy the health-check URL"));
+  };
+  const value = status.data;
+  return (
+    <section className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm" data-testid="admin-server-heartbeat">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-xs font-black uppercase tracking-wider text-emerald-700">00 · 24×7 Server Heartbeat & Instant Sync</p>
+          <h2 className="mt-1 flex items-center gap-2 font-heading text-xl font-bold">
+            <span className={`size-2.5 shrink-0 rounded-full ${value?.status === "online" ? "animate-pulse bg-emerald-500" : value?.status === "degraded" || status.isError ? "bg-rose-500" : "animate-pulse bg-amber-400"}`} />
+            {value?.status === "online" ? `SERVER ONLINE${value.db_latency_ms == null ? "" : ` • ${value.db_latency_ms}ms`}` : status.isError ? "Server status unavailable" : "Checking server…"}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Uptime: {value?.uptime ?? "—"} · Database: {value?.db_connected ? "Connected" : value?.db_connected === false ? "Disconnected" : "Checking"}
+            {" · "}Backend heartbeat every {Math.round((value?.keep_alive_interval_seconds ?? 540) / 60)} minutes
+          </p>
+          <p className="mt-2 max-w-3xl text-xs leading-relaxed text-slate-500">Scheduled and active-client pings help keep the backend warm during use; hosting-provider sleep policies may still apply.</p>
+        </div>
+        <Button type="button" disabled={sync.isPending} onClick={() => sync.mutate()}>
+          {sync.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Activity className="mr-2 size-4" />}
+          Wake & Sync Server Now
+        </Button>
+      </div>
+      <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3">
+        <code className="min-w-0 flex-1 break-all text-xs text-slate-700">{healthUrl}</code>
+        <Button type="button" variant="outline" size="sm" onClick={copyHealthUrl}>Copy external monitor URL</Button>
+        <span className="basis-full text-xs text-slate-500">Use with cron-job.org or UptimeRobot at a 5-minute interval as an additional availability monitor.</span>
+      </div>
+      {value?.keep_alive_logs?.length ? <details className="mt-3">
+        <summary className="cursor-pointer text-xs font-bold text-slate-600">Recent heartbeat log ({value.keep_alive_logs.length})</summary>
+        <div className="mt-2 overflow-x-auto rounded-xl border">
+          <table className="w-full min-w-[560px] text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500"><tr><th className="px-3 py-2">Time</th><th className="px-3 py-2">Source</th><th className="px-3 py-2">Latency</th><th className="px-3 py-2">Status</th></tr></thead>
+            <tbody>{value.keep_alive_logs.map((entry, index) => <tr key={`${entry.timestamp}-${index}`} className="border-t"><td className="px-3 py-2">{new Date(entry.timestamp).toLocaleString()}</td><td className="px-3 py-2">{entry.source}</td><td className="px-3 py-2">{entry.latency_ms}ms</td><td className="px-3 py-2">{entry.status}</td></tr>)}</tbody>
+          </table>
+        </div>
+      </details> : null}
+    </section>
+  );
+}
+
 function ThemeStudio() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
   const [draft, setDraft] = useState<SiteSettings | null>(null);
   useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
   const save = useMutation({
-    mutationFn: (body: SiteSettings) => apiPut<SiteSettings>("/admin/site-config", body),
-    onSuccess: () => { toast.success("Theme & dynamic blocks saved"); void qc.invalidateQueries({ queryKey: ["site"] }); },
+    mutationFn: async ({ site, themePresets }: { site: SiteSettings; themePresets: NonNullable<SiteSettings["theme_presets"]> }) => {
+      await apiPut<SiteSettings>("/admin/site-config", site);
+      return apiPut("/admin/site-settings", { theme_presets: themePresets });
+    },
+    onSuccess: () => {
+      toast.success("Theme presets and dynamic blocks saved");
+      void qc.invalidateQueries({ queryKey: ["site"] });
+      void qc.invalidateQueries({ queryKey: ["site-settings"] });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save theme settings"),
   });
   if (!draft) return <PageLoader />;
   const set = <K extends keyof SiteSettings>(key: K, value: SiteSettings[K]) => setDraft({ ...draft, [key]: value });
   const id = () => crypto.randomUUID();
+  const themePresets = draft.theme_presets ?? {
+    default_id: APPEARANCE_THEMES[0].id,
+    presets: APPEARANCE_THEMES.map((theme) => ({ ...theme })),
+  };
+  const updateTheme = (themeId: string, patch: Partial<(typeof themePresets.presets)[number]>) => {
+    setDraft({
+      ...draft,
+      theme_presets: {
+        ...themePresets,
+        presets: themePresets.presets.map((theme) => theme.id === themeId ? { ...theme, ...patch } : theme),
+      },
+    });
+  };
+  const setSitePaletteColor = (key: string, color: string) => {
+    const themeField: Record<string, string> = {
+      primary_color: "primary",
+      secondary_gradient_color: "secondary",
+      accent_color: "accent",
+      navbar_background: "navbar",
+      card_background: "card",
+    };
+    const field = themeField[key];
+    setDraft({
+      ...draft,
+      [key]: color,
+      theme_presets: {
+        ...themePresets,
+        presets: themePresets.presets.map((theme) => theme.id === themePresets.default_id && field ? { ...theme, [field]: color } : theme),
+      },
+    });
+  };
   return (
     <div className="space-y-5" data-testid="theme-studio">
       <div className={card + " space-y-3"}>
         <h3 className="font-heading text-xl">7-Theme Circular Appearance Wheel</h3>
-        <p className="text-sm text-slate-500">Choose a coordinated palette; fine-tune individual colors below.</p>
+        <p className="text-sm text-slate-500">Manage the seven available appearance presets, their colors, fonts, active state, and site-wide default.</p>
         <div className="relative mx-auto aspect-square w-64 max-w-full rounded-full border-2 border-dashed border-slate-200 bg-slate-50">
           <span className="absolute left-1/2 top-1/2 w-28 -translate-x-1/2 -translate-y-1/2 text-center text-xs font-black uppercase tracking-wider text-slate-500">Appearance<br/>wheel</span>
-          {APPEARANCE_THEMES.map((theme, index) => {
-            const angle = (index / APPEARANCE_THEMES.length) * Math.PI * 2 - Math.PI / 2;
+          {themePresets.presets.map((theme, index) => {
+            const angle = (index / themePresets.presets.length) * Math.PI * 2 - Math.PI / 2;
             const selected = draft.primary_color.toLowerCase() === theme.primary.toLowerCase();
-            return <button key={theme.id} type="button" title={`${theme.name} theme`} aria-label={`Apply ${theme.name} theme`} onClick={() => setDraft({ ...draft, primary_color: theme.primary, secondary_gradient_color: theme.secondary, accent_color: theme.accent, navbar_background: theme.navbar, card_background: theme.card })} className={`absolute grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 bg-white px-1 text-[9px] font-black leading-tight shadow-md transition hover:scale-110 ${selected ? "ring-4 ring-slate-300" : ""}`} style={{ left: `${50 + Math.cos(angle) * 38}%`, top: `${50 + Math.sin(angle) * 38}%`, borderColor: theme.primary, color: theme.primary }}>{theme.name}</button>;
+            return <button key={theme.id} type="button" title={`${theme.name} theme`} aria-label={`Apply ${theme.name} theme`} onClick={() => setDraft({ ...draft, primary_color: theme.primary, secondary_gradient_color: theme.secondary, accent_color: theme.accent, navbar_background: theme.navbar, card_background: theme.card })} className={`absolute grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-4 bg-white px-1 text-[9px] font-black leading-tight shadow-md transition hover:scale-110 ${selected ? "ring-4 ring-slate-300" : ""} ${theme.enabled ? "" : "opacity-40"}`} style={{ left: `${50 + Math.cos(angle) * 38}%`, top: `${50 + Math.sin(angle) * 38}%`, borderColor: theme.primary, color: theme.primary }}>{theme.name}</button>;
           })}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs font-bold">Site-wide default theme
+            <select className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" value={themePresets.default_id} onChange={(event) => setDraft({ ...draft, theme_presets: { ...themePresets, default_id: event.target.value } })}>
+              {themePresets.presets.filter((theme) => theme.enabled).map((theme) => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
+            </select>
+          </label>
+          <p className="self-end text-xs text-slate-500">At least one preset must stay enabled; visitors can choose any enabled theme from the header wheel.</p>
+        </div>
+        <div className="space-y-3">
+          {themePresets.presets.map((theme) => <div key={theme.id} className="grid min-w-0 gap-3 rounded-xl border border-slate-200 p-3 md:grid-cols-2">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="size-8 shrink-0 rounded-full border" style={{ background: theme.primary }} />
+              <Input aria-label={`${theme.name} display name`} maxLength={80} value={theme.name} onChange={(event) => updateTheme(theme.id, { name: event.target.value })} />
+              <label className="flex shrink-0 items-center gap-1 text-xs font-semibold"><input type="checkbox" checked={theme.enabled} disabled={theme.id === themePresets.default_id} onChange={(event) => updateTheme(theme.id, { enabled: event.target.checked })} /> Active</label>
+            </div>
+            <div className="grid grid-cols-3 gap-2 md:grid-cols-7">
+              {([
+                ["primary", "Primary"], ["secondary", "Secondary"], ["accent", "Accent"], ["navbar", "Navbar"],
+                ["card", "Card"], ["background", "Background"], ["text", "Text"],
+              ] as const).map(([key, label]) => <label key={key} className="min-w-0 text-[10px] font-bold text-slate-500">{label}<Input type="color" aria-label={`${theme.name} ${label}`} value={theme[key]} onChange={(event) => updateTheme(theme.id, { [key]: event.target.value })} /></label>)}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3 md:col-span-2">
+              <label className="text-[10px] font-bold text-slate-500">Body font<select className="mt-1 h-9 w-full rounded-lg border bg-white px-2 text-xs" value={theme.font} onChange={(event) => updateTheme(theme.id, { font: event.target.value })}>{["Plus Jakarta Sans", "Inter", "Newsreader", "Space Grotesk", "DM Sans", "Lora", "Outfit", "Sora"].map((font) => <option key={font}>{font}</option>)}</select></label>
+              <label className="text-[10px] font-bold text-slate-500">Heading font<select className="mt-1 h-9 w-full rounded-lg border bg-white px-2 text-xs" value={theme.heading_font} onChange={(event) => updateTheme(theme.id, { heading_font: event.target.value })}>{["Plus Jakarta Sans", "Inter", "Newsreader", "Space Grotesk", "DM Sans", "Lora", "Outfit", "Sora"].map((font) => <option key={font}>{font}</option>)}</select></label>
+              <label className="text-[10px] font-bold text-slate-500">Surface style<select className="mt-1 h-9 w-full rounded-lg border bg-white px-2 text-xs" value={theme.surface_style} onChange={(event) => updateTheme(theme.id, { surface_style: event.target.value })}>{["editorial", "glass", "paper", "midnight", "elevated", "mint", "executive"].map((style) => <option key={style}>{style}</option>)}</select></label>
+            </div>
+          </div>)}
         </div>
       </div>
       <div className={card + " space-y-3"}>
@@ -1228,7 +1370,7 @@ function ThemeStudio() {
           {([
             ["primary_color", "Primary"], ["secondary_gradient_color", "Secondary"], ["navbar_background", "Navbar"], ["card_background", "Cards"],
             ["accent_color", "Accent"], ["live_badge_color", "LIVE badge"], ["new_badge_color", "NEW badge"],
-          ] as const).map(([key, label]) => <label key={key} className="text-xs font-bold text-slate-600">{label}<Input type="color" value={String(draft[key])} onChange={(e) => set(key as never, e.target.value as never)} /></label>)}
+          ] as const).map(([key, label]) => <label key={key} className="text-xs font-bold text-slate-600">{label}<Input type="color" value={String(draft[key])} onChange={(e) => setSitePaletteColor(key, e.target.value)} /></label>)}
         </div>
         <div className="grid grid-cols-3 gap-3">
           <label className="text-xs font-bold">NEW text<Input value={draft.new_badge_text} onChange={(e) => set("new_badge_text", e.target.value)} /></label>
@@ -1261,7 +1403,7 @@ function ThemeStudio() {
         {draft.promo_blocks.map((b,i)=><div key={b.id} className="grid gap-2 md:grid-cols-5"><Input placeholder="Title" value={b.title} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,title:e.target.value}:x))}/><Input placeholder="Media URL" value={b.media_url} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,media_url:e.target.value}:x))}/><Input placeholder="Link" value={b.link} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,link:e.target.value}:x))}/><label className="text-xs"><input type="checkbox" checked={b.enabled} onChange={(e)=>set("promo_blocks",draft.promo_blocks.map((x,j)=>j===i?{...x,enabled:e.target.checked}:x))}/> Enabled</label><button className="text-rose-600" onClick={()=>set("promo_blocks",draft.promo_blocks.filter((_,j)=>j!==i))}><Trash2 className="size-4"/></button></div>)}
         <Button variant="outline" size="sm" onClick={()=>set("promo_blocks",[...draft.promo_blocks,{id:id(),title:"",type:"image",media_url:"",link:"",enabled:true}])}><Plus className="size-4"/> Add promo block</Button>
       </div>
-      <Button onClick={() => save.mutate(draft)}>Save UI & Theme Studio</Button>
+      <Button disabled={save.isPending} onClick={() => save.mutate({ site: draft, themePresets })}>{save.isPending ? "Saving…" : "Save UI & Theme Studio"}</Button>
     </div>
   );
 }
@@ -1512,18 +1654,8 @@ function AuthKeysStudio() {
   const [preferenceDraft, setPreferenceDraft] = useState<Record<string, boolean> | null>(null);
   const [integrations, setIntegrations] = useState<AuthIntegrationsSettings | null>(null);
   const [renderHookInput, setRenderHookInput] = useState("");
-  const [backendStatus, setBackendStatus] = useState<{ state: "checking" | "online" | "offline"; latencyMs?: number }>({ state: "checking" });
   const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => { if (preferences) setPreferenceDraft(preferences); }, [preferences]);
-  useEffect(() => {
-    if (!isSuperAdmin) return;
-    let active = true;
-    setBackendStatus({ state: "checking" });
-    void wakeBackend().then(result => {
-      if (active) setBackendStatus({ state: result.online ? "online" : "offline", latencyMs: result.online ? result.latencyMs : undefined });
-    });
-    return () => { active = false; };
-  }, [isSuperAdmin]);
   useEffect(() => {
     if (adminSettings?.auth_integrations) {
       setIntegrations(authIntegrationDraft(adminSettings.auth_integrations));
@@ -1565,21 +1697,10 @@ function AuthKeysStudio() {
     mutationFn: () => apiPost<{ ok: boolean }>("/admin/render-deploy"),
     onSuccess: () => {
       toast.success("Render deployment triggered");
-      setBackendStatus({ state: "checking" });
-      window.setTimeout(() => {
-        void wakeBackend().then(result => setBackendStatus({
-          state: result.online ? "online" : "offline",
-          latencyMs: result.online ? result.latencyMs : undefined,
-        }));
-      }, 3000);
+      window.setTimeout(() => void qc.invalidateQueries({ queryKey: ["admin", "server-status"] }), 3000);
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not trigger Render deployment"),
   });
-  const wakeServerNow = async () => {
-    setBackendStatus({ state: "checking" });
-    const result = await wakeBackend();
-    setBackendStatus({ state: result.online ? "online" : "offline", latencyMs: result.online ? result.latencyMs : undefined });
-  };
   if (!preferenceDraft || (isSuperAdmin && (integrationsLoading || !integrations))) return <PageLoader />;
   const setIntegration = <K extends keyof AuthIntegrationsSettings>(key: K, value: AuthIntegrationsSettings[K]) => {
     setIntegrations(current => current ? { ...current, [key]: value } : current);
@@ -1598,19 +1719,11 @@ function AuthKeysStudio() {
         <div className={card + " space-y-4"} data-testid="render-deploy-control">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="flex items-center gap-2 font-heading text-xl"><Server className="size-5 text-sky-700"/>Server Status & Render Deploy</h3>
-              <p className="mt-1 text-xs text-slate-500">Wake the Render API or trigger its saved deploy hook without exposing the hook URL to the browser.</p>
+              <h3 className="flex items-center gap-2 font-heading text-xl"><Server className="size-5 text-sky-700"/>Render Deploy Hook</h3>
+              <p className="mt-1 text-xs text-slate-500">Configure or trigger the saved Render deploy hook. Server heartbeat and wake/sync controls are in the Admin overview.</p>
             </div>
-            <span role="status" className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${backendStatus.state === "online" ? "bg-emerald-50 text-emerald-700" : backendStatus.state === "offline" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
-              <span className={`size-2 rounded-full ${backendStatus.state === "online" ? "bg-emerald-500" : backendStatus.state === "offline" ? "bg-rose-500" : "animate-pulse bg-amber-500"}`}/>
-              {backendStatus.state === "online" ? `Online • ${backendStatus.latencyMs}ms` : backendStatus.state === "offline" ? "Offline" : "Waking up..."}
-            </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => void wakeServerNow()} disabled={backendStatus.state === "checking"}>
-              {backendStatus.state === "checking" ? <Loader2 className="mr-2 size-4 animate-spin"/> : <Activity className="mr-2 size-4"/>}
-              Wake Server Now
-            </Button>
             <Button type="button" onClick={() => deployBackend.mutate()} disabled={!adminSettings?.render_deploy_hook_configured || deployBackend.isPending}>
               {deployBackend.isPending ? <Loader2 className="mr-2 size-4 animate-spin"/> : <Rocket className="mr-2 size-4"/>}
               {deployBackend.isPending ? "Triggering Deploy..." : "Deploy Backend Live Now"}
@@ -1740,37 +1853,44 @@ function ExamNotificationsHeroStudio() {
 export default function Admin() {
   const { data: me, isLoading } = useMe();
   const [activeSection, setActiveSection] = useState(() => new URLSearchParams(window.location.search).get("tab") || (new URLSearchParams(window.location.search).has("user") ? "customers" : "overview"));
-  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ dashboard: true });
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ "group-00": true });
   const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: canAccessAdmin(me) });
 
   const [adminSearch, setAdminSearch] = useState("");
-  useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", "affiliate-studio": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
+  useEffect(() => {
+    const folder = ({
+      overview: "group-00", business: "group-00", radar: "group-00", customers: "group-00", gst: "group-00",
+      tests: "group-01", questions: "group-01", mains: "group-01", materials: "group-01", pdf: "group-01", "nta-engine": "group-01", ca: "group-01", desks: "group-01", desk_posts: "group-01", "eligibility-rules": "group-01", "official-alerts": "group-01",
+      reels: "group-02", "reel-quiz-diagnostics": "group-02", "partner-teachers": "group-02", "affiliate-studio": "group-02",
+      courses: "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03",
+      "theme-studio": "group-04", "brand-footer-app": "group-04", "brand-header": "group-04", "login-slider": "group-04", "footer-studio": "group-04", "exam-hero": "group-04", site: "group-04",
+      roles: "group-05", "auth-keys": "group-05", account: "group-05", "site-controls": "group-05",
+      "saas-tenants": "group-06", media: "group-06",
+    } as Record<string, string>)[activeSection];
+    if (folder) setOpenFolders((current) => ({ ...current, [folder]: true }));
+  }, [activeSection]);
   if (isLoading) return <PageLoader label="Checking admin access" />;
   if (!me) return <Navigate to="/login" replace />;
   if (!canAccessAdmin(me)) {
     return <div className={card + " text-center"} data-testid="admin-forbidden"><p className="font-heading text-xl">Admin access only.</p><p className="mt-1 text-sm text-slate-500">This account is not an admin.</p></div>;
   }
   const folders: { id: string; title: string; items: [string, string, string][] }[] = [
-    { id: "dashboard", title: "Dashboard Overview", items: [["overview", "Live KPI Workspace", "overview"]] },
-    { id: "exams", title: "Exams & Folder Tree", items: [["tests", "Categories, Sub-Exams & Folders", "tests"], ["questions", "Master Question Bank", "tests"], ["mains", "Mains Questions", "mains-material"], ["materials", "Study Materials", "mains-material"]] },
-    { id: "builder", title: "4-Way AI Test Builder", items: [["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"]] },
-    { id: "nta", title: "NTA CBT Engine & Timers", items: [["nta-engine", "CBT Templates, Timers & Rules", "tests"]] },
-    { id: "news", title: "News & Official Auto-Sync", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
-    { id: "reels", title: "Reels & YouTube Sync", items: [["reels", "Reels, Approvals & Channel Sync", "tests"]] },
-    { id: "reel-diagnostics", title: "Reels Quiz Diagnostic Map", items: [["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"]] },
-    { id: "partners", title: "Partner Teachers & Verification", items: [["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "05. Affiliate, Seller Sync & Settlement Studio", "partners"]] },
-    { id: "marketplace", title: "Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"]] },
-    { id: "offers-coins", title: "Offers, Coin Economy & Commissions", items: [["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"]] },
-    { id: "commerce", title: "Multi-Vendor Commerce & Affiliate Sync", items: [["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
-    { id: "saas", title: "SaaS Clients & White-Label DNS", items: [["saas-tenants", "Client Approvals & Domains", "saas"]] },
-    { id: "branding", title: "Branding, UI Studio & Users", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business & Revenue Analytics", "analytics"], ["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["account", "Admin Password", "account"]] },
+    { id: "group-00", title: "00 · Overview & Live Analytics", items: [["overview", "Live KPI Workspace", "overview"], ["business", "Business & Revenue Analytics", "analytics"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["gst", "GST & Invoice Settings", "gst"]] },
+    { id: "group-01", title: "01 · Learning, Folders & Official Alerts", items: [["tests", "Categories, Sub-Exams & Folders", "tests"], ["questions", "Master Question Bank", "tests"], ["mains", "Mains Questions", "mains-material"], ["materials", "Study Materials", "mains-material"], ["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"], ["nta-engine", "CBT Templates, Timers & Rules", "tests"], ["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
+    { id: "group-02", title: "02 · Reels, Partners & Affiliate Studio", items: [["reels", "Reels, Approvals & Channel Sync", "tests"], ["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"], ["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "Affiliate, Seller Sync & Settlement Studio", "partners"]] },
+    { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
+    { id: "group-04", title: "04 · Branding, Appearance & Page Studio", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"]] },
+    { id: "group-05", title: "05 · Admin, Security & Access Controls", items: [["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["site-controls", "Dynamic Buttons & Partner Portal Permissions", "theme"], ["account", "Admin Password", "account"]] },
+    { id: "group-06", title: "06 · Tenants & Media Library", items: [["saas-tenants", "Client Approvals & Domains", "saas"], ["media", "Media Library", "media"]] },
   ];
 
   const canView = (module: string) => isControlPanelUser(me) || (module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys)));
 
   const mappings = [
-    ...folders.flatMap((folder) => folder.items.map(([id, label]) => ({ id, label, target: `/admin?tab=${id}` }))),
-    { id: "affiliate-studio", label: "Marketplace Offers / Affiliate Hub", target: "/offers · /affiliate · /partner" },
+    ...folders.flatMap((folder) => folder.items.map(([id, label]) => ({ id, section: id, label, target: `/admin?tab=${id}` }))),
+    ...SITE_UI_CONTROLS.map((control) => ({ id: `ui-control-${control.key}`, section: "site-controls", label: `${control.label} visibility and name`, target: `/admin?tab=site-controls · ${control.area}` })),
+    ...PORTAL_ACL_ROLES.flatMap((role) => PORTAL_ACL_MODULES.map((module) => ({ id: `portal-acl-${role.key}-${module.key}`, section: "site-controls", label: `${role.label} access: ${module.label}`, target: "/admin?tab=site-controls" }))),
+    { id: "affiliate-hub", section: "affiliate-studio", label: "Marketplace Offers / Affiliate Hub", target: "/offers · /affiliate · /partner" },
   ].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index);
   const mappingMatches = adminSearch.trim() ? mappings.filter((item) => `${item.label} ${item.id} ${item.target}`.toLowerCase().includes(adminSearch.trim().toLowerCase())).slice(0, 8) : [];
 
@@ -1781,9 +1901,10 @@ export default function Admin() {
         <h1 className="mt-2 font-heading text-4xl tracking-tight">Admin</h1>
         <p className="text-sm text-slate-500">Everything here goes live on the site instantly.</p>
       </div>
+      <ServerHeartbeatStudio />
       <div className="sticky top-16 z-40 min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-md backdrop-blur-xl" data-testid="admin-live-mapping-bar">
         <label className="flex items-center gap-2"><Search className="size-5 text-indigo-600"/><input value={adminSearch} onChange={(event) => setAdminSearch(event.target.value)} placeholder="🔍 Search site areas and jump to their Admin mapping…" className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"/></label>
-        {mappingMatches.length > 0 && <div className="mt-2 grid gap-1 border-t pt-2 sm:grid-cols-2">{mappingMatches.map((item) => <button key={item.id} type="button" onClick={() => { setActiveSection(item.id); setAdminSearch(""); }} className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-indigo-50"><span className="font-bold">{item.label}</span><span className="text-slate-500">{item.target}</span></button>)}</div>}
+        {mappingMatches.length > 0 && <div className="mt-2 grid gap-1 border-t pt-2 sm:grid-cols-2">{mappingMatches.map((item) => <button key={item.id} type="button" onClick={() => { setActiveSection(item.section); setAdminSearch(""); window.setTimeout(() => (document.getElementById(item.id) ?? document.getElementById(`admin-content-${item.section}`))?.scrollIntoView({ behavior: "smooth", block: "center" }), 250); }} className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-indigo-50"><span className="font-bold">{item.label}</span><span className="text-slate-500">{item.target}</span></button>)}</div>}
       </div>
       <Tabs value={activeSection} onValueChange={setActiveSection} orientation="vertical">
         <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
@@ -1792,15 +1913,25 @@ export default function Admin() {
               const items = folder.items.filter(([, , module]) => canView(module));
               if (!items.length && me.role !== "admin") return null;
               const expanded = Boolean(openFolders[folder.id]);
-              return <section key={folder.id} className="overflow-hidden rounded-xl border border-slate-100">
-                <button type="button" onClick={() => setOpenFolders({ ...openFolders, [folder.id]: !expanded })} className="flex w-full items-center gap-2 bg-slate-50 px-3 py-2.5 text-left text-xs font-bold text-slate-700 hover:bg-slate-100">
-                  {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}<Folder className="size-4 text-sky-600" /><span>{folder.title}</span>
+              const colors: Record<string, string> = {
+                "group-00": "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100",
+                "group-01": "border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100",
+                "group-02": "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-900 hover:bg-fuchsia-100",
+                "group-03": "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100",
+                "group-04": "border-violet-200 bg-violet-50 text-violet-900 hover:bg-violet-100",
+                "group-05": "border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100",
+                "group-06": "border-slate-200 bg-slate-50 text-slate-900 hover:bg-slate-100",
+              };
+              const folderColor = folder.id === "group-00" ? "text-emerald-600" : folder.id === "group-01" ? "text-sky-600" : folder.id === "group-02" ? "text-fuchsia-600" : folder.id === "group-03" ? "text-amber-600" : folder.id === "group-04" ? "text-violet-600" : folder.id === "group-05" ? "text-rose-600" : "text-slate-600";
+              return <section key={folder.id} className={`overflow-hidden rounded-xl border ${colors[folder.id].split(" ").slice(0, 1).join(" ")}`}>
+                <button type="button" onClick={() => setOpenFolders({ ...openFolders, [folder.id]: !expanded })} className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-bold ${colors[folder.id]}`}>
+                  {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}<Folder className={`size-4 ${folderColor}`} /><span>{folder.title}</span>
                 </button>
                 {expanded && <div className="space-y-1 p-1.5">{items.map(([value, label]) => <TabsTrigger key={value} value={value} data-testid={`admin-tab-${value}`} className="w-full justify-start rounded-lg px-3 py-2 text-left text-xs data-[state=active]:bg-sky-50 data-[state=active]:text-sky-800">{label}</TabsTrigger>)}</div>}
               </section>;
             })}
           </TabsList>
-          <div className="min-w-0 max-w-full overflow-x-hidden">
+          <div id={`admin-content-${activeSection}`} className="min-w-0 max-w-full overflow-x-hidden">
         <TabsContent value="overview" className="mt-6"><Overview /></TabsContent>
         <TabsContent value="business" className="mt-6"><BusinessAnalytics /></TabsContent>
         <TabsContent value="radar" className="mt-6"><Customer360 liveOnly /></TabsContent>
@@ -1814,6 +1945,7 @@ export default function Admin() {
         <TabsContent value="footer-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><FooterStudio /></AdminActionGate></TabsContent>
         <TabsContent value="exam-hero" className="mt-6"><AdminActionGate module="theme" action="can_edit"><ExamNotificationsHeroStudio /></AdminActionGate></TabsContent>
         <TabsContent value="auth-keys" className="mt-6"><AdminActionGate module="keys" action="can_manage_keys"><AuthKeysStudio /></AdminActionGate></TabsContent>
+        <TabsContent value="site-controls" className="mt-6"><AdminActionGate module="theme" action="can_edit"><SiteControlStudio /></AdminActionGate></TabsContent>
         <TabsContent value="site" className="mt-6"><AdminActionGate module="theme" action="can_edit"><SiteEditor /></AdminActionGate></TabsContent>
         <TabsContent value="pdf" className="mt-6"><AdminActionGate module="pdf-converter" action="can_create"><PdfImporter /></AdminActionGate></TabsContent>
         <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>

@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -868,6 +868,9 @@ class SiteSettings(BaseModel):
     contact_email: str = ""
     app_links: list[ProductLink] = []  # uploaded / external mp4 → animated hero background
     nav_items: list[NavItem] = []  # empty → app's default menu
+    ui_controls: dict[str, bool | str] = Field(default_factory=dict)
+    theme_presets: dict[str, Any] = Field(default_factory=dict)
+    portal_acl: dict[str, Any] = Field(default_factory=dict)
     mentor_name: str = "Kalam Sir"  # AI mentor's display name (chat box, headings)
     header_cta_label: str = "Explore Courses"
     header_cta_link: str = "/courses"

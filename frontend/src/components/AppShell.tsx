@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,9 +16,10 @@ import { useAlertFeed } from "@/hooks/useAccess";
 import { apiGet, apiPost } from "@/lib/api";
 import type { Board, BrandHeaderConfig, NavItem, SiteSettings } from "@/lib/types";
 import { endSession } from "@/lib/session";
-import { applyAppearanceTheme, APPEARANCE_THEMES, getAppearanceTheme } from "@/lib/appearanceThemes";
+import { applyAppearanceTheme, APPEARANCE_THEMES, getAppearanceTheme, getEnabledAppearanceThemes } from "@/lib/appearanceThemes";
 import type { AppearanceTheme } from "@/lib/appearanceThemes";
 import { InstallAppButton } from "@/components/InstallAppButton";
+import { isUiControlEnabled, uiControlLabel } from "@/lib/siteControls";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -52,14 +53,14 @@ type OfferNavCategory = { id:string; name:string; parent_id:string };
 type OfferNavItem = { id:string; title:string; brand_name?:string; category_id:string; coins_earned?:number; coins_required?:number };
 type OfferBrandNav = { id:string; brand_name:string; slug:string; vertical:string; product_count:number };
 type OfferProductNav = { id:string; title:string; category:string; subcategory:string; price_inr:number; discount_pct:number };
-function OffersMenu({ mobile=false, onNavigate=()=>undefined }: { mobile?:boolean; onNavigate?:()=>void }) {
+function OffersMenu({ mobile=false, onNavigate=()=>undefined, label="Best Deals" }: { mobile?:boolean; onNavigate?:()=>void; label?:string }) {
   const [open,setOpen]=useState(false);const [activeCategory,setActiveCategory]=useState("");const [activeSub,setActiveSub]=useState("");
   const {data}=useQuery({queryKey:["offers","catalog","navbar"],queryFn:()=>apiGet<{categories:OfferNavCategory[];offers:OfferNavItem[]}>("/offers/catalog"),staleTime:60_000});
   const {data:brands}=useQuery({queryKey:["affiliate","brands","navbar"],queryFn:()=>apiGet<OfferBrandNav[]>("/offers/brands"),staleTime:60_000});
   const firstBrand=brands?.[0];const store=useQuery({queryKey:["affiliate","navbar-store",firstBrand?.slug],queryFn:()=>apiGet<{products:OfferProductNav[]}>(`/offers/brands/${firstBrand?.slug}?limit=8`),enabled:!!firstBrand,staleTime:60_000});
   const categories=data?.categories.filter(c=>!c.parent_id)??[];const selectedCategory=activeCategory||categories[0]?.id||"";const children=data?.categories.filter(c=>c.parent_id===selectedCategory)??[];const selectedChild=activeSub||children[0]?.id||"";const offers=(data?.offers??[]).filter(o=>o.category_id===selectedChild).slice(0,5);
   const linkClass=mobile?"flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3 text-left text-xs font-bold text-amber-900 shadow-sm":"";
-  return mobile?<div className="contents"><button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} data-testid="mobile-nav-offers" className={linkClass}><span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-700"><Coins className="size-5"/></span><span className="flex w-full items-center justify-between">Offers <ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></span></button>{open&&<div className="col-span-2 rounded-2xl border border-amber-200 bg-white p-3"><Link to="/offers" onClick={onNavigate} className="mb-2 flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-900">Browse all offers <ArrowUpRight className="size-4"/></Link>{(brands??[]).map(brand=><Link key={brand.id} to={`/offers/brand/${brand.slug}`} onClick={onNavigate} className="mr-1 inline-flex rounded-full border bg-white px-2.5 py-1.5 text-[10px] font-bold text-indigo-800">{brand.brand_name} · {brand.product_count} products</Link>)}<div className="grid gap-2 sm:grid-cols-3">{categories.map(c=><section key={c.id}><button onClick={()=>{setActiveCategory(c.id);setActiveSub("")}} className={`w-full rounded-lg px-2 py-2 text-left text-xs font-black ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-700"}`}>{c.name}</button>{c.id===selectedCategory&&children.map(child=><div key={child.id}><button onClick={()=>setActiveSub(child.id)} className={`w-full rounded-md px-2 py-1.5 text-left text-[11px] ${child.id===selectedChild?"font-bold text-indigo-700":"text-slate-500"}`}>{child.name}</button>{child.id===selectedChild&&offers.map(o=><Link key={o.id} to="/offers" onClick={onNavigate} className="block truncate px-2 py-1 text-[10px] font-semibold text-slate-700">{o.title} · {o.coins_required?`${o.coins_required} coins`: `+${o.coins_earned??0} coins`}</Link>)}</div>)}</section>)}</div></div>}</div>:<div className="order-6 relative" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)}><div className="flex items-center"><Link to="/offers" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">Offers</Link><button type="button" onClick={()=>setOpen(v=>!v)} aria-label="Open offers mega menu" aria-expanded={open} data-testid="nav-offers-dropdown" className="rounded-full p-2 text-slate-700 hover:bg-amber-50"><ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></button></div>{open&&<div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="offers-mega-dropdown"><div className="grid min-h-64 grid-cols-[245px_280px_1fr]"><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Offer categories</p>{categories.map(c=><button key={c.id} onMouseEnter={()=>{setActiveCategory(c.id);setActiveSub("")}} onClick={()=>setActiveCategory(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Sub-categories</p>{children.map(c=><button key={c.id} onMouseEnter={()=>setActiveSub(c.id)} onClick={()=>setActiveSub(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedChild?"bg-amber-50 text-amber-900":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="p-4"><div className="flex items-center justify-between"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Live offers & deals</p><Link to="/offers" className="text-[10px] font-black text-indigo-700">View all →</Link></div>{firstBrand&&<Link to={`/offers/brand/${firstBrand.slug}`} className="mt-3 block rounded-xl bg-indigo-50 px-3 py-2 text-[10px] font-black text-indigo-800">{firstBrand.brand_name} storefront · {firstBrand.product_count} products</Link>}{offers.map(o=><Link key={o.id} to="/offers" className="mt-2 flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-indigo-200 hover:bg-indigo-50/40"><span className="grid size-9 place-items-center rounded-lg bg-amber-50 text-amber-700"><Coins className="size-4"/></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold">{o.title}</span><span className="text-[10px] text-slate-500">{o.brand_name||"KapaGlobal"}</span></span><span className="text-[10px] font-black text-amber-700">{o.coins_required?`Redeem ${o.coins_required}`:`+${o.coins_earned??0} coins`}</span></Link>)}{!offers.length&&<p className="mt-4 rounded-xl bg-slate-50 p-4 text-xs text-slate-500">Fresh partner deals coming soon.</p>}</div></div></div>}</div>;
+  return mobile?<div className="contents"><button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={open} data-testid="mobile-nav-offers" className={linkClass}><span className="grid size-9 place-items-center rounded-xl bg-amber-100 text-amber-700"><Coins className="size-5"/></span><span className="flex w-full items-center justify-between">{label} <ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></span></button>{open&&<div className="col-span-2 rounded-2xl border border-amber-200 bg-white p-3"><Link to="/offers" onClick={onNavigate} className="mb-2 flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-900">Browse all offers <ArrowUpRight className="size-4"/></Link>{(brands??[]).map(brand=><Link key={brand.id} to={`/offers/brand/${brand.slug}`} onClick={onNavigate} className="mr-1 inline-flex rounded-full border bg-white px-2.5 py-1.5 text-[10px] font-bold text-indigo-800">{brand.brand_name} · {brand.product_count} products</Link>)}<div className="grid gap-2 sm:grid-cols-3">{categories.map(c=><section key={c.id}><button onClick={()=>{setActiveCategory(c.id);setActiveSub("")}} className={`w-full rounded-lg px-2 py-2 text-left text-xs font-black ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-700"}`}>{c.name}</button>{c.id===selectedCategory&&children.map(child=><div key={child.id}><button onClick={()=>setActiveSub(child.id)} className={`w-full rounded-md px-2 py-1.5 text-left text-[11px] ${child.id===selectedChild?"font-bold text-indigo-700":"text-slate-500"}`}>{child.name}</button>{child.id===selectedChild&&offers.map(o=><Link key={o.id} to="/offers" onClick={onNavigate} className="block truncate px-2 py-1 text-[10px] font-semibold text-slate-700">{o.title} · {o.coins_required?`${o.coins_required} coins`: `+${o.coins_earned??0} coins`}</Link>)}</div>)}</section>)}</div></div>}</div>:<div className="order-6 relative" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)}><div className="flex items-center"><Link to="/offers" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">{label}</Link><button type="button" onClick={()=>setOpen(v=>!v)} aria-label="Open offers mega menu" aria-expanded={open} data-testid="nav-offers-dropdown" className="rounded-full p-2 text-slate-700 hover:bg-amber-50"><ChevronDown className={`size-3.5 transition-transform ${open?"rotate-180":""}`}/></button></div>{open&&<div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="offers-mega-dropdown"><div className="grid min-h-64 grid-cols-[245px_280px_1fr]"><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Offer categories</p>{categories.map(c=><button key={c.id} onMouseEnter={()=>{setActiveCategory(c.id);setActiveSub("")}} onClick={()=>setActiveCategory(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedCategory?"bg-indigo-50 text-indigo-800":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="border-r p-3"><p className="px-2 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Sub-categories</p>{children.map(c=><button key={c.id} onMouseEnter={()=>setActiveSub(c.id)} onClick={()=>setActiveSub(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-xs font-bold ${c.id===selectedChild?"bg-amber-50 text-amber-900":"text-slate-600 hover:bg-slate-50"}`}>{c.name}<ChevronRight className="ml-auto size-4"/></button>)}</div><div className="p-4"><div className="flex items-center justify-between"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Live offers & deals</p><Link to="/offers" className="text-[10px] font-black text-indigo-700">View all →</Link></div>{firstBrand&&<Link to={`/offers/brand/${firstBrand.slug}`} className="mt-3 block rounded-xl bg-indigo-50 px-3 py-2 text-[10px] font-black text-indigo-800">{firstBrand.brand_name} storefront · {firstBrand.product_count} products</Link>}{offers.map(o=><Link key={o.id} to="/offers" className="mt-2 flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-indigo-200 hover:bg-indigo-50/40"><span className="grid size-9 place-items-center rounded-lg bg-amber-50 text-amber-700"><Coins className="size-4"/></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold">{o.title}</span><span className="text-[10px] text-slate-500">{o.brand_name||"KapaGlobal"}</span></span><span className="text-[10px] font-black text-amber-700">{o.coins_required?`Redeem ${o.coins_required}`:`+${o.coins_earned??0} coins`}</span></Link>)}{!offers.length&&<p className="mt-4 rounded-xl bg-slate-50 p-4 text-xs text-slate-500">Fresh partner deals coming soon.</p>}</div></div></div>}</div>;
 }
 
 interface ExamCatalogItem {
@@ -242,8 +243,9 @@ function NavPill({ item }: { item: NavItem }) {
 }
 
 function DesktopNav() {
-  const { data: me } = useMe();
   const { data: site } = useSite();
+  const { data: publicSettings } = usePublicSiteSettings();
+  const controls = publicSettings?.ui_controls ?? site?.ui_controls;
   const { pathname } = useLocation();
   const [examsOpen, setExamsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("");
@@ -287,34 +289,34 @@ function DesktopNav() {
     setPinnedExam(id); setActiveExam(id);
   };
   const examHelp = [
-    { label: "Mains PYQ Practice", to: "/pyq-practice", Icon: ClipboardList },
-    { label: "AI Examiner", to: "/ai-examiner", Icon: BrainCircuit },
-    { label: "AI Mentor", to: "/ai-mentor", Icon: Bot },
-    { label: "Study Material", to: "/study-material", Icon: BookOpen },
-  ];
+    { key: "nav_mains_pyq", label: uiControlLabel(controls, "nav_mains_pyq"), to: "/pyq-practice", Icon: ClipboardList },
+    { key: "nav_ai_examiner", label: uiControlLabel(controls, "nav_ai_examiner"), to: "/ai-examiner", Icon: BrainCircuit },
+    { key: "nav_ai_mentor", label: uiControlLabel(controls, "nav_ai_mentor"), to: "/ai-mentor", Icon: Bot },
+    { key: "nav_study_material", label: uiControlLabel(controls, "nav_study_material"), to: "/study-material", Icon: BookOpen },
+  ].filter((item) => isUiControlEnabled(controls, item.key));
   return (
     <nav className="hidden items-center gap-1 rounded-full border border-slate-200/80 bg-white/75 p-1 shadow-[0_10px_35px_-18px_rgba(15,23,42,.45)] backdrop-blur-xl lg:flex" data-testid="desktop-nav">
-      <NavLink to="/current-affairs" className="order-3 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-current-affairs">
-        Current Affairs
+      {isUiControlEnabled(controls, "nav_current_affairs") && <NavLink to="/current-affairs" className="order-3 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-current-affairs">
+        {uiControlLabel(controls, "nav_current_affairs")}
         <span className="relative flex items-center gap-1 rounded-full bg-rose-600 px-1.5 py-0.5 text-[8px] font-black text-white shadow-[0_0_12px_rgba(225,29,72,.75)]">
           <span className="absolute size-2 animate-ping rounded-full bg-rose-300" /><span className="relative size-1.5 rounded-full bg-white" />LIVE
         </span>
-      </NavLink>
-      <NavLink to="/desk/exam-notifications" className="order-1 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
-        Exam Notifications
+      </NavLink>}
+      {isUiControlEnabled(controls, "nav_exam_alerts") && <NavLink to="/desk/exam-notifications" className="order-1 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50" data-testid="nav-link-exam-notifications">
+        {uiControlLabel(controls, "nav_exam_alerts")}
         {site?.new_badge_visible && <span style={{ background: site.new_badge_color }} className="rounded px-1.5 py-0.5 text-[8px] font-black text-white">{site.new_badge_text || "NEW"}</span>}
-      </NavLink>
-      <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Reels</NavLink>
-      <NavLink to="/offers" className="order-6 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Best Deals</NavLink>
-      {site?.ui_controls?.nav_partners !== false && <NavLink to="/partner" className="order-7 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Partners</NavLink>}
-      <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
+      </NavLink>}
+      {isUiControlEnabled(controls, "nav_reels") && <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_reels")}</NavLink>}
+      {isUiControlEnabled(controls, "nav_offers") && <NavLink to="/offers" className="order-6 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_offers")}</NavLink>}
+      {isUiControlEnabled(controls, "nav_partners") && <NavLink to="/partner" className="order-7 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_partners")}</NavLink>}
+      {isUiControlEnabled(controls, "nav_exams") && <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
           if (!pinnedCategory && !pinnedExam) setExamsOpen(false);
         }, 250);
       }}>
         <div className="flex items-center">
-          <Link to="/test-series" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">Exams</Link>
+          <Link to="/test-series" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_exams")}</Link>
           <button type="button" onClick={() => setExamsOpen((open) => !open)} className="rounded-full p-2 text-slate-700 hover:bg-sky-50" data-testid="nav-exams-dropdown" aria-label="Open exam mega dropdown"><ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></button>
         </div>
         {examsOpen && (
@@ -348,8 +350,8 @@ function DesktopNav() {
             </div>
           </div>
         )}
-      </div>
-      <DropdownMenu>
+      </div>}
+      {examHelp.length > 0 && <DropdownMenu>
         <DropdownMenuTrigger data-testid="nav-exam-help" className="order-4 flex items-center gap-1 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 outline-none hover:bg-sky-50">
           Exam Help <ChevronDown className="size-3.5" />
         </DropdownMenuTrigger>
@@ -358,7 +360,7 @@ function DesktopNav() {
             <DropdownMenuItem key={to} render={<Link to={to} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-sky-50"><span className="flex size-8 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-violet-500 text-white shadow-md"><Icon className="size-4" /></span>{label}</Link>} />
           ))}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </nav>
   );
 }
@@ -366,6 +368,8 @@ function DesktopNav() {
 function MobileNav({ onNavigate }: { onNavigate: () => void }) {
   const { data: me } = useMe();
   const { data: site } = useSite();
+  const { data: publicSettings } = usePublicSiteSettings();
+  const controls = publicSettings?.ui_controls ?? site?.ui_controls;
   const [examsOpen, setExamsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("");
   const { data: catalog } = useQuery({
@@ -376,27 +380,27 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
   const categories = catalog?.categories ?? [];
   const active = activeCategory || categories[0]?.id || "";
   const all = [
-    { label: "Exams", to: "/test-series", Icon: Layers, iconStyle: "bg-indigo-50 text-indigo-600" },
-    { label: "Exam Notifications", to: "/desk/exam-notifications", Icon: BellRing, iconStyle: "bg-rose-50 text-rose-600" },
-    { label: "Current Affairs", to: "/current-affairs", Icon: Newspaper, iconStyle: "bg-amber-50 text-amber-600" },
-    { label: "Reels", to: "/reels", Icon: SquarePlay, iconStyle: "bg-fuchsia-50 text-fuchsia-600" },
-    { label: "Best Deals", to: "/offers", Icon: ShoppingBag, iconStyle: "bg-amber-50 text-amber-700" },
-    { label: "Mains PYQ", to: "/pyq-practice", Icon: FileText, iconStyle: "bg-emerald-50 text-emerald-600" },
-    { label: "AI Examiner", to: "/ai-examiner", Icon: Sparkles, iconStyle: "bg-violet-50 text-violet-600" },
-    { label: "AI Mentor", to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
-    { label: "Study Material", to: "/study-material", Icon: BookOpen, iconStyle: "bg-teal-50 text-teal-600" },
-    ...(site?.ui_controls?.nav_partners !== false ? [{ label: "Partners", to: "/partner", Icon: LayoutDashboard, iconStyle: "bg-indigo-50 text-indigo-600" }] : []),
-  ];
+    { key: "nav_exams", label: uiControlLabel(controls, "nav_exams"), to: "/test-series", Icon: Layers, iconStyle: "bg-indigo-50 text-indigo-600" },
+    { key: "nav_exam_alerts", label: uiControlLabel(controls, "nav_exam_alerts"), to: "/desk/exam-notifications", Icon: BellRing, iconStyle: "bg-rose-50 text-rose-600" },
+    { key: "nav_current_affairs", label: uiControlLabel(controls, "nav_current_affairs"), to: "/current-affairs", Icon: Newspaper, iconStyle: "bg-amber-50 text-amber-600" },
+    { key: "nav_reels", label: uiControlLabel(controls, "nav_reels"), to: "/reels", Icon: SquarePlay, iconStyle: "bg-fuchsia-50 text-fuchsia-600" },
+    { key: "nav_offers", label: uiControlLabel(controls, "nav_offers"), to: "/offers", Icon: ShoppingBag, iconStyle: "bg-amber-50 text-amber-700" },
+    { key: "nav_mains_pyq", label: uiControlLabel(controls, "nav_mains_pyq"), to: "/pyq-practice", Icon: FileText, iconStyle: "bg-emerald-50 text-emerald-600" },
+    { key: "nav_ai_examiner", label: uiControlLabel(controls, "nav_ai_examiner"), to: "/ai-examiner", Icon: Sparkles, iconStyle: "bg-violet-50 text-violet-600" },
+    { key: "nav_ai_mentor", label: uiControlLabel(controls, "nav_ai_mentor"), to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
+    { key: "nav_study_material", label: uiControlLabel(controls, "nav_study_material"), to: "/study-material", Icon: BookOpen, iconStyle: "bg-teal-50 text-teal-600" },
+    { key: "nav_partners", label: uiControlLabel(controls, "nav_partners"), to: "/partner", Icon: LayoutDashboard, iconStyle: "bg-indigo-50 text-indigo-600" },
+  ].filter((item) => isUiControlEnabled(controls, item.key));
   const isAdmin = canAccessAdmin(me);
   const tileClass = "flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-slate-200/80 bg-white p-3 text-left text-xs font-bold text-slate-700 shadow-[0_4px_14px_-10px_rgba(15,23,42,.45)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md";
   return (
     <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
       {all.map((item) => {
         const Icon = item.Icon;
-        return item.to === "/offers" ? <OffersMenu key={item.to} mobile onNavigate={onNavigate} /> : item.to === "/test-series" ? (
+        return item.to === "/offers" ? <OffersMenu key={item.to} mobile onNavigate={onNavigate} label={item.label} /> : item.to === "/test-series" ? (
           <button key={item.to} type="button" onClick={() => setExamsOpen((open) => !open)} aria-expanded={examsOpen} data-testid="mobile-nav-test-series" className={tileClass}>
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
-            <span className="flex w-full items-center justify-between">Exams <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
+            <span className="flex w-full items-center justify-between">{item.label} <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
           </button>
         ) : (
           <NavLink key={item.to} to={item.to} onClick={onNavigate} data-testid={`mobile-nav-${slug(item.to)}`}
@@ -454,6 +458,7 @@ function AlertBell() {
 
 function UserArea() {
   const { data: me } = useMe();
+  const { data: siteSettings } = usePublicSiteSettings();
   const { data: coinData } = useQuery({ queryKey: ["coins", "wallet", "header"], queryFn: () => apiGet<{wallet:{balance:number}}> ("/wallet"), enabled: !!me, staleTime: 30_000 });
   const [pwOpen, setPwOpen] = useState(false);
   if (!me) {
@@ -467,7 +472,7 @@ function UserArea() {
   return (
     <div className="flex items-center gap-2">
       {hasAdminPanel && <Link to="/admin" data-testid="header-admin-panel" aria-label="Open Admin Panel" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-800 bg-gradient-to-r from-indigo-700 to-violet-700 px-2 py-2 text-[10px] font-black text-white shadow-md shadow-indigo-900/20 transition hover:-translate-y-0.5 hover:shadow-lg sm:gap-1.5 sm:px-3 sm:text-[11px]"><ShieldCheck className="size-4"/><span>Admin Panel</span></Link>}
-      <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3"><Coins className="size-4 text-amber-500" /><span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"} Coins</span></Link>
+      {isUiControlEnabled(siteSettings?.ui_controls, "header_coin_wallet") && <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3"><Coins className="size-4 text-amber-500" /><span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"} {uiControlLabel(siteSettings?.ui_controls, "header_coin_wallet")}</span></Link>}
       <AlertBell />
       <DropdownMenu>
         <DropdownMenuTrigger data-testid="header-user-menu" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">
@@ -488,20 +493,20 @@ function UserArea() {
   );
 }
 
-function AppearanceStudio({ selectedId, onSelect }: { selectedId: string; onSelect: (theme: AppearanceTheme) => void }) {
+function AppearanceStudio({ selectedId, themes, label, onSelect }: { selectedId: string; themes: readonly AppearanceTheme[]; label: string; onSelect: (theme: AppearanceTheme) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger aria-label="Open Appearance Studio" title="Appearance Studio" className="grid size-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:text-sky-700">
+      <PopoverTrigger aria-label={`Open ${label}`} title={label} className="grid size-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:text-sky-700">
         <Palette className="size-4" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-4">
         <h2 className="text-sm font-bold text-slate-900">Appearance Studio</h2>
         <p className="mt-1 text-xs text-slate-500">Choose a coordinated site theme.</p>
         <div className="relative mx-auto mt-3 aspect-square w-64 max-w-full rounded-full border-2 border-dashed border-slate-200 bg-slate-50">
-          <span className="absolute left-1/2 top-1/2 w-24 -translate-x-1/2 -translate-y-1/2 text-center text-[10px] font-black uppercase tracking-wider text-slate-500">7 preset<br />themes</span>
-          {APPEARANCE_THEMES.map((theme, index) => {
-            const angle = (index / APPEARANCE_THEMES.length) * Math.PI * 2 - Math.PI / 2;
+          <span className="absolute left-1/2 top-1/2 w-24 -translate-x-1/2 -translate-y-1/2 text-center text-[10px] font-black uppercase tracking-wider text-slate-500">Appearance<br />themes</span>
+          {themes.map((theme, index) => {
+            const angle = (index / themes.length) * Math.PI * 2 - Math.PI / 2;
             const selected = selectedId === theme.id;
             return (
               <button key={theme.id} type="button" title={theme.name} aria-label={`Apply ${theme.name} theme`} onClick={() => { onSelect(theme); setOpen(false); }}
@@ -521,10 +526,19 @@ export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   const { data: site } = useSite();
+  const { data: publicSettings } = usePublicSiteSettings();
+  const themes = useMemo(() => getEnabledAppearanceThemes(publicSettings?.theme_presets?.presets), [publicSettings?.theme_presets?.presets]);
+  const defaultThemeId = publicSettings?.theme_presets?.default_id ?? APPEARANCE_THEMES[0].id;
   const [appearanceId, setAppearanceId] = useState(() => window.localStorage.getItem("kapaglobal-appearance-theme") || APPEARANCE_THEMES[0].id);
-  const savedAppearanceId = window.localStorage.getItem("kapaglobal-appearance-theme");
-  const appearance = getAppearanceTheme(appearanceId) || APPEARANCE_THEMES[0];
+  const appearance = getAppearanceTheme(appearanceId, themes) || getAppearanceTheme(defaultThemeId, themes) || APPEARANCE_THEMES[0];
+  useEffect(() => {
+    const savedId = window.localStorage.getItem("kapaglobal-appearance-theme");
+    const selected = getAppearanceTheme(savedId, themes) ?? getAppearanceTheme(defaultThemeId, themes) ?? APPEARANCE_THEMES[0];
+    if (selected.id !== appearanceId) setAppearanceId(selected.id);
+    applyAppearanceTheme(selected);
+  }, [appearanceId, defaultThemeId, themes]);
   const selectAppearance = (theme: AppearanceTheme) => {
+    if (!getAppearanceTheme(theme.id, themes)) return;
     setAppearanceId(theme.id);
     window.localStorage.setItem("kapaglobal-appearance-theme", theme.id);
     applyAppearanceTheme(theme);
@@ -541,11 +555,11 @@ export function SiteHeader() {
           </div>
         </div>
       )}
-      <header className="relative flex min-h-16 items-center justify-between gap-3 px-4 py-2 backdrop-blur-xl sm:px-6" style={{ background: `${savedAppearanceId ? appearance.navbar : site?.navbar_background || "#FFFFFF"}D9` }}>
+      <header className="relative flex min-h-16 items-center justify-between gap-3 px-4 py-2 backdrop-blur-xl sm:px-6" style={{ background: `${appearance.navbar}D9` }}>
         <div className="min-w-0 max-w-[42vw] shrink-0 lg:max-w-[360px]"><Logo /></div>
         <DesktopNav />
         <div className="flex shrink-0 items-center gap-2">
-          <AppearanceStudio selectedId={appearanceId} onSelect={selectAppearance} />
+          {isUiControlEnabled(publicSettings?.ui_controls ?? site?.ui_controls, "header_theme_wheel") && <AppearanceStudio selectedId={appearanceId} themes={themes} label={uiControlLabel(publicSettings?.ui_controls ?? site?.ui_controls, "header_theme_wheel")} onSelect={selectAppearance} />}
           <UserArea />
           <div className="hidden 2xl:block"><InstallAppButton compact /></div>
           <Sheet open={open} onOpenChange={setOpen}>
@@ -566,6 +580,7 @@ export function SiteHeader() {
 export function SiteFooter() {
   const { data: site } = useSite();
   const { data: publicSettings } = usePublicSiteSettings();
+  const controls = publicSettings?.ui_controls ?? site?.ui_controls;
   const { data: tenant } = useQuery({ queryKey: ["tenant-resolve", window.location.host, new URLSearchParams(window.location.search).get("tenant")], queryFn: () => { const preview=new URLSearchParams(window.location.search).get("tenant");return apiGet<{status:string;brand_name?:string;logo_url?:string;footer_text?:string}>(`/tenant/resolve${preview?`?tenant=${encodeURIComponent(preview)}`:""}`) }, staleTime: 60_000 });
   const footer = site?.footer_config;
   const footerRef = useRef<HTMLElement>(null);
@@ -575,7 +590,7 @@ export function SiteFooter() {
     const rect = footerRef.current.getBoundingClientRect();
     setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
   };
-  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2"><Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link><Link to="/login?role=partner" className="font-bold text-sky-200 hover:text-white">Partner / Vendor Login</Link><Link to="/affiliate" className="font-semibold text-emerald-300">Affiliate Program (Earn on Instagram &amp; YouTube)</Link></div></footer>;
+  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2">{isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">{uiControlLabel(controls, "footer_brand_pitch")}</Link>}{isUiControlEnabled(controls, "footer_partner_login") && <Link to="/login?role=partner" className="font-bold text-sky-200 hover:text-white">{uiControlLabel(controls, "footer_partner_login")}</Link>}{isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" className="font-semibold text-emerald-300">{uiControlLabel(controls, "footer_affiliate")}</Link>}</div></footer>;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
   const tenantReady = tenant?.status === "ready";
@@ -655,10 +670,10 @@ export function SiteFooter() {
         <div className="mx-auto flex w-full max-w-[1320px] min-w-0 flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
           <div className="flex flex-wrap gap-4">
-            <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">Partner / Brand Pitch With Us</Link>
+            {isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">{uiControlLabel(controls, "footer_brand_pitch")}</Link>}
             {(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}
-            {site?.ui_controls?.nav_partners !== false && <Link to="/partner" className="font-semibold text-sky-200">Partner / Vendor Login</Link>}
-            {site?.ui_controls?.footer_affiliate !== false && <Link to="/affiliate" className="font-semibold text-emerald-300">Affiliate Program (Earn on Instagram &amp; YouTube)</Link>}
+            {isUiControlEnabled(controls, "footer_partner_login") && <Link to="/login?role=partner" className="font-semibold text-sky-200">{uiControlLabel(controls, "footer_partner_login")}</Link>}
+            {isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" className="font-semibold text-emerald-300">{uiControlLabel(controls, "footer_affiliate")}</Link>}
           </div>
         </div>
       </div>
@@ -669,7 +684,7 @@ export function SiteFooter() {
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   return (
-    <div className={`min-h-svh w-full min-w-0 overflow-x-hidden text-slate-900 ${pathname.startsWith("/teacher/") ? "bg-transparent" : "bg-[#F8FAFC]"}`}>
+    <div className={`min-h-svh w-full min-w-0 overflow-x-hidden text-slate-900 ${pathname.startsWith("/teacher/") ? "bg-transparent" : ""}`} style={pathname.startsWith("/teacher/") ? undefined : { backgroundColor: "var(--appearance-background, #F8FAFC)", color: "var(--appearance-text, #0F172A)" }}>
       <SiteHeader />
       <main className="mx-auto w-full max-w-[1320px] min-w-0 overflow-x-hidden px-4 py-8 sm:px-6">{children}</main>
       <SiteFooter />

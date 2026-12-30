@@ -2,6 +2,8 @@ import asyncio
 import importlib
 import inspect
 import logging
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
 from fastapi.encoders import jsonable_encoder
@@ -40,10 +42,59 @@ logger = logging.getLogger(__name__)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
+KEEP_ALIVE_INTERVAL_SECONDS = 540
+KEEP_ALIVE_LOG_LIMIT = 20
+_KEEP_ALIVE_LOGS: deque[dict] = deque(maxlen=KEEP_ALIVE_LOG_LIMIT)
+_SERVER_STARTED_AT = datetime.now(timezone.utc)
+_SERVER_STARTED_MONOTONIC = time.monotonic()
+
+
+def _public_backend_health_url() -> str:
+    base_url = os.getenv("PUBLIC_BACKEND_URL", "https://endof2026.onrender.com").strip().rstrip("/")
+    if base_url.endswith("/api/health"):
+        return base_url
+    if base_url.endswith("/api"):
+        return f"{base_url}/health"
+    return f"{base_url}/api/health"
+
+
+def _record_keep_alive(status: str, latency_ms: float, source: str = "self-ping") -> dict:
+    entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "latency_ms": round(latency_ms, 2),
+        "status": status,
+        "source": source,
+    }
+    _KEEP_ALIVE_LOGS.append(entry)
+    logger.info(
+        "Backend keep-alive timestamp=%s latency_ms=%s status=%s source=%s",
+        entry["timestamp"],
+        entry["latency_ms"],
+        status,
+        source,
+    )
+    return entry
+
+
+async def keep_server_awake_loop() -> None:
+    while True:
+        await asyncio.sleep(KEEP_ALIVE_INTERVAL_SECONDS)
+        started = time.perf_counter()
+        status = "ok"
+        try:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                response = await client.get(_public_backend_health_url())
+            if not response.is_success:
+                status = f"http_{response.status_code}"
+        except httpx.HTTPError as exc:
+            status = "error"
+            logger.warning("Backend keep-alive request failed: %s", type(exc).__name__)
+        _record_keep_alive(status, (time.perf_counter() - started) * 1000)
 
 # MongoDB connection
 from lib.db import client, db, ensure_indexes
 from lib.tenant import content_scope, tenant_id_for_host
+from lib.auth import require_user as _require_user
 
 
 async def _run_startup_action(action):
@@ -172,6 +223,9 @@ async def lifespan(app: FastAPI):
         from routers.commerce import sync_loop
         app.state.affiliate_catalog_sync_task = _start_background_task(app, "affiliate catalog auto-sync", sync_loop())
     await _run_startup_action(start_affiliate_catalog_sync)
+    app.state.keep_alive_task = _start_background_task(
+        app, "server keep-alive", keep_server_awake_loop()
+    )
     yield
     for task in app.state.startup_tasks:
         if not task.done():
@@ -286,12 +340,81 @@ async def api_health():
     return {"status": "ok", "db_connected": True}
 
 
+def _uptime_snapshot() -> dict:
+    uptime_seconds = max(0, int(time.monotonic() - _SERVER_STARTED_MONOTONIC))
+    days, remainder = divmod(uptime_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return {
+        "uptime_seconds": uptime_seconds,
+        "uptime": f"{days}d {hours}h {minutes}m {seconds}s",
+        "started_at": _SERVER_STARTED_AT.isoformat(),
+    }
+
+
+async def _require_super_admin(request: Request) -> dict:
+    user = await _require_user(request)
+    email = str(user.get("email", "")).strip().lower()
+    verified = user.get("is_verified") is True and user.get("email_verified") is True
+    if email == "kkchy15121996@gmail.com" and verified:
+        return user
+    raise HTTPException(status_code=403, detail="super admin access only")
+
+
+@app.get("/api/admin/server-status")
+async def get_admin_server_status(_admin: dict = Depends(_require_super_admin)):
+    started = time.perf_counter()
+    db_connected = True
+    try:
+        await db.command("ping")
+        db_latency_ms = round((time.perf_counter() - started) * 1000, 2)
+    except PyMongoError as exc:
+        db_connected = False
+        db_latency_ms = None
+        logger.warning("Admin server status database ping failed: %s", type(exc).__name__)
+    return {
+        **_uptime_snapshot(),
+        "status": "online" if db_connected else "degraded",
+        "db_connected": db_connected,
+        "db_latency_ms": db_latency_ms,
+        "keep_alive_logs": list(reversed(_KEEP_ALIVE_LOGS)),
+        "keep_alive_interval_seconds": KEEP_ALIVE_INTERVAL_SECONDS,
+    }
+
+
+@app.post("/api/admin/server-wake-sync")
+async def wake_and_sync_server(_admin: dict = Depends(_require_super_admin)):
+    started = time.perf_counter()
+    try:
+        await db.command("ping")
+        settings = await db.site_settings.find_one(
+            {"key": "main"},
+            {"_id": 0, "updated_at": 1},
+        )
+    except PyMongoError as exc:
+        _record_keep_alive("degraded", (time.perf_counter() - started) * 1000, "admin-sync")
+        logger.warning("Admin wake-and-sync failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Backend or settings database is unavailable") from exc
+    latency_ms = (time.perf_counter() - started) * 1000
+    _record_keep_alive("ok", latency_ms, "admin-sync")
+    return {
+        **_uptime_snapshot(),
+        "ok": True,
+        "status": "online",
+        "db_connected": True,
+        "db_latency_ms": round(latency_ms, 2),
+        "settings_synced": settings is not None,
+        "settings_updated_at": settings.get("updated_at") if settings else None,
+        "keep_alive_logs": list(reversed(_KEEP_ALIVE_LOGS)),
+    }
+
+
 # --- LOCAL_UPLOAD_FIX_START ---
 import uuid as _uuid, shutil as _shutil
 from pathlib import Path as _Path
 from fastapi import UploadFile as _UploadFile, File as _File, Form as _Form, Depends as _Depends
 from fastapi.responses import FileResponse as _FileResponse
-from lib.auth import require_admin as _require_admin, require_user as _require_user, current_user as _current_user_optional
+from lib.auth import require_admin as _require_admin, current_user as _current_user_optional, require_any_portal_permission as _require_any_portal_permission, require_portal_permission as _require_portal_permission
 
 _UPLOAD_DIR = _Path(__file__).resolve().parent / "uploads"
 
@@ -367,6 +490,8 @@ class PublicSiteSettingsUpdate(BaseModel):
     offer_guardrails: dict | None = None
     affiliate_rules: dict | None = None
     ui_controls: dict | None = None
+    theme_presets: dict | None = None
+    portal_acl: dict | None = None
     render_deploy_hook_url: str | None = None
 
 
@@ -592,6 +717,84 @@ class ApiSyncPush(IngestBase):
     payload: str
 
 
+UI_CONTROL_LABELS = {
+    "nav_exams": "Exams",
+    "nav_exam_alerts": "Exam Notifications",
+    "nav_current_affairs": "Current Affairs",
+    "nav_reels": "Reels",
+    "nav_offers": "Best Deals",
+    "nav_mains_pyq": "Mains PYQ",
+    "nav_ai_mentor": "AI Mentor",
+    "nav_ai_examiner": "AI Examiner",
+    "nav_study_material": "Study Material",
+    "nav_partners": "Partners",
+    "header_coin_wallet": "Coins",
+    "header_theme_wheel": "Appearance Studio",
+    "footer_partner_login": "Partner / Vendor Login",
+    "footer_brand_pitch": "Partner / Brand Pitch With Us",
+    "footer_affiliate": "Affiliate Program (Earn on Instagram & YouTube)",
+    "login_demo_button": "1-Click Demo Student Login →",
+    "login_google_button": "Continue with Google",
+}
+
+DEFAULT_THEME_PRESETS = {
+    "default_id": "kapaglobal-original",
+    "presets": [
+        {"id": "kapaglobal-original", "name": "KapaGlobal Original", "enabled": True, "primary": "#4F46E5", "secondary": "#059669", "accent": "#0284C7", "navbar": "#FFFFFF", "card": "#FFFFFF", "background": "#F8FAFC", "text": "#0F172A", "font": "Plus Jakarta Sans", "heading_font": "Plus Jakarta Sans", "surface_style": "editorial"},
+        {"id": "apple-glass", "name": "Apple Glass", "enabled": True, "primary": "#0A84FF", "secondary": "#5AC8FA", "accent": "#30D158", "navbar": "#F8FAFC", "card": "#FFFFFF", "background": "#F3F7FC", "text": "#172033", "font": "Inter", "heading_font": "Inter", "surface_style": "glass"},
+        {"id": "notion-paper", "name": "Notion Paper", "enabled": True, "primary": "#37352F", "secondary": "#787774", "accent": "#9B9A97", "navbar": "#FBF9F5", "card": "#FFFFFF", "background": "#FBF9F5", "text": "#292823", "font": "Inter", "heading_font": "Newsreader", "surface_style": "paper"},
+        {"id": "linear-midnight", "name": "Linear Midnight", "enabled": True, "primary": "#8B5CF6", "secondary": "#60A5FA", "accent": "#22D3EE", "navbar": "#0B0D12", "card": "#171A21", "background": "#0B0D12", "text": "#ECEEF2", "font": "Space Grotesk", "heading_font": "Space Grotesk", "surface_style": "midnight"},
+        {"id": "stripe-indigo", "name": "Stripe Indigo", "enabled": True, "primary": "#635BFF", "secondary": "#00D4FF", "accent": "#7A73FF", "navbar": "#FFFFFF", "card": "#FFFFFF", "background": "#F5F6FF", "text": "#111827", "font": "Inter", "heading_font": "Inter", "surface_style": "elevated"},
+        {"id": "duolingo-mint", "name": "Duolingo Mint", "enabled": True, "primary": "#58CC02", "secondary": "#1CB0F6", "accent": "#FFC800", "navbar": "#F7FFF2", "card": "#FFFFFF", "background": "#F3FBEF", "text": "#17251A", "font": "Plus Jakarta Sans", "heading_font": "Plus Jakarta Sans", "surface_style": "mint"},
+        {"id": "bloomberg-gold", "name": "Bloomberg Gold", "enabled": True, "primary": "#F59E0B", "secondary": "#D7A512", "accent": "#F5C542", "navbar": "#11100D", "card": "#1F1C16", "background": "#11100D", "text": "#F7F2E7", "font": "Inter", "heading_font": "Space Grotesk", "surface_style": "executive"},
+    ],
+}
+
+PORTAL_ACL_MODULES = (
+    "sync", "folders", "quiz", "analytics", "offers", "storefront",
+    "blog", "seller-offers", "payouts", "affiliate-links",
+    "affiliate-analytics", "affiliate-payouts",
+)
+PORTAL_ACL_ACTIONS = ("can_view", "can_create", "can_edit", "can_delete")
+
+
+def _portal_acl_role(view: set[str], create: set[str] | None = None, edit: set[str] | None = None) -> dict:
+    create = create or set()
+    edit = edit or set()
+    return {
+        module: {
+            "can_view": module in view,
+            "can_create": module in create,
+            "can_edit": module in edit,
+            "can_delete": False,
+        }
+        for module in PORTAL_ACL_MODULES
+    }
+
+
+DEFAULT_PORTAL_ACL = {
+    "partner": _portal_acl_role(
+        {"sync", "folders", "quiz", "analytics", "offers", "storefront", "blog", "seller-offers", "payouts"},
+        {"sync", "folders", "offers", "seller-offers", "blog", "payouts"},
+        {"sync", "folders", "quiz", "offers", "storefront", "seller-offers", "blog"},
+    ),
+    "seller": _portal_acl_role(
+        {"analytics", "storefront", "seller-offers", "payouts"},
+        {"seller-offers", "payouts"},
+        {"seller-offers"},
+    ),
+    "vendor": _portal_acl_role(
+        {"analytics", "offers", "storefront", "payouts"},
+        {"offers", "payouts"},
+        {"offers", "storefront"},
+    ),
+    "affiliate": _portal_acl_role(
+        {"affiliate-links", "affiliate-analytics", "affiliate-payouts"},
+        {"affiliate-links", "affiliate-payouts"},
+        {"affiliate-payouts"},
+    ),
+}
+
 PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "brand_name": "KapaGlobal",
     "footer_watermark": "KAPAGLOBAL",
@@ -640,7 +843,12 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
         "auto_expire_past_dates": True,
     },
     "affiliate_rules": {"creator_share_pct": 60, "platform_share_pct": 40},
-    "ui_controls": {"nav_partners": True, "footer_affiliate": True},
+    "ui_controls": {
+        **{key: True for key in UI_CONTROL_LABELS},
+        **{f"{key}_label": label for key, label in UI_CONTROL_LABELS.items()},
+    },
+    "theme_presets": DEFAULT_THEME_PRESETS,
+    "portal_acl": DEFAULT_PORTAL_ACL,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
     "coin_economy": {"coin_to_inr_rate": 1.0, "max_coin_discount_pct": 50, "reel_watch_coins": 2, "quiz_complete_coins": 10, "mock_test_coins": 25, "daily_streak_coins": 5, "partner_offer_min_coins": 10, "partner_offer_max_coins": 500, "referral_visit_coins": 2, "referral_conversion_coins": 10},
     "section_guides": {},
@@ -786,6 +994,29 @@ def _public_site_settings_response(
     saved_auth_stage = values.get("auth_stage")
     if isinstance(saved_auth_stage, dict):
         out["auth_stage"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["auth_stage"], **saved_auth_stage}
+    saved_controls = values.get("ui_controls")
+    out["ui_controls"] = {
+        **PUBLIC_SITE_SETTINGS_DEFAULTS["ui_controls"],
+        **(saved_controls if isinstance(saved_controls, dict) else {}),
+    }
+    saved_presets = values.get("theme_presets")
+    if isinstance(saved_presets, dict) and isinstance(saved_presets.get("presets"), list):
+        out["theme_presets"] = {
+            **DEFAULT_THEME_PRESETS,
+            **saved_presets,
+        }
+    saved_acl = values.get("portal_acl")
+    if isinstance(saved_acl, dict):
+        out["portal_acl"] = {
+            role: {
+                module: {
+                    **DEFAULT_PORTAL_ACL[role][module],
+                    **(saved_acl.get(role, {}).get(module, {}) if isinstance(saved_acl.get(role), dict) and isinstance(saved_acl.get(role, {}).get(module), dict) else {}),
+                }
+                for module in PORTAL_ACL_MODULES
+            }
+            for role in DEFAULT_PORTAL_ACL
+        }
     out["auth_integrations"] = _public_auth_integrations(values, auth_config)
     out["apk_download_count"] = download_count
     return out
@@ -829,6 +1060,69 @@ def _validated_render_deploy_hook(value: object) -> str | None:
     return hook
 
 
+def _validated_theme_presets(value: object) -> dict:
+    if not isinstance(value, dict) or set(value) - {"default_id", "presets"}:
+        raise HTTPException(status_code=422, detail="theme_presets must contain default_id and presets only")
+    presets = value.get("presets")
+    if not isinstance(presets, list) or len(presets) != len(DEFAULT_THEME_PRESETS["presets"]):
+        raise HTTPException(status_code=422, detail="theme_presets must contain all seven presets")
+    defaults = {preset["id"]: preset for preset in DEFAULT_THEME_PRESETS["presets"]}
+    normalized = []
+    preset_fields = set(next(iter(defaults.values())))
+    for preset in presets:
+        if not isinstance(preset, dict) or set(preset) - preset_fields:
+            raise HTTPException(status_code=422, detail="A theme preset contains unsupported fields")
+        preset_id = preset.get("id")
+        if preset_id not in defaults or preset_id in {item["id"] for item in normalized}:
+            raise HTTPException(status_code=422, detail="Theme preset IDs must match the seven built-in presets")
+        merged = {**defaults[preset_id], **preset}
+        if not isinstance(merged["name"], str) or not merged["name"].strip() or len(merged["name"]) > 80:
+            raise HTTPException(status_code=422, detail="Theme preset names must contain 1 to 80 characters")
+        if not isinstance(merged["enabled"], bool):
+            raise HTTPException(status_code=422, detail="Theme preset enabled values must be boolean")
+        for key in ("primary", "secondary", "accent", "navbar", "card", "background", "text"):
+            if not isinstance(merged[key], str) or re.fullmatch(r"#[0-9A-Fa-f]{6}", merged[key]) is None:
+                raise HTTPException(status_code=422, detail=f"Invalid theme color: {key}")
+        for key in ("font", "heading_font"):
+            if merged[key] not in {"Plus Jakarta Sans", "Inter", "Newsreader", "Space Grotesk", "DM Sans", "Lora", "Outfit", "Sora"}:
+                raise HTTPException(status_code=422, detail=f"Unsupported theme font: {key}")
+        if merged["surface_style"] not in {"editorial", "glass", "paper", "midnight", "elevated", "mint", "executive"}:
+            raise HTTPException(status_code=422, detail="Unsupported theme surface style")
+        normalized.append(merged)
+    if {preset["id"] for preset in normalized} != set(defaults):
+        raise HTTPException(status_code=422, detail="All seven built-in theme presets are required")
+    default_id = value.get("default_id")
+    if default_id not in defaults or not next(preset for preset in normalized if preset["id"] == default_id)["enabled"]:
+        raise HTTPException(status_code=422, detail="The default theme must be an enabled preset")
+    return {"default_id": default_id, "presets": normalized}
+
+
+def _validated_portal_acl(value: object, current: object) -> dict:
+    if not isinstance(value, dict) or set(value) - set(DEFAULT_PORTAL_ACL):
+        raise HTTPException(status_code=422, detail="portal_acl contains unsupported roles")
+    current_acl = current if isinstance(current, dict) else {}
+    merged = {
+        role: {
+            module: {
+                **DEFAULT_PORTAL_ACL[role][module],
+                **(current_acl.get(role, {}).get(module, {}) if isinstance(current_acl.get(role), dict) and isinstance(current_acl.get(role, {}).get(module), dict) else {}),
+            }
+            for module in PORTAL_ACL_MODULES
+        }
+        for role in DEFAULT_PORTAL_ACL
+    }
+    for role, modules in value.items():
+        if not isinstance(modules, dict) or set(modules) - set(PORTAL_ACL_MODULES):
+            raise HTTPException(status_code=422, detail=f"portal_acl.{role} contains unsupported modules")
+        for module, permissions in modules.items():
+            if not isinstance(permissions, dict) or set(permissions) - set(PORTAL_ACL_ACTIONS):
+                raise HTTPException(status_code=422, detail=f"portal_acl.{role}.{module} contains unsupported actions")
+            if any(not isinstance(enabled, bool) for enabled in permissions.values()):
+                raise HTTPException(status_code=422, detail="Portal permission values must be boolean")
+            merged[role][module].update(permissions)
+    return merged
+
+
 async def _apk_download_count() -> int:
     doc = await db.apk_downloads.find_one({"key": "main"}, {"count": 1}) or {}
     return int(doc.get("count", 0))
@@ -853,20 +1147,48 @@ async def _require_site_settings_admin(request: Request) -> dict:
     return await _require_admin(request)
 
 
+def _partner_request_permission(request: Request) -> tuple[str, str] | None:
+    path = request.url.path
+    method = request.method.upper()
+    if path in {"/api/partner/reels", "/api/partner/reels/import-youtube"} and method == "POST":
+        return "sync", "can_create"
+    if path == "/api/partner/my-reels" and method == "GET":
+        return "sync", "can_view"
+    if path.startswith("/api/partner/reels/") and path.endswith("/quiz") and method == "PUT":
+        return "quiz", "can_edit"
+    if path == "/api/partner/profile":
+        return ("sync", "can_edit") if method in {"PUT", "POST"} else ("sync", "can_view")
+    if path == "/api/partner/channel/sync" and method == "POST":
+        return "sync", "can_edit"
+    if path == "/api/partner/articles":
+        return ("blog", "can_create") if method == "POST" else ("blog", "can_view")
+    if path.startswith("/api/partner/folders"):
+        return {"GET": ("folders", "can_view"), "POST": ("folders", "can_create"), "PUT": ("folders", "can_edit"), "DELETE": ("folders", "can_delete")}.get(method)
+    if path == "/api/partner/analytics" and method == "GET":
+        return "analytics", "can_view"
+    if path == "/api/partner/deals" and method == "GET":
+        return "seller-offers", "can_view"
+    if path.startswith("/api/partner/deals/") and method == "POST":
+        return "seller-offers", "can_create"
+    if path == "/api/partner/offer-sync/key" and method == "POST":
+        return "seller-offers", "can_edit"
+    if path == "/api/partner/webhook/conversion" and method == "POST":
+        return "seller-offers", "can_edit"
+    if path == "/api/partner/tenants" and method == "POST":
+        return "storefront", "can_create"
+    if path.startswith("/api/reels/") and path.endswith("/reply") and method == "POST":
+        return "sync", "can_edit"
+    return None
+
+
 async def _require_partner(request: Request) -> dict:
     user = await _require_user(request)
-    if user.get("partner_id"):
-        return user
-    raise HTTPException(status_code=403, detail="partner access only")
-
-
-async def _require_super_admin(request: Request) -> dict:
-    user = await _require_user(request)
-    email = str(user.get("email", "")).strip().lower()
-    verified = user.get("is_verified") is True and user.get("email_verified") is True
-    if email == "kkchy15121996@gmail.com" and verified:
-        return user
-    raise HTTPException(status_code=403, detail="super admin access only")
+    if not user.get("partner_id"):
+        raise HTTPException(status_code=403, detail="partner access only")
+    permission = _partner_request_permission(request)
+    if permission:
+        await _require_portal_permission(user, *permission)
+    return user
 
 
 def _official_host_allowed(host: str, explicit_domain: str = "") -> bool:
@@ -1916,7 +2238,9 @@ async def resolve_tenant(request: Request, tenant: str = ""):
 
 @app.post("/api/saas/tenants")
 @app.post("/api/partner/tenants")
-async def create_saas_tenant(body: TenantCreateIn, user: dict = Depends(_require_user)):
+async def create_saas_tenant(body: TenantCreateIn, request: Request, user: dict = Depends(_require_user)):
+    if request.url.path == "/api/partner/tenants":
+        user = await _require_partner(request)
     if body.plan_tier not in {"Free Trial", "Growth ₹999/mo", "White-Label Pro ₹2999/mo"}:
         raise HTTPException(422, "unsupported SaaS plan")
     slug = body.slug.lower().strip("-")
@@ -2034,7 +2358,7 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
-    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "ui_controls")):
+    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "ui_controls", "theme_presets", "portal_acl")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for marketplace and affiliate settings")
@@ -2296,12 +2620,21 @@ async def update_public_site_settings(
         updates["affiliate_rules"] = {"creator_share_pct": creator_pct, "platform_share_pct": platform_pct}
     if "ui_controls" in updates:
         controls = updates["ui_controls"]
-        if not isinstance(controls, dict) or any(key not in {"nav_partners", "footer_affiliate"} for key in controls):
+        if not isinstance(controls, dict) or any(key not in PUBLIC_SITE_SETTINGS_DEFAULTS["ui_controls"] for key in controls):
             raise HTTPException(status_code=422, detail="ui_controls contains unsupported controls")
-        if any(not isinstance(value, bool) for value in controls.values()):
-            raise HTTPException(status_code=422, detail="ui_controls values must be booleans")
+        for key, value in controls.items():
+            if key.endswith("_label"):
+                if not isinstance(value, str) or len(value.strip()) > 80:
+                    raise HTTPException(status_code=422, detail=f"{key} must be text of at most 80 characters")
+            elif not isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"{key} must be boolean")
         current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "ui_controls": 1}) or {}
         updates["ui_controls"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["ui_controls"], **(current.get("ui_controls") or {}), **controls}
+    if "theme_presets" in updates:
+        updates["theme_presets"] = _validated_theme_presets(updates["theme_presets"])
+    if "portal_acl" in updates:
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1}) or {}
+        updates["portal_acl"] = _validated_portal_acl(updates["portal_acl"], current.get("portal_acl"))
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         from auth_providers import get_auth_config
@@ -3224,6 +3557,9 @@ async def reel_comment(reel_id: str, body: ReelCommentIn, request: Request, user
 async def _require_partner_or_admin(request: Request) -> dict:
     user = await _require_user(request)
     if user.get("partner_id"):
+        permission = _partner_request_permission(request)
+        if permission:
+            await _require_portal_permission(user, *permission)
         return user
     if str(user.get("email","")).lower() == "kkchy15121996@gmail.com" and user.get("is_verified") is True and user.get("email_verified") is True:
         return user
@@ -3336,6 +3672,8 @@ async def regenerate_reel_quiz(reel_id: str, body: dict, request: Request):
     is_admin = str(user.get("email", "")).lower() == "kkchy15121996@gmail.com" and user.get("is_verified") is True and user.get("email_verified") is True
     if not is_admin and str(user.get("partner_id", "")) != str(reel.get("teacher_id", "")):
         raise HTTPException(403, "only the owning partner or super admin can regenerate this quiz")
+    if not is_admin:
+        await _require_portal_permission(user, "quiz", "can_edit")
     try:
         return await _generate_reel_quiz(reel, body.get("question_count"), body.get("duration_minutes"))
     except HTTPException:
@@ -4659,6 +4997,7 @@ async def tracked_offer_redirect(offer_id: str, request: Request, aff: str = "",
 
 @app.post("/api/affiliates/join")
 async def affiliate_join(user: dict = Depends(_require_user)):
+    await _require_portal_permission(user, "affiliate-links", "can_create", "affiliate")
     user_id = str(user["id"])
     existing = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0})
     if existing:
@@ -4681,6 +5020,15 @@ async def affiliate_join(user: dict = Depends(_require_user)):
 
 @app.get("/api/affiliates/me")
 async def affiliate_me(user: dict = Depends(_require_user)):
+    await _require_any_portal_permission(
+        user,
+        [
+            ("affiliate-links", "can_view"),
+            ("affiliate-analytics", "can_view"),
+            ("affiliate-payouts", "can_view"),
+        ],
+        "affiliate",
+    )
     profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0})
     if not profile:
         return {"joined": False}
@@ -4702,11 +5050,34 @@ async def affiliate_me(user: dict = Depends(_require_user)):
         slot = per_offer.setdefault(click["offer_id"], {"offer_id": click["offer_id"], "title": product_names.get(click["offer_id"], "Product"), "clicks": 0})
         slot["clicks"] += 1
     user_doc = await db.users.find_one({"id": user_id}, {"_id": 0, "share_coins": 1}) or {}
-    return jsonable_encoder({"joined": True, "profile": profile, "kpis": {"views": len(clicks), "clicks": len(clicks), "conversions": len(conversions), "pending_commission_inr": round(max(0, earned - paid), 2), "paid_earnings_inr": round(paid, 2), "share_coins": int(user_doc.get("share_coins", 0) or 0)}, "daily": daily, "products": list(per_offer.values()), "payouts": payouts})
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1}) or {}
+    portal_acl = settings.get("portal_acl")
+    affiliate_permissions = portal_acl.get("affiliate", {}) if isinstance(portal_acl, dict) else {}
+    response = {
+        "joined": True,
+        "profile": profile,
+        "kpis": {"views": len(clicks), "clicks": len(clicks), "conversions": len(conversions), "pending_commission_inr": round(max(0, earned - paid), 2), "paid_earnings_inr": round(paid, 2), "share_coins": int(user_doc.get("share_coins", 0) or 0)},
+        "daily": daily,
+        "products": list(per_offer.values()),
+        "payouts": payouts,
+    }
+    if isinstance(affiliate_permissions.get("affiliate-analytics"), dict) and affiliate_permissions["affiliate-analytics"].get("can_view") is False:
+        response.pop("kpis")
+        response.pop("daily")
+    if isinstance(affiliate_permissions.get("affiliate-links"), dict) and affiliate_permissions["affiliate-links"].get("can_view") is False:
+        response.pop("products")
+    if isinstance(affiliate_permissions.get("affiliate-payouts"), dict) and affiliate_permissions["affiliate-payouts"].get("can_view") is False:
+        response["profile"] = {key: value for key, value in profile.items() if key != "upi_id"}
+        response.pop("payouts")
+        if "kpis" in response:
+            response["kpis"].pop("paid_earnings_inr")
+            response["kpis"].pop("pending_commission_inr")
+    return jsonable_encoder(response)
 
 
 @app.put("/api/affiliates/profile")
 async def affiliate_update_profile(body: dict, user: dict = Depends(_require_user)):
+    await _require_portal_permission(user, "affiliate-payouts", "can_edit", "affiliate")
     profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
     if not profile:
         raise HTTPException(404, "Join the affiliate program first")
@@ -4725,6 +5096,7 @@ async def affiliate_update_profile(body: dict, user: dict = Depends(_require_use
 
 @app.post("/api/affiliates/payouts")
 async def affiliate_request_payout(body: dict, user: dict = Depends(_require_user)):
+    await _require_portal_permission(user, "affiliate-payouts", "can_create", "affiliate")
     profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
     if not profile:
         raise HTTPException(404, "Join the affiliate program first")
@@ -4769,6 +5141,8 @@ async def partner_regenerate_offer_key(user: dict = Depends(_require_partner)):
 @app.post("/api/partner/webhook/push-offer")
 async def partner_webhook_push_offer(body: dict, request: Request):
     partner = await _partner_for_offer_key(request)
+    portal_role = partner.get("portal_role") or partner.get("partner_type") or "partner"
+    await _require_portal_permission({"portal_role": portal_role}, "seller-offers", "can_create", portal_role)
     settings = await db.site_settings.find_one({"key": "main"}) or {}
     url, marketplace = _validated_marketplace_url(body.get("product_url", ""), settings)
     values = _offer_input_values({**body, "product_url": url, "marketplace": marketplace}, str(partner["id"]), partner)
@@ -4818,6 +5192,10 @@ async def partner_bulk_deals(body: dict, user: dict = Depends(_require_partner))
 @app.post("/api/partner/webhook/conversion")
 async def partner_record_conversion(body: dict, request: Request):
     partner = await _partner_for_offer_key(request)
+    portal_role = partner.get("portal_role") or partner.get("partner_type") or "partner"
+    if portal_role not in DEFAULT_PORTAL_ACL:
+        portal_role = "partner"
+    await _require_portal_permission({"portal_role": portal_role}, "seller-offers", "can_edit", portal_role)
     offer_id = str(body.get("offer_id", ""))
     order_id = str(body.get("order_id", "")).strip()[:160]
     if not order_id:

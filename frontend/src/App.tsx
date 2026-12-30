@@ -33,7 +33,7 @@ import Wallet from "@/pages/Wallet";
 import BrandStorefront from "@/pages/BrandStorefront";
 import PartnerApply from "@/pages/PartnerApply";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
-import { apiPost, wakeBackend } from "@/lib/api";
+import { API_BASE, apiPost, wakeBackend } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
@@ -78,6 +78,21 @@ function TenantStatusGate(){
 export default function App() {
   useEffect(() => {
     void wakeBackend();
+    const pingBackend = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch(`${API_BASE}/health`, {
+          credentials: "omit",
+          cache: "no-store",
+          mode: "cors",
+        });
+        if (!response.ok) throw new Error(`Health check returned ${response.status}`);
+      } catch (error) {
+        console.warn("Active-site backend keep-alive failed", error);
+      }
+    };
+    const interval = window.setInterval(() => void pingBackend(), 4 * 60 * 1000);
+    return () => window.clearInterval(interval);
   }, []);
 
   return (

@@ -9,6 +9,7 @@ export interface UserOut {
   streak_last: string | null;
   xp: number;
   role: "student" | "admin" | "manager" | "partner";
+  portal_role?: "partner" | "seller" | "vendor" | "affiliate" | null;
   is_admin?: boolean;
   created_at: string;
 }
@@ -426,7 +427,26 @@ export interface SiteSettings {
   contact_email: string;
   app_links: ProductLink[];
   nav_items: NavItem[];
-  ui_controls?: { nav_partners?: boolean; footer_affiliate?: boolean };
+  ui_controls?: Record<string, boolean | string | undefined>;
+  theme_presets?: {
+    default_id: string;
+    presets: {
+      id: string;
+      name: string;
+      enabled: boolean;
+      primary: string;
+      secondary: string;
+      accent: string;
+      navbar: string;
+      card: string;
+      background: string;
+      text: string;
+      font: string;
+      heading_font: string;
+      surface_style: string;
+    }[];
+  };
+  portal_acl?: Record<string, Record<string, Record<string, boolean>>>;
   mentor_name: string;
   header_cta_label: string;
   header_cta_link: string;

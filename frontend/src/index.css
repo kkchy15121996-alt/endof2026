@@ -9,12 +9,61 @@
 @import "@fontsource-variable/outfit";
 @import "@fontsource-variable/sora";
 @import "@fontsource-variable/noto-sans-devanagari";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/newsreader";
 
 @custom-variant dark (&:is(.dark *));
 
 html, body, #root {
     max-width: 100%;
     overflow-x: hidden;
+}
+
+body {
+    font-family: var(--appearance-font-body, 'Inter Variable', sans-serif);
+}
+
+.font-heading {
+    font-family: var(--appearance-font-heading, var(--font-heading));
+}
+
+html[data-appearance-theme] body {
+    background-color: var(--appearance-background, #F8FAFC);
+    color: var(--appearance-text, #0F172A);
+}
+
+html[data-appearance-surface="glass"] [class*="bg-white"] {
+    background-color: color-mix(in srgb, var(--appearance-card, #FFFFFF) 78%, transparent) !important;
+    backdrop-filter: blur(20px);
+}
+
+html[data-appearance-surface="paper"] [class*="bg-white"] {
+    background-color: var(--appearance-card, #FFFFFF) !important;
+}
+
+html[data-appearance-surface="midnight"] [class*="bg-white"],
+html[data-appearance-surface="midnight"] [class*="bg-slate-50"] {
+    background-color: var(--appearance-card, #171A21) !important;
+    color: var(--appearance-text, #ECEEF2) !important;
+}
+
+html[data-appearance-surface="midnight"] .text-slate-900,
+html[data-appearance-surface="midnight"] .text-slate-800,
+html[data-appearance-surface="midnight"] .text-slate-700 {
+    color: var(--appearance-text, #ECEEF2) !important;
+}
+
+html[data-appearance-surface="executive"] [class*="bg-white"],
+html[data-appearance-surface="executive"] [class*="bg-slate-50"] {
+    background-color: var(--appearance-card, #1F1C16) !important;
+    color: var(--appearance-text, #F7F2E7) !important;
+}
+
+html[data-appearance-surface="executive"] .text-slate-900,
+html[data-appearance-surface="executive"] .text-slate-800,
+html[data-appearance-surface="executive"] .text-slate-700 {
+    color: var(--appearance-text, #F7F2E7) !important;
 }
 
 [data-testid="admin-page"] .grid > *,

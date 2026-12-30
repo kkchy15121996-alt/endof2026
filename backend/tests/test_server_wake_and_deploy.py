@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 
 import httpx
@@ -6,7 +7,39 @@ import pytest
 from fastapi import FastAPI
 from pymongo.errors import PyMongoError
 
+import lib.auth as auth
 import server
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "expected"),
+    [
+        ("GET", "/api/partner/my-reels", ("sync", "can_view")),
+        ("POST", "/api/partner/reels", ("sync", "can_create")),
+        ("PUT", "/api/partner/reels/reel-1/quiz", ("quiz", "can_edit")),
+        ("POST", "/api/partner/articles", ("blog", "can_create")),
+        ("DELETE", "/api/partner/folders/folder-1", ("folders", "can_delete")),
+        ("GET", "/api/partner/deals", ("seller-offers", "can_view")),
+        ("POST", "/api/partner/deals/import-url", ("seller-offers", "can_create")),
+        ("POST", "/api/partner/offer-sync/key", ("seller-offers", "can_edit")),
+        ("POST", "/api/partner/tenants", ("storefront", "can_create")),
+        ("POST", "/api/reels/reel-1/reply", ("sync", "can_edit")),
+    ],
+)
+def test_partner_routes_map_to_portal_permissions(method: str, path: str, expected: tuple[str, str]) -> None:
+    request = server.Request({
+        "type": "http",
+        "method": method,
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [],
+        "server": ("test", 443),
+        "client": ("test", 1),
+    })
+
+    assert server._partner_request_permission(request) == expected
 
 
 class MemoryCollection:
@@ -26,6 +59,82 @@ def _super_admin():
         "is_verified": True,
         "email_verified": True,
     }
+
+
+def test_public_site_settings_merge_theme_controls_and_portal_acl_defaults() -> None:
+    settings = server._public_site_settings_response({
+        "ui_controls": {"nav_offers": False},
+        "theme_presets": {
+            **deepcopy(server.DEFAULT_THEME_PRESETS),
+            "default_id": "apple-glass",
+        },
+        "portal_acl": {"seller": {"seller-offers": {"can_view": False}}},
+    })
+
+    assert settings["ui_controls"]["nav_offers"] is False
+    assert settings["ui_controls"]["nav_exams"] is True
+    assert settings["theme_presets"]["default_id"] == "apple-glass"
+    assert len(settings["theme_presets"]["presets"]) == 7
+    assert settings["portal_acl"]["seller"]["seller-offers"]["can_view"] is False
+    assert settings["portal_acl"]["partner"]["sync"]["can_view"] is True
+
+
+def test_theme_preset_validation_requires_enabled_default_and_safe_colors() -> None:
+    presets = deepcopy(server.DEFAULT_THEME_PRESETS)
+    presets["default_id"] = "apple-glass"
+
+    assert server._validated_theme_presets(presets)["default_id"] == "apple-glass"
+
+    disabled_default = deepcopy(presets)
+    disabled_default["presets"][1]["enabled"] = False
+    with pytest.raises(server.HTTPException) as exc:
+        server._validated_theme_presets(disabled_default)
+    assert exc.value.status_code == 422
+
+    invalid_color = deepcopy(presets)
+    invalid_color["presets"][0]["primary"] = "url(https://example.com)"
+    with pytest.raises(server.HTTPException) as exc:
+        server._validated_theme_presets(invalid_color)
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_portal_acl_enforces_saved_permissions_without_breaking_unconfigured_roles(monkeypatch) -> None:
+    settings = MemoryCollection({
+        "portal_acl": {"seller": {"seller-offers": {"can_create": False}}},
+    })
+    monkeypatch.setattr(auth, "db", SimpleNamespace(site_settings=settings))
+
+    with pytest.raises(auth.HTTPException) as exc:
+        await auth.require_portal_permission(
+            {"portal_role": "seller"},
+            "seller-offers",
+            "can_create",
+        )
+    assert exc.value.status_code == 403
+    await auth.require_portal_permission(
+        {"portal_role": "partner"},
+        "seller-offers",
+        "can_create",
+    )
+
+
+@pytest.mark.asyncio
+async def test_admin_server_status_reports_uptime_and_recent_heartbeats(monkeypatch) -> None:
+    async def ping(command):
+        assert command == "ping"
+        return {"ok": 1}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(command=ping))
+    server._KEEP_ALIVE_LOGS.clear()
+    server._record_keep_alive("ok", 12.5, "test")
+
+    result = await server.get_admin_server_status(_super_admin())
+
+    assert result["status"] == "online"
+    assert result["db_connected"] is True
+    assert result["uptime_seconds"] >= 0
+    assert result["keep_alive_logs"][0]["source"] == "test"
 
 
 @pytest.mark.asyncio

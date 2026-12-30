@@ -8,6 +8,7 @@ import { beginSession } from "@/lib/session";
 import type { AuthResponse } from "@/lib/types";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 import type { AuthIntegrationsSettings } from "@/lib/authIntegrations";
+import { isUiControlEnabled, uiControlLabel, type UiControls } from "@/lib/siteControls";
 
 type GoogleCredentialResponse = { credential?: string };
 type GoogleIdentityApi = {
@@ -26,6 +27,7 @@ type PublicSettings = {
   logo_url?: string;
   auth_stage?: Partial<AuthStageSettings>;
   auth_integrations?: Pick<AuthIntegrationsSettings, "google_client_id" | "google_login_enabled">;
+  ui_controls?: UiControls;
 };
 type Mode = "login" | "signup";
 type Method = "phone" | "email" | "password";
@@ -247,9 +249,10 @@ export default function Login() {
       <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
       {mode==="login"&&<div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-indigo-100 bg-indigo-50/70 p-1" aria-label="Choose portal"><button type="button" onClick={()=>setPortalIntent("student")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="student"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Student</button><button type="button" onClick={()=>setPortalIntent("partner")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="partner"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Partner / Vendor</button><button type="button" onClick={()=>{setPortalIntent("admin");setEmail(SUPER_ADMIN_EMAIL);setMethod("password")}} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="admin"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Super Admin</button></div>}
 
-      {googleClientId && <div className="space-y-2">
+      {googleClientId && isUiControlEnabled(settings?.ui_controls, "login_google_button") && <div className="space-y-2">
+        <p className="text-center text-xs font-semibold text-slate-600">{uiControlLabel(settings?.ui_controls, "login_google_button")}</p>
         {googleEnabled
-          ? <div ref={googleButtonRef} data-testid="google-login" className="flex min-h-10 w-full items-center justify-center overflow-hidden" aria-label="Continue with Google"/>
+          ? <div ref={googleButtonRef} data-testid="google-login" className="flex min-h-10 w-full items-center justify-center overflow-hidden" aria-label={uiControlLabel(settings?.ui_controls, "login_google_button")}/>
           : <p className="text-center text-[11px] text-slate-500">Enable Google login in /admin → Auth Keys</p>}
         {google.isPending && <p className="text-center text-xs text-slate-500">Connecting to Google…</p>}
         {googleError && <p role="alert" className="text-center text-xs text-rose-600">{googleError}</p>}
@@ -267,10 +270,10 @@ export default function Login() {
 
       {testingOtp&&otpSent&&<p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">Testing OTP preview: {testingOtp}</p>}
       <p className="mt-3 text-center text-[10px] leading-relaxed text-slate-400">By continuing, you agree to our terms and privacy policy.</p>
-      <button type="button" data-testid="demo-student-login" disabled={demo.isPending} onClick={() => demo.mutate()} className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700">
+      {isUiControlEnabled(settings?.ui_controls, "login_demo_button") && <button type="button" data-testid="demo-student-login" disabled={demo.isPending} onClick={() => demo.mutate()} className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700">
         {demo.isPending ? <Loader2 className="size-4 animate-spin"/> : null}
-        {demo.isPending ? "Connecting to demo account..." : "1-Click Demo Student Login →"}
-      </button>
+        {demo.isPending ? "Connecting to demo account..." : uiControlLabel(settings?.ui_controls, "login_demo_button")}
+      </button>}
     </section>
     </div>
   </div>;
