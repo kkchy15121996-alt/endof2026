@@ -190,6 +190,8 @@ export interface TestAttemptAnalytics {
   readiness_radar: { axis: string; value: number }[];
   what_if: { score: number; score_gain: number; rank: number };
   question_pace: { q_no: number; you_seconds: number; topper_seconds: number }[];
+  question_analysis: { q_no: number; question_id: string; status: "correct" | "wrong" | "skipped"; user_time_seconds: number; topper_time_seconds: number; avg_time_seconds: number; cohort_correct_pct: number; cohort_wrong_pct: number; cohort_skipped_pct: number; running_cumulative_score: number; pace_tag: "Fast & Correct" | "Time Trap" | "Silly Mistake" | "Overtime" | "Skipped"; solution_en: string; solution_hi: string; key_concept: string; shortcut_formula: string }[];
+  chapter_mastery: { name: string; correct: number; wrong: number; skipped: number; total: number }[];
   stamina_curve: { q_no: number; rolling_accuracy: number }[];
 }
 export interface ChapterAnalytics { name: string; correct: number; attempted: number; total: number; correct_pct: number; question_bubbles: QuestionBubble[] }

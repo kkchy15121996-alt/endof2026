@@ -1184,6 +1184,14 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
     total_time = int(attempt.get("time_taken_seconds", 0))
     max_time = int(test.get("duration_mins", 0)) * 60
     average_q_time = total_time / max(1, attempted)
+    cohort_attempts = await db.test_attempts.find({"test_id": attempt["test_id"]}).to_list(5000)
+    cohort_topper = max(cohort_attempts, key=lambda a: float(a.get("score", 0)), default={})
+    cohort_review_by_attempt = []
+    for cohort_attempt in cohort_attempts:
+        cohort_review_by_attempt.append({
+            item.get("question", {}).get("id"): item
+            for item in cohort_attempt.get("review", [])
+        })
 
     sections: dict[str, dict[str, Any]] = {}
     chapter_stats: dict[str, dict[str, Any]] = {}
@@ -1193,6 +1201,9 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
     quadrant: list[dict[str, Any]] = []
     difficulty_stats: dict[str, dict[str, int]] = {}
     pace: list[dict[str, Any]] = []
+    question_analysis: list[dict[str, Any]] = []
+    cumulative_score = 0.0
+    chapter_mastery: dict[str, dict[str, Any]] = {}
     stamina: list[dict[str, Any]] = []
     rolling_correct = 0
     for index, qid in enumerate(test.get("question_ids", []), 1):
@@ -1202,6 +1213,21 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
             continue
         status = _status_for_review(item)
         spent = int(question_times.get(qid, 0))
+        cohort_correct = cohort_wrong = cohort_skipped = 0
+        cohort_times: list[int] = []
+        for cohort_attempt, cohort_items in zip(cohort_attempts, cohort_review_by_attempt):
+            cohort_item = cohort_items.get(qid)
+            if cohort_item is not None:
+                cohort_status = _status_for_review(cohort_item)
+                cohort_correct += cohort_status == "correct"
+                cohort_wrong += cohort_status == "wrong"
+                cohort_skipped += cohort_status == "skipped"
+            cohort_time = int((cohort_attempt.get("question_time_seconds") or {}).get(qid, 0))
+            if cohort_time > 0:
+                cohort_times.append(cohort_time)
+        cohort_size = max(1, sum(1 for items in cohort_review_by_attempt if qid in items))
+        avg_question_time = round(sum(cohort_times) / len(cohort_times)) if cohort_times else max(1, round(average_q_time))
+        topper_question_time = int((cohort_topper.get("question_time_seconds") or {}).get(qid) or (min(cohort_times) if cohort_times else max(1, round(avg_question_time * 0.65))))
         difficulty = str(q.get("difficulty") or "moderate").lower()
         dstat = difficulty_stats.setdefault(difficulty, {"attempted": 0, "correct": 0})
         if status != "skipped":
@@ -1209,7 +1235,7 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         if status == "correct":
             dstat["correct"] += 1
             rolling_correct += 1
-        pace.append({"q_no": index, "you_seconds": spent, "topper_seconds": max(10, int(average_q_time * 0.75))})
+        pace.append({"q_no": index, "you_seconds": spent, "topper_seconds": topper_question_time, "avg_seconds": avg_question_time})
         stamina.append({"q_no": index, "rolling_accuracy": round(rolling_correct * 100 / max(1, index), 1)})
         subject = str(q.get("subject") or "Other")
         section = sections.setdefault(subject, {
@@ -1226,19 +1252,27 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         if status == "correct":
             section["correct"] += 1
             section["score"] += float(test.get("marks_per_q", 2.0))
+            cumulative_score += float(test.get("marks_per_q", 2.0))
         elif status == "wrong":
             section["wrong"] += 1
             section["score"] -= float(test.get("negative", 0.66))
+            cumulative_score -= float(test.get("negative", 0.66))
         chapter = str(q.get("chapter") or q.get("topic") or q.get("topic_tag") or "Uncategorized")
         stat = chapter_stats.setdefault(chapter, {
             "name": chapter, "correct": 0, "attempted": 0, "total": 0,
             "question_bubbles": [],
         })
         stat["total"] += 1
+        stat.setdefault("wrong", 0)
+        stat.setdefault("skipped", 0)
         if status != "skipped":
             stat["attempted"] += 1
         if status == "correct":
             stat["correct"] += 1
+        elif status == "wrong":
+            stat["wrong"] += 1
+        else:
+            stat["skipped"] += 1
         stat["question_bubbles"].append({
             "q_no": index, "question_id": qid, "status": status, "time_spent": spent,
         })
@@ -1250,6 +1284,32 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         speed = "fast" if spent and spent < average_q_time else "slow"
         accuracy = "accurate" if status == "correct" else "error"
         quadrant.append({"q_no": index, "question_id": qid, "speed": speed, "accuracy": accuracy, "time_spent": spent})
+        pace_tag = "Skipped" if status == "skipped" else (
+            "Silly Mistake" if status == "wrong" and difficulty == "easy" and spent < max(12, average_q_time * 0.5) else
+            "Time Trap" if spent > avg_question_time * 1.5 or (status == "wrong" and spent > avg_question_time) else
+            "Fast & Correct" if status == "correct" and spent <= topper_question_time else
+            "Overtime" if spent > avg_question_time else
+            "Fast & Correct" if status == "correct" else "Time Trap"
+        )
+        question = item.get("question") or q
+        solution_en = str(question.get("solution_en") or question.get("explanation_en") or question.get("heavy_explanation") or question.get("explanation") or "")
+        solution_hi = str(question.get("solution_hi") or question.get("explanation_hi") or question.get("heavy_explanation_hi") or solution_en)
+        concept = str(question.get("key_concept") or question.get("concept") or question.get("topic") or question.get("chapter") or "Core concept")
+        shortcut = str(question.get("shortcut_formula") or question.get("shortcut") or "")
+        if shortcut:
+            solution_en = f"Key concept: {concept}\\nShortcut: {shortcut}\\n\\n{solution_en}".strip()
+            solution_hi = f"मुख्य अवधारणा: {concept}\\nशॉर्टकट: {shortcut}\\n\\n{solution_hi}".strip()
+        question_analysis.append({
+            "q_no": index, "question_id": qid, "status": status,
+            "user_time_seconds": spent, "topper_time_seconds": topper_question_time,
+            "avg_time_seconds": avg_question_time,
+            "cohort_correct_pct": round(cohort_correct * 100 / cohort_size, 1),
+            "cohort_wrong_pct": round(cohort_wrong * 100 / cohort_size, 1),
+            "cohort_skipped_pct": round(cohort_skipped * 100 / cohort_size, 1),
+            "running_cumulative_score": round(cumulative_score, 2), "pace_tag": pace_tag,
+            "solution_en": solution_en, "solution_hi": solution_hi,
+            "key_concept": concept, "shortcut_formula": shortcut,
+        })
 
     sectional_summary = []
     for section in sections.values():
@@ -1301,7 +1361,7 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
                 cutoffs[category] = round(float(value), 2)
     cutoff_gap = round(score - cutoffs["UR"], 2)
 
-    real_attempts = await db.test_attempts.find({"test_id": attempt["test_id"]}).to_list(5000)
+    real_attempts = cohort_attempts
     real_scores = [float(a.get("score", 0)) for a in real_attempts]
     baseline_count = 120 if len(real_scores) < 25 else 0
     baseline_scores = [round(max_score * (0.30 + ((i * 37) % 58) / 100), 2) for i in range(baseline_count)]
@@ -1384,6 +1444,8 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         "readiness_radar": radar,
         "what_if": what_if,
         "question_pace": pace,
+        "question_analysis": question_analysis,
+        "chapter_mastery": list(chapter_stats.values()),
         "stamina_curve": stamina,
         "ai_study_plan": [
             "Revisit weak chapters and solve 10 fresh questions from each.",
