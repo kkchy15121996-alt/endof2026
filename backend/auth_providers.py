@@ -15,7 +15,11 @@ OTP_TTL_MINUTES = 5
 async def get_auth_config(db):
     stored = await db.auth_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
     site_settings = getattr(db, "site_settings", None)
-    site_doc = await site_settings.find_one({"key": "main"}, {"_id": 0, "auth_integrations": 1}) if site_settings else None
+    site_doc = (
+        await site_settings.find_one({"key": "main"}, {"_id": 0, "auth_integrations": 1})
+        if site_settings is not None
+        else None
+    )
     integrations = (site_doc or {}).get("auth_integrations")
     integrations = integrations if isinstance(integrations, dict) else None
     smtp_env = {

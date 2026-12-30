@@ -18,6 +18,11 @@ class OneDocumentCollection:
         return self.document
 
 
+class NonTruthinessCollection(OneDocumentCollection):
+    def __bool__(self):
+        raise NotImplementedError("Collection truthiness is not supported")
+
+
 @pytest.mark.asyncio
 async def test_production_auth_defaults_use_environment_smtp(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
@@ -75,6 +80,19 @@ async def test_site_auth_integrations_configure_google_and_otp_providers(
     assert config["sms"]["api_key"] == "fast2sms-key"
     assert config["email_provider"] == "Resend API"
     assert config["resend_api_key"] == "resend-key"
+
+
+@pytest.mark.asyncio
+async def test_auth_config_checks_site_settings_collection_by_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "development")
+    db = SimpleNamespace(
+        auth_settings=EmptyAuthSettings(),
+        site_settings=NonTruthinessCollection({"auth_integrations": {"mode": "test"}}),
+    )
+
+    config = await get_auth_config(db)
+
+    assert config["mode"] == "testing"
 
 
 @pytest.mark.asyncio
