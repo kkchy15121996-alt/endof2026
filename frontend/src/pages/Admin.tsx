@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { Activity, ArrowUpRight, ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { API_BASE, ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload, getAuthHeaders } from "@/lib/api";
 import type { AdminOverview, BrandHeaderConfig, MediaFile, PdfDraft, PdfDraftQuestion, SiteSettings, TestSeriesOut, TestUiConfig } from "@/lib/types";
@@ -162,51 +162,51 @@ function QuizRegenerate() {
   );
 }
 
-function Overview() {
-  const { data } = useQuery({ queryKey: ["admin", "overview"], queryFn: () => apiGet<AdminOverview>("/admin/overview") });
-  if (!data) return <PageLoader label="Crunching platform stats" />;
-  const tiles = [
-    ["Students", data.users], ["New this week", data.new_users_7d], ["MCQ attempts", data.attempts],
-    ["Tests taken", data.tests_taken], ["Mains evaluated", data.mains_answers],
-    ...Object.entries(data.content).map(([k, v]) => [k.replace("_", " "), v] as [string, number]),
-  ] as [string, number][];
-  return (
-    <div className="space-y-6" data-testid="admin-overview">
-      <div className="flex justify-end"><QuizRegenerate /></div>
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
-        {tiles.map(([label, v]) => (
-          <div key={label} className={card} data-testid={`admin-stat-${label.replace(/\s+/g, "-").toLowerCase()}`}>
-            <p className="font-mono text-3xl font-bold text-sky-700">{v}</p>
-            <p className="mt-1 text-xs capitalize text-slate-500">{label}</p>
-          </div>
-        ))}
-      </div>
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className={card}>
-          <h3 className="font-heading text-xl">Signups — last 14 days</h3>
-          <div className="mt-4 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.signups}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#64748B" }} axisLine={false} tickLine={false} />
-                <Tooltip /><Bar dataKey="value" name="Signups" fill="#0284C7" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-        <div className={card}>
-          <h3 className="font-heading text-xl">Most-missed questions</h3>
-          <div className="mt-4 space-y-3">
-            {data.most_missed.map((b, i) => (
-              <div key={i} className="text-sm">
-                <p className="truncate text-slate-700">{b.label}</p>
-                <p className="font-mono text-xs text-rose-600">{b.accuracy}% correct · {b.attempted} attempts</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+type DrillItem = Record<string, unknown>;
+type DrillResult = { metric_key: string; count: number; items: DrillItem[] };
+type ActivityEvent = { id: string; title: string; author_name: string; author_role: string; target_url: string; folder_path: string; created_at?: string; metrics: Record<string, unknown> };
+
+const ADMIN_METRICS = [
+  ["Students", "students"], ["New This Week", "new_this_week"], ["MCQ Attempts", "mcq_attempts"], ["Tests Taken", "tests_taken"], ["Mains Evaluated", "mains_evaluated"],
+  ["Current Affairs", "current_affairs"], ["Questions", "questions"], ["Tests", "tests"], ["Mains Questions", "mains_questions"], ["Materials", "materials"],
+  ["Boards", "boards"], ["Board Posts", "board_posts"], ["Courses", "courses"], ["Products", "products"], ["Reels", "reels"], ["Partner Vendors", "partner_vendors"], ["SaaS Tenants", "saas_tenants"],
+] as const;
+const metricCount = (label: string, data: AdminOverview) => {
+  const direct: Record<string, number> = { Students: data.users, "New This Week": data.new_users_7d, "MCQ Attempts": data.attempts, "Tests Taken": data.tests_taken, "Mains Evaluated": data.mains_answers };
+  const aliases: Record<string, string> = { "Current Affairs": "current_affairs", Questions: "questions", Tests: "tests", "Mains Questions": "mains_questions", Materials: "materials", Boards: "boards", "Board Posts": "board_posts", Courses: "courses", Products: "products", Reels: "reels", "Partner Vendors": "partner_vendors", "SaaS Tenants": "saas_tenants" };
+  return direct[label] ?? data.content[aliases[label] ?? ""] ?? 0;
+};
+
+function AdminMetricExplorer({ metricKey, title, onClose }: { metricKey: string; title: string; onClose: () => void }) {
+  const [search, setSearch] = useState(""); const [selected, setSelected] = useState<DrillItem | null>(null);
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["admin", "drilldown", metricKey], queryFn: () => apiGet<DrillResult>(`/admin/drilldown/${metricKey}`), refetchInterval: 30_000 });
+  const profileId = metricKey === "students" || metricKey === "new_this_week" ? String(selected?.id ?? "") : "";
+  const profileQuery = useQuery({ queryKey: ["admin", "drilldown-profile", profileId], queryFn: () => apiGet<DrillItem>(`/admin/users/${profileId}/profile`), enabled: Boolean(profileId) });
+  const rows = (data?.items ?? []).filter((row) => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()));
+  const columns = metricKey === "students" || metricKey === "new_this_week" ? [["Student", "name"], ["Email", "email"], ["City / State", "city"], ["Target Exams", "target_exams"], ["Tests", "tests_taken"], ["Avg Score %", "avg_score_pct"], ["Saved", "reels_saved"], ["Last Active", "last_active_at"]] : metricKey === "tests" ? [["Test", "title"], ["Folder", "folder_path"], ["Created By", "author_name"], ["Questions", "question_count"], ["Attempts", "attempts_count"], ["Avg Score", "avg_score"]] : metricKey === "questions" ? [["Question", "question_text"], ["Source", "created_by"], ["Topic", "topic"], ["Wrong %", "wrong_attempt_pct"], ["Attempts", "attempts_count"]] : metricKey === "tests_taken" ? [["Test", "test_title"], ["Student", "user_name"], ["Score", "score"], ["Submitted", "submitted_at"]] : metricKey === "mcq_attempts" ? [["Question", "question_title"], ["Student", "user_name"], ["Result", "is_correct"], ["Date", "created_at"]] : metricKey === "mains_evaluated" ? [["Student", "student_name"], ["Question", "question_text"], ["Submitted", "submitted_at"], ["Evaluator Status", "evaluator_status"], ["Score", "score"]] : [["Name / Content", "title"], ["Creator", "author_name"], ["Role / Source", "author_role"], ["Folder / Category", "folder_path"], ["Status", "status"], ["Created", "created_at"]];
+  const value = (row: DrillItem, key: string) => { const v = row[key]; if (Array.isArray(v)) return v.map((x) => typeof x === "string" ? x : JSON.stringify(x)).join(", "); if (typeof v === "object" && v) return JSON.stringify(v); if (typeof v === "boolean") return v ? "Correct / Yes" : "Wrong / No"; return v == null || v === "" ? "—" : String(v); };
+  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={`${title} explorer`}>
+    <div className="flex max-h-[92dvh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl">
+      <header className="flex items-start justify-between gap-4 border-b bg-slate-50 px-5 py-4"><div><p className="text-xs font-semibold uppercase tracking-widest text-sky-700">Live Admin Explorer · {data?.count ?? 0} records</p><h2 className="mt-1 font-heading text-2xl">{title}</h2></div><div className="flex gap-2"><Button type="button" variant="outline" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? <Loader2 className="size-4 animate-spin"/> : <Activity className="size-4"/>} Refresh</Button><Button type="button" variant="outline" onClick={onClose} aria-label="Close explorer"><X className="size-4"/></Button></div></header>
+      <div className="flex flex-wrap items-center gap-3 border-b px-5 py-3"><label className="relative min-w-52 flex-1"><Search className="absolute left-3 top-2.5 size-4 text-slate-400"/><input className="h-10 w-full rounded-lg border pl-9 pr-3 text-sm" placeholder="Search live records…" value={search} onChange={(event)=>setSearch(event.target.value)}/></label><span className="text-xs text-slate-500">Showing {rows.length} of {data?.items.length ?? 0}. Refreshes every 30 seconds.</span></div>
+      {isLoading ? <div className="grid min-h-56 place-items-center"><Loader2 className="size-7 animate-spin text-sky-700"/></div> : error ? <div className="p-8 text-center text-rose-700">Could not load this live drill-down. {error instanceof Error ? error.message : ""}</div> : <div className="min-h-0 overflow-auto"><table className="min-w-full text-left text-sm"><thead className="sticky top-0 bg-white shadow-sm"><tr>{columns.map(([label])=><th key={label} className="whitespace-nowrap px-4 py-3 text-xs font-bold uppercase tracking-wide text-slate-500">{label}</th>)}<th className="px-4 py-3 text-xs font-bold uppercase text-slate-500">Actions</th></tr></thead><tbody>{rows.map((row,index)=><tr key={String(row.id ?? row._id ?? index)} className="border-t hover:bg-sky-50/60">{columns.map(([,key])=><td key={key} className={`max-w-72 px-4 py-3 ${key === "question_text" || key === "title" || key === "test_title" ? "min-w-56" : "whitespace-nowrap"}`}><span className={key === "question_text" ? "line-clamp-2" : ""}>{value(row,key)}</span></td>)}<td className="whitespace-nowrap px-4 py-3"><div className="flex gap-2">{(metricKey === "students" || metricKey === "new_this_week") && <Button type="button" size="sm" variant="outline" onClick={()=>setSelected(row)}>Profile & Log</Button>}<a className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-50" href={String(row.target_url ?? "#")} target={String(row.target_url ?? "").startsWith("http") ? "_blank" : undefined}>Open ↗</a>{["tests","questions","current_affairs","boards","board_posts","courses","products","mains_questions","mains_evaluated"].includes(metricKey) && <a className="rounded-md border px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50" href={`/admin?tab=${metricKey === "mains_evaluated" ? "mains" : metricKey}&item=${encodeURIComponent(String(row.id ?? ""))}`}>{metricKey === "mains_evaluated" ? "Inspect / Grade" : metricKey === "courses" || metricKey === "products" ? "Approve / Edit" : metricKey === "tests" ? "Edit / Questions" : "Edit / Inspect"}</a>}</div></td></tr>)}{rows.length===0&&<tr><td colSpan={columns.length+1} className="p-10 text-center text-slate-500">No matching records found.</td></tr>}</tbody></table></div>}
+      {selected && <div className="absolute inset-0 z-10 flex justify-end bg-slate-950/40" onClick={()=>setSelected(null)}><section className="h-full w-full max-w-xl overflow-y-auto bg-white p-5 shadow-2xl" onClick={(event)=>event.stopPropagation()}><div className="flex justify-between"><div><p className="text-xs font-bold uppercase tracking-widest text-sky-700">Student profile & movement</p><h3 className="mt-1 font-heading text-2xl">{String(selected.name ?? selected.email ?? "Student")}</h3></div><Button type="button" variant="outline" onClick={()=>setSelected(null)}><X className="size-4"/></Button></div>{profileQuery.isLoading?<div className="p-8"><Loader2 className="size-5 animate-spin"/></div>:profileQuery.error?<p className="mt-5 text-sm text-rose-700">Profile endpoint unavailable for this account.</p>:<pre className="mt-5 whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-xs">{JSON.stringify(profileQuery.data,null,2)}</pre>}</section></div>}
     </div>
-  );
+  </div>;
+}
+
+function Overview() {
+  const { data } = useQuery({ queryKey: ["admin", "overview"], queryFn: () => apiGet<AdminOverview>("/admin/overview"), refetchInterval: 30_000 });
+  const [metric, setMetric] = useState<(typeof ADMIN_METRICS)[number] | null>(null);
+  const activity = useQuery({ queryKey: ["admin", "activity-stream"], queryFn: () => apiGet<{ events: ActivityEvent[] }>("/admin/activity-stream"), refetchInterval: 15_000 });
+  if (!data) return <PageLoader label="Crunching platform stats" />;
+  return <div className="space-y-6" data-testid="admin-overview"><div className="flex justify-end"><QuizRegenerate /></div>
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5">{ADMIN_METRICS.map(([label,key])=><button type="button" key={key} onClick={()=>setMetric([label,key] as (typeof ADMIN_METRICS)[number])} className={`${card} group cursor-pointer text-left transition duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 active:ring-2 active:ring-sky-600`} data-testid={`admin-stat-${label.replace(/\s+/g,"-").toLowerCase()}`}><p className="font-mono text-3xl font-bold text-sky-700">{metricCount(label,data).toLocaleString()}</p><p className="mt-1 text-xs font-semibold text-slate-600">{label}</p><span className="mt-3 inline-flex rounded-full bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 opacity-80 group-hover:opacity-100">Click to Inspect →</span></button>)}</div>
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-3"><div className={card}><h3 className="font-heading text-xl">Signups — last 14 days</h3><div className="mt-4 h-56"><ResponsiveContainer width="100%" height="100%"><BarChart data={data.signups}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0"/><XAxis dataKey="label" tick={{fontSize:10,fill:"#64748B"}} axisLine={false} tickLine={false}/><Tooltip/><Bar dataKey="value" name="Signups" fill="#0284C7" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer></div></div>
+      <div className={card}><h3 className="font-heading text-xl">Most-missed questions</h3><div className="mt-4 space-y-3">{data.most_missed.map((b,i)=><button type="button" key={i} onClick={()=>setMetric(["Questions","questions"])} className="block w-full rounded-lg p-2 text-left text-sm hover:bg-rose-50"><p className="truncate text-slate-700">{b.label}</p><p className="font-mono text-xs text-rose-600">{b.accuracy}% correct · {b.attempted} attempts · Inspect question bank →</p></button>)}</div></div>
+      <div className={card}><div className="flex items-center justify-between gap-2"><h3 className="font-heading text-xl">Who Posted & Did What</h3><span className="flex items-center gap-1 text-[10px] font-bold text-emerald-700"><span className="size-2 animate-pulse rounded-full bg-emerald-500"/> LIVE</span></div><p className="mt-1 text-xs text-slate-500">Real-time platform pulse · auto-refresh 15s</p><div className="mt-3 max-h-72 space-y-2 overflow-y-auto">{activity.data?.events.map((event)=><a key={event.id} href={event.target_url} className="block rounded-xl border p-3 transition hover:border-sky-300 hover:bg-sky-50"><p className="line-clamp-2 text-sm font-semibold text-slate-800">{event.title}</p><p className="mt-1 text-xs text-slate-500">{event.author_name} · {event.author_role} · {event.folder_path}</p><p className="mt-1 text-[10px] text-slate-400">{event.created_at ? new Date(event.created_at).toLocaleString() : "Recently"} <ArrowUpRight className="ml-1 inline size-3"/></p></a>)}{activity.isLoading&&<p className="text-sm text-slate-500">Loading activity…</p>}{!activity.isLoading&&!activity.data?.events.length&&<p className="text-sm text-slate-500">No recent activity records yet.</p>}</div></div>
+    </div>{metric&&<AdminMetricExplorer metricKey={metric[1]} title={`${metric[0]} · Live Drill-Down`} onClose={()=>setMetric(null)}/>}
+  </div>;
 }
 
 function SiteEditor() {
@@ -1477,8 +1477,9 @@ function ExamNotificationsHeroStudio() {
 
 export default function Admin() {
   const { data: me, isLoading } = useMe();
-  const [activeSection, setActiveSection] = useState("overview");
-  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ command: true });
+  const [activeSection, setActiveSection] = useState(() => new URLSearchParams(window.location.search).get("tab") || (new URLSearchParams(window.location.search).has("user") ? "customers" : "overview"));
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ dashboard: true });
+  useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
   const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "admin" || me?.role === "manager" });
   if (isLoading) return <PageLoader label="Checking admin access" />;
   if (!me) return <Navigate to="/login" replace />;
@@ -1486,12 +1487,17 @@ export default function Admin() {
     return <div className={card + " text-center"} data-testid="admin-forbidden"><p className="font-heading text-xl">Admin access only.</p><p className="mt-1 text-sm text-slate-500">This account is not an admin.</p></div>;
   }
   const folders: { id: string; title: string; items: [string, string, string][] }[] = [
-    { id: "exams", title: "Exams & Test Folders", items: [["tests", "Categories, Sub-Exams, Logos & Folders", "tests"], ["questions", "Question Bank", "tests"], ["mains", "Mains PYQ", "mains-material"], ["materials", "Study Material", "mains-material"]] },
-    { id: "builder", title: "4-Way AI Test Builder", items: [["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"], ["tests", "NTA Engine & Timer Rules", "tests"], ["questions", "Question Import & Mapping", "tests"]] },
-    { id: "news", title: "News, Alerts & Reels", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Official Exam Eligibility Rules", "exam-notifications"], ["reels", "Reels & Partner Teachers", "tests"], ["official-alerts", "Official 5-Min Auto-Sync Alerts", "tests"]] },
-    { id: "branding", title: "Branding, Fonts & App Sync", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand, 3D Logo & Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"]] },
-    { id: "users", title: "Users & Cohort Scale", items: [["overview", "Overview", "overview"], ["radar", "Live World & India Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business, Revenue & Exam Analytics", "analytics"], ["roles", "Role-Based Access & Staff Managers", "roles"], ["auth-keys", "Auth, OTP & Messaging Keys", "keys"], ["payments", "Payment Gateway Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["orders", "Orders & Invoices", "orders"], ["shipping", "Shipping & Delivery", "shipping"], ["courses", "Courses", "courses"], ["store", "Store", "store"], ["account", "Admin Password", "account"]] },
-    { id: "saas", title: "SaaS Tenant Control", items: [["saas-tenants", "SaaS Clients, Domains & Approvals", "saas"]] },
+    { id: "dashboard", title: "Dashboard Overview", items: [["overview", "Live KPI Workspace", "overview"]] },
+    { id: "exams", title: "Exams & Folder Tree", items: [["tests", "Categories, Sub-Exams & Folders", "tests"], ["questions", "Master Question Bank", "tests"], ["mains", "Mains Questions", "mains-material"], ["materials", "Study Materials", "mains-material"]] },
+    { id: "builder", title: "4-Way AI Test Builder", items: [["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"]] },
+    { id: "nta", title: "NTA CBT Engine & Timers", items: [["nta-engine", "CBT Templates, Timers & Rules", "tests"]] },
+    { id: "news", title: "News & Official Auto-Sync", items: [["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
+    { id: "reels", title: "Reels & YouTube Sync", items: [["reels", "Reels, Approvals & Channel Sync", "tests"]] },
+    { id: "reel-diagnostics", title: "Reels Quiz Diagnostic Map", items: [["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"]] },
+    { id: "partners", title: "Partner Teachers & Verification", items: [["partner-teachers", "Partner Accounts & Reels Review", "tests"]] },
+    { id: "marketplace", title: "Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"]] },
+    { id: "saas", title: "SaaS Clients & White-Label DNS", items: [["saas-tenants", "Client Approvals & Domains", "saas"]] },
+    { id: "branding", title: "Branding, UI Studio & Users", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business & Revenue Analytics", "analytics"], ["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["account", "Admin Password", "account"]] },
   ];
   const canView = (module: string) => module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
   return (
@@ -1534,8 +1540,11 @@ export default function Admin() {
         <TabsContent value="pdf" className="mt-6"><AdminActionGate module="pdf-converter" action="can_create"><PdfImporter /></AdminActionGate></TabsContent>
         <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>
         <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
-        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><TestEngineStudio /><ExamEngineRulesEditor /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
-        <TabsContent value="reels" className="mt-6"><ReelsPartnerAdmin /><AdminReelsAnalytics /><YoutubeReelImporter endpoint="/admin/reels/import-youtube" adminMode onImported={()=>window.location.reload()} /></TabsContent>
+        <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
+        <TabsContent value="nta-engine" className="mt-6"><div className="space-y-6"><TestEngineStudio /><ExamEngineRulesEditor /><TestCutoffEditor /></div></TabsContent>
+        <TabsContent value="reels" className="mt-6"><ReelsPartnerAdmin /><YoutubeReelImporter endpoint="/admin/reels/import-youtube" adminMode onImported={()=>window.location.reload()} /></TabsContent>
+        <TabsContent value="reel-quiz-diagnostics" className="mt-6"><AdminReelsAnalytics /></TabsContent>
+        <TabsContent value="partner-teachers" className="mt-6"><ReelsPartnerAdmin /></TabsContent>
         <TabsContent value="saas-tenants" className="mt-6"><SaasTenantAdmin /></TabsContent>
         <TabsContent value="official-alerts" className="mt-6"><OfficialAlertsAdmin /></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>

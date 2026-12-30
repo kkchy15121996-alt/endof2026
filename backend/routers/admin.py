@@ -473,7 +473,7 @@ async def _generate_test_draft(body: TestGenerationRequest) -> BulkTestImport:
 async def overview():
     today = date.fromisoformat(today_iso())
     week_ago = datetime.combine(today - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
-    users = await db.users.find({}, {"created_at": 1}).to_list(100000)
+    users = await db.users.find({"role": {"$nin": ["admin", "manager", "partner"]}}, {"created_at": 1}).to_list(100000)
     signups = []
     for off in range(13, -1, -1):
         d = (today - timedelta(days=off)).isoformat()
@@ -490,13 +490,18 @@ async def overview():
         q = await db.questions.find_one({"id": row["_id"]}, {"question_text": 1})
         if q:
             missed.append(Bucket(label=q["question_text"][:90], attempted=row["n"], correct=row["c"], accuracy=round(row["acc"] * 100)))
+    content_counts = {name: await db[name].count_documents({}) for name in COLLECTIONS}
+    for label, collection in {
+        "reels": "exam_reels", "partner_vendors": "partner_teachers", "saas_tenants": "saas_tenants",
+    }.items():
+        content_counts[label] = await db[collection].count_documents({})
     return AdminOverview(
         users=len(users),
-        new_users_7d=await db.users.count_documents({"created_at": {"$gte": week_ago}}),
+        new_users_7d=await db.users.count_documents({"role": {"$nin": ["admin", "manager", "partner"]}, "created_at": {"$gte": week_ago}}),
         attempts=await db.attempts.count_documents({}),
         tests_taken=await db.test_attempts.count_documents({}),
         mains_answers=await db.mains_answers.count_documents({}),
-        content={name: await db[name].count_documents({}) for name in COLLECTIONS},
+        content=content_counts,
         most_missed=missed,
         signups=signups,
     )

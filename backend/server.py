@@ -2144,6 +2144,112 @@ async def admin_user_analytics(admin: dict = Depends(_require_super_admin)):
     return {"users": rows}
 
 
+@app.get("/api/admin/drilldown/{metric_key}")
+async def admin_dashboard_drilldown(metric_key: str, admin: dict = Depends(_require_admin)):
+    """Live, bounded record explorer for each dashboard KPI card."""
+    from fastapi.responses import JSONResponse
+    key = re.sub(r"[^a-z0-9]+", "_", metric_key.lower()).strip("_")
+    aliases = {
+        "students": "students", "new_this_week": "new_students", "new_this_week_students": "new_students",
+        "mcq_attempts": "attempts", "tests_taken": "test_attempts", "tests": "tests",
+        "questions": "questions", "mains_questions": "mains_questions", "mains_evaluated": "mains_answers",
+        "current_affairs": "current_affairs", "boards": "boards", "board_posts": "board_posts",
+        "courses": "courses", "products": "products", "reels": "reels",
+        "partner_vendors": "partners", "partners": "partners", "saas_tenants": "tenants",
+        "materials": "materials",
+    }
+    kind = aliases.get(key)
+    if not kind:
+        raise HTTPException(404, "unknown dashboard metric")
+    projection = {"_id": 0, "password_hash": 0, "password": 0}
+    now = datetime.now(timezone.utc)
+    docs: list[dict] = []
+    if kind in {"students", "new_students"}:
+        query = {"role": {"$nin": ["admin", "manager", "partner"]}}
+        if kind == "new_students": query["created_at"] = {"$gte": now - timedelta(days=7)}
+        docs = await db.users.find(query, projection).sort("created_at", -1).to_list(500)
+        user_ids = [str(row.get("id", "")) for row in docs]
+        profiles = {str(p.get("user_id")): p async for p in db.user_activity_profiles.find({"user_id": {"$in": user_ids}}, {"_id": 0})} if user_ids else {}
+        targets = {str(p.get("user_id")): p async for p in db.user_target_exams.find({"user_id": {"$in": user_ids}}, {"_id": 0})} if user_ids else {}
+        score_stats = {}
+        if user_ids:
+            async for item in db.test_attempts.aggregate([{"$match": {"user_id": {"$in": user_ids}}}, {"$group": {"_id": "$user_id", "count": {"$sum": 1}, "avg_score": {"$avg": {"$cond": [{"$gt": ["$max_score", 0]}, {"$multiply": [{"$divide": ["$score", "$max_score"]}, 100]}, 0]}}}}]): score_stats[str(item["_id"])] = item
+        for row in docs:
+            uid = str(row.get("id", "")); profile = profiles.get(uid, {}); target = targets.get(uid, {}); stats = score_stats.get(uid, {})
+            row.update({"target_exams": target.get("target_exams", []), "city": profile.get("last_city", "Unknown"), "state": profile.get("last_state", "Unknown"), "reels_saved": len(profile.get("saved_reel_ids", [])), "last_active_at": profile.get("last_active_at") or row.get("last_login_at"), "target_url": f"/admin?user={uid}"})
+            row["tests_taken"] = int(stats.get("count", 0)); row["avg_score_pct"] = round(float(stats.get("avg_score", 0) or 0), 1)
+    elif kind == "attempts":
+        docs = await db.attempts.find({}, projection).sort("created_at", -1).to_list(500)
+        qids = list({str(row.get("question_id", "")) for row in docs if row.get("question_id")})
+        questions = {str(q.get("id")): q for q in await db.questions.find({"id": {"$in": qids}}, {"_id": 0, "id": 1, "question_text": 1}).to_list(500)} if qids else {}
+        user_ids = list({str(row.get("user_id", "")) for row in docs if row.get("user_id")}); users = {str(u.get("id")): u for u in await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(500)} if user_ids else {}
+        for row in docs: row["question_title"] = questions.get(str(row.get("question_id")), {}).get("question_text", "Question"); row["user_name"] = users.get(str(row.get("user_id")), {}).get("name", "Student"); row["target_url"] = f"/admin?tab=questions&item={row.get('question_id','')}"
+    elif kind == "test_attempts":
+        docs = await db.test_attempts.find({}, projection).sort("submitted_at", -1).to_list(500)
+        test_ids = list({str(row.get("test_id", "")) for row in docs if row.get("test_id")})
+        tests = {str(t.get("id")): t for t in await db.tests.find({"id": {"$in": test_ids}}, {"_id": 0, "id": 1, "title": 1}).to_list(500)} if test_ids else {}
+        user_ids = list({str(row.get("user_id", "")) for row in docs if row.get("user_id")}); users = {str(u.get("id")): u for u in await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(500)} if user_ids else {}
+        for row in docs: row["test_title"] = tests.get(str(row.get("test_id")), {}).get("title", "Test"); row["user_name"] = users.get(str(row.get("user_id")), {}).get("name", "Student"); row["percentage"] = round(float(row.get("score", 0) or 0) * 100 / max(1, float(row.get("max_score", 0) or 0)), 1); row["target_url"] = f"/test-series/{row.get('test_id','')}"
+    elif kind == "reels":
+        docs = await db.exam_reels.find({}, projection).sort("created_at", -1).to_list(500)
+        for row in docs: row["author_name"] = row.get("teacher_name") or row.get("author_name") or "Platform"; row["author_role"] = "Partner Teacher" if row.get("teacher_id") else "Admin"; row["target_url"] = f"/reels?reel={row.get('id','')}"
+    elif kind == "partners":
+        docs = await db.partner_teachers.find({}, projection).sort("created_at", -1).to_list(500)
+        for row in docs: row["author_name"] = row.get("teacher_name", "Partner Teacher"); row["target_url"] = "/partner"
+    elif kind == "tenants":
+        docs = await db.saas_tenants.find({}, projection).sort("created_at", -1).to_list(500)
+        for row in docs: row["author_name"] = row.get("owner_name", "Academy Owner"); row["target_url"] = "/admin?tab=saas-tenants"
+    else:
+        collection, title_key, path = {
+            "tests": ("tests", "title", "/tests/"), "questions": ("questions", "question_text", "/admin?tab=questions&item="),
+            "mains_questions": ("mains_questions", "question_text", "/mains/"), "mains_answers": ("mains_answers", "question_text", "/admin?tab=mains&item="),
+            "current_affairs": ("current_affairs", "title", "/current-affairs/"), "boards": ("boards", "name", "/desk/"),
+            "board_posts": ("board_posts", "title", "/notifications/"), "courses": ("courses", "title", "/courses/"),
+            "products": ("products", "title", "/store/"), "materials": ("materials", "title", "/materials/"),
+        }[kind]
+        docs = await db[collection].find({}, projection).sort("created_at", -1).to_list(500)
+        user_map = {}
+        if kind == "mains_answers":
+            user_ids = list({str(row.get("user_id", "")) for row in docs if row.get("user_id")})
+            user_map = {str(u.get("id")): u async for u in db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1})} if user_ids else {}
+        test_ids = [str(row.get("id", "")) for row in docs] if kind == "tests" else []
+        attempt_counts = {}
+        if test_ids:
+            for item in await db.test_attempts.find({"test_id": {"$in": test_ids}}, {"test_id": 1, "score": 1, "max_score": 1}).to_list(100000):
+                entry = attempt_counts.setdefault(str(item.get("test_id")), {"count": 0, "sum": 0.0})
+                entry["count"] += 1; entry["sum"] += float(item.get("score", 0) or 0) * 100 / max(1, float(item.get("max_score", 0) or 0))
+        for row in docs:
+            rid = str(row.get("id", "")); row.setdefault("title", row.get(title_key, "Untitled")); row["author_name"] = row.get("created_by_name") or row.get("author_name") or row.get("teacher_name") or row.get("created_by") or ("Auto-Sync" if row.get("source") else "Platform Admin"); row["author_role"] = row.get("author_role") or ("Auto-Sync" if row.get("source") else "Creator"); row["folder_path"] = row.get("folder_path") or row.get("exam_name") or row.get("category") or "—"; row["target_url"] = path + str(row.get("slug") or rid)
+            if kind == "mains_answers":
+                student = user_map.get(str(row.get("user_id", "")), {})
+                row["student_name"] = student.get("name", "Student"); row["student_email"] = student.get("email", ""); row["evaluator_status"] = row.get("status", "Awaiting review")
+            if kind == "tests": row["attempts_count"] = attempt_counts.get(rid, {}).get("count", 0); row["avg_score"] = round(attempt_counts[rid]["sum"] / attempt_counts[rid]["count"], 1) if attempt_counts.get(rid, {}).get("count") else 0; row["question_count"] = len(row.get("question_ids", []))
+        if kind == "questions" and docs:
+            question_ids = [str(row.get("id", "")) for row in docs]; stats = {}
+            async for item in db.attempts.aggregate([{"$match": {"question_id": {"$in": question_ids}}}, {"$group": {"_id": "$question_id", "total": {"$sum": 1}, "wrong": {"$sum": {"$cond": [{"$eq": ["$is_correct", False]}, 1, 0]}}}}]): stats[str(item["_id"])] = item
+            for row in docs:
+                stat = stats.get(str(row.get("id", "")), {}); total = int(stat.get("total", 0)); wrong = int(stat.get("wrong", 0)); row["wrong_attempt_pct"] = round(wrong * 100 / total, 1) if total else 0; row["attempts_count"] = total
+    items = jsonable_encoder(docs)
+    count_collection = {"students":"users","new_students":"users","attempts":"attempts","test_attempts":"test_attempts","tests":"tests","questions":"questions","mains_questions":"mains_questions","mains_answers":"mains_answers","current_affairs":"current_affairs","boards":"boards","board_posts":"board_posts","courses":"courses","products":"products","reels":"exam_reels","partners":"partner_teachers","tenants":"saas_tenants","materials":"materials"}[kind]
+    count_query = {"role": {"$nin": ["admin", "manager", "partner"]}, "created_at": {"$gte": now - timedelta(days=7)}} if kind == "new_students" else ({"role": {"$nin": ["admin", "manager", "partner"]}} if kind == "students" else {})
+    total_count = await db[count_collection].count_documents(count_query)
+    return JSONResponse({"metric_key": key, "items": items, "count": total_count}, headers={"Cache-Control": "no-store, max-age=0"})
+
+
+@app.get("/api/admin/activity-stream")
+async def admin_activity_stream(admin: dict = Depends(_require_admin)):
+    from fastapi.responses import JSONResponse
+    sources = [("exam_reels", "reels", "title", "/reels?reel="), ("tests", "test", "title", "/tests/"), ("current_affairs", "current_affair", "title", "/current-affairs/"), ("board_posts", "board_post", "title", "/notifications/"), ("courses", "course", "title", "/courses/"), ("products", "product", "title", "/store/"), ("users", "signup", "name", "/admin?user=")]
+    events = []
+    for collection, event_type, title_key, prefix in sources:
+        docs = await db[collection].find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(20)
+        for row in docs:
+            rid = str(row.get("id", "")); when = row.get("created_at") or row.get("submitted_at")
+            events.append({"id": f"{event_type}:{rid}", "event_type": event_type, "title": str(row.get(title_key) or row.get("teacher_name") or row.get("email") or "Activity"), "author_name": row.get("created_by_name") or row.get("author_name") or row.get("teacher_name") or row.get("name") or row.get("created_by") or ("Auto-Sync" if row.get("source") else "Platform"), "author_role": row.get("author_role") or ("Auto-Sync" if row.get("source") else event_type.replace("_", " ").title()), "target_url": prefix + str(row.get("slug") or rid), "folder_path": row.get("folder_path") or row.get("category") or row.get("exam_category") or "—", "created_at": when, "metrics": {"status": row.get("status") or row.get("state") or ("published" if row.get("published") else ""), "views": row.get("views", row.get("views_count", 0))}})
+    events.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
+    return JSONResponse({"events": jsonable_encoder(events[:80])}, headers={"Cache-Control": "no-store, max-age=0"})
+
+
 def _normalized_quiz_items(items: list[dict], count: int) -> list[dict]:
     clean = []
     for item in items[:count]:
