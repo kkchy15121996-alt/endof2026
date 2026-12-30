@@ -1,6 +1,9 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import bcrypt
+from passlib.context import CryptContext
 from fastapi import Response
 from starlette.requests import Request
 
@@ -98,6 +101,26 @@ def test_admin_role_requires_allowlisted_verified_email(monkeypatch) -> None:
         "is_verified": True,
         "email_verified": True,
     }) == "admin"
+    assert auth.role_of({
+        "email": auth.SUPER_ADMIN_EMAIL,
+        "is_verified": True,
+        "email_verified": True,
+        "is_active": False,
+    }) == "student"
+
+
+def test_verify_password_handles_legacy_bcrypt_sha256_and_passlib_hashes() -> None:
+    password = "long-password-" + ("é" * 40)
+    bcrypt_hash = bcrypt.hashpw(password.encode("utf-8")[:72], bcrypt.gensalt()).decode()
+    sha256_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
+    passlib_hash = CryptContext(schemes=["pbkdf2_sha256"]).hash(password)
+
+    assert auth.verify_password(password, bcrypt_hash)
+    assert not auth.verify_password("different-password", bcrypt_hash)
+    assert auth.verify_password(password, sha256_hash)
+    assert auth.verify_password(password, f"sha256$salt${hashlib.sha256(('salt' + password).encode()).hexdigest()}")
+    assert auth.verify_password(password, passlib_hash)
+    assert not auth.verify_password(password, "malformed-hash")
 
 
 async def test_seed_admin_uses_configured_password_and_sets_verified_admin_fields(
@@ -106,6 +129,7 @@ async def test_seed_admin_uses_configured_password_and_sets_verified_admin_field
     email = "admin@example.com"
     password = "test-only-generated-secret"
     monkeypatch.setenv("ADMIN_EMAILS", email)
+    monkeypatch.delenv("ADMIN_DEFAULT_PASSWORD", raising=False)
     monkeypatch.setenv("ADMIN_PASSWORD", password)
     inserted_users = []
     settings = {}
@@ -139,6 +163,7 @@ async def test_seed_admin_uses_configured_password_and_sets_verified_admin_field
     seeded = inserted_users[0]
     assert seeded["role"] == "admin"
     assert seeded["is_admin"] is True
+    assert seeded["is_active"] is True
     assert seeded["is_verified"] is True
     assert seeded["email_verified"] is True
     assert auth.verify_password(password, seeded["password_hash"])
@@ -150,6 +175,7 @@ async def test_seed_admin_creates_unverified_super_admin_placeholder_without_pas
     monkeypatch,
 ) -> None:
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_DEFAULT_PASSWORD", raising=False)
     monkeypatch.delenv("ADMIN_EMAILS", raising=False)
     document = None
 
@@ -171,6 +197,7 @@ async def test_seed_admin_creates_unverified_super_admin_placeholder_without_pas
     assert document["email"] == auth.SUPER_ADMIN_EMAIL
     assert document["role"] == "admin"
     assert document["is_admin"] is True
+    assert document["is_active"] is True
     assert document["is_verified"] is False
     assert document["email_verified"] is False
     assert auth.role_of(document) == "student"

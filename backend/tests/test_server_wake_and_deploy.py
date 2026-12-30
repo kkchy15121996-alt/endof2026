@@ -59,6 +59,29 @@ async def test_cors_headers_are_present_on_unhandled_500_responses() -> None:
     assert response.json() == {"detail": "Internal server error"}
 
 
+@pytest.mark.asyncio
+async def test_cors_allows_production_and_local_login_origins() -> None:
+    app = FastAPI()
+    server.install_api_cors_middleware(app)
+
+    @app.get("/login-check")
+    async def login_check():
+        return {"ok": True}
+
+    transport = httpx.ASGITransport(app=app)
+    origins = (
+        "https://kapaglobal.in",
+        "https://www.kapaglobal.in",
+        "http://localhost:3000",
+    )
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for origin in origins:
+            response = await client.get("/login-check", headers={"Origin": origin})
+            assert response.status_code == 200
+            assert response.headers["access-control-allow-origin"] == origin
+            assert response.headers["access-control-allow-credentials"] == "true"
+
+
 def test_render_deploy_hook_validator_only_accepts_render_deploy_urls() -> None:
     hook = "https://api.render.com/deploy/srv-ab12CD?key=private-token"
 

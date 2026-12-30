@@ -8,7 +8,7 @@ from lib.auth import hash_password
 from lib.db import db, ensure_indexes
 from lib.dates import today_iso
 
-DEMO_EMAIL = "demo@kalamrobot.in"
+DEMO_EMAIL = "demo@kapaglobal.in"
 DEMO_PASSWORD = "demo1234"
 
 
@@ -650,17 +650,22 @@ async def main() -> None:
     if demo is None:
         doc = {
             "id": str(uuid.uuid4()),
-            "name": "Aspirant",
+            "name": "Shivam Sharma",
             "email": DEMO_EMAIL,
             "password_hash": hash_password(DEMO_PASSWORD),
             "created_at": datetime.now(timezone.utc),
+            "role": "student",
+            "is_admin": False,
+            "is_active": True,
+            "is_verified": True,
+            "email_verified": True,
             "streak_count": 6,
             "streak_last": d(1),  # yesterday: today's first activity advances it to 7
             "xp": 168,
         }
         await db.users.insert_one(doc)
         demo = doc
-        print("seed: created demo user demo@kalamrobot.in / demo1234")
+        print("seed: created demo student demo@kapaglobal.in")
 
         now = datetime.now(timezone.utc)
         attempts = []

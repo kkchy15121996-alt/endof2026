@@ -6,7 +6,7 @@ from fastapi import HTTPException, Response
 from starlette.requests import Request
 
 import routers.auth as auth_routes
-from lib.auth import SUPER_ADMIN_EMAIL
+from lib.auth import SUPER_ADMIN_EMAIL, hash_password
 from models.auth import UserLogin
 
 
@@ -163,7 +163,92 @@ async def test_demo_login_creates_only_a_student_account(monkeypatch) -> None:
     _patch_auth_dependencies(monkeypatch, users)
     result = await auth_routes.demo_login(_request(), Response())
 
+    assert result.user.email == "demo@kapaglobal.in"
+    assert result.user.name == "Shivam Sharma"
     assert result.user.role == "student"
     assert result.user.is_admin is False
     assert users.document["role"] == "student"
     assert users.document["is_admin"] is False
+    assert users.document["is_active"] is True
+
+
+@pytest.mark.asyncio
+async def test_password_login_accepts_legacy_hashed_password_field(monkeypatch) -> None:
+    users = MemoryUsers({
+        "id": "student-id",
+        "name": "Student",
+        "email": "student@example.com",
+        "hashed_password": hash_password("correct password"),
+        "is_verified": True,
+        "email_verified": True,
+        "created_at": datetime.now(timezone.utc),
+    })
+    _patch_auth_dependencies(monkeypatch, users)
+    result = await auth_routes.login(
+        UserLogin(email=" Student@Example.com ", password="correct password"),
+        _request(),
+        Response(),
+    )
+
+    assert result.user.email == "student@example.com"
+    assert result.token == "test-session-token"
+
+
+@pytest.mark.asyncio
+async def test_super_admin_wrong_password_returns_clean_401(monkeypatch) -> None:
+    monkeypatch.delenv("ADMIN_DEFAULT_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    users = MemoryUsers({
+        "id": "admin-id",
+        "name": "Super Admin",
+        "email": SUPER_ADMIN_EMAIL,
+        "password_hash": hash_password("not-this-password"),
+        "is_verified": True,
+        "email_verified": True,
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc),
+    })
+    _patch_auth_dependencies(monkeypatch, users)
+
+    async def seed_admin():
+        return None
+
+    monkeypatch.setattr(auth_routes, "seed_admin", seed_admin)
+    with pytest.raises(HTTPException) as error:
+        await auth_routes.login(
+            UserLogin(email=SUPER_ADMIN_EMAIL, password="wrong-password"),
+            _request(),
+            Response(),
+        )
+
+    assert error.value.status_code == 401
+    assert error.value.detail == "Incorrect password. Click Forgot? or use Email OTP to login."
+
+
+@pytest.mark.asyncio
+async def test_super_admin_password_can_match_configured_environment_fallback(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_DEFAULT_PASSWORD", "configured-admin-password")
+    users = MemoryUsers({
+        "id": "admin-id",
+        "name": "Super Admin",
+        "email": SUPER_ADMIN_EMAIL,
+        "password_hash": "malformed-legacy-hash",
+        "is_verified": True,
+        "email_verified": True,
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc),
+    })
+    _patch_auth_dependencies(monkeypatch, users)
+
+    async def seed_admin():
+        return None
+
+    monkeypatch.setattr(auth_routes, "seed_admin", seed_admin)
+    result = await auth_routes.login(
+        UserLogin(email=SUPER_ADMIN_EMAIL, password="configured-admin-password"),
+        _request(),
+        Response(),
+    )
+
+    assert result.user.role == "admin"
+    assert auth_routes.verify_password("configured-admin-password", users.document["password_hash"])

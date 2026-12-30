@@ -9,7 +9,7 @@ from html import escape
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from lib.auth import (
     COOKIE_NAME,
@@ -57,25 +57,66 @@ class GoogleAuthIn(BaseModel):
     credential: str = ""
 
 
-DEMO_STUDENT_EMAIL = "demo@kalamrobot.in"
+DEMO_STUDENT_EMAIL = "demo@kapaglobal.in"
+DEMO_STUDENT_NAME = "Shivam Sharma"
 
 
 async def _record_auth_event(user: dict, event_type: str, request: Request) -> None:
     now = datetime.now(timezone.utc)
-    await db.user_activities.insert_one({
-        "id": str(uuid.uuid4()), "user_id": user["id"], "event_type": event_type,
-        "page": "/login", "duration_seconds": 0,
-        "metadata": {"user_agent": request.headers.get("user-agent", "")[:300]},
-        "created_at": now,
-    })
-    await db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now, "last_seen_at": now}})
+    try:
+        await db.user_activities.insert_one({
+            "id": str(uuid.uuid4()), "user_id": user["id"], "event_type": event_type,
+            "page": "/login", "duration_seconds": 0,
+            "metadata": {"user_agent": request.headers.get("user-agent", "")[:300]},
+            "created_at": now,
+        })
+        await db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now, "last_seen_at": now}})
+    except PyMongoError:
+        logger.exception("Failed to record authentication activity for user %s", user.get("id"))
+
+
+async def _touch_auth_activity(user: dict) -> None:
+    try:
+        await touch_activity(user)
+    except PyMongoError:
+        logger.exception("Failed to update study activity for user %s", user.get("id"))
+
+
+async def ensure_demo_student() -> dict:
+    if DEMO_STUDENT_EMAIL in admin_emails():
+        raise RuntimeError("Demo student email cannot be configured as an admin")
+    user = await db.users.find_one({"email": DEMO_STUDENT_EMAIL})
+    if user:
+        return user
+    user = {
+        "id": str(uuid.uuid4()),
+        "name": DEMO_STUDENT_NAME,
+        "email": DEMO_STUDENT_EMAIL,
+        "password_hash": hash_password(secrets.token_urlsafe(32)),
+        "created_at": datetime.now(timezone.utc),
+        "role": "student",
+        "is_admin": False,
+        "is_active": True,
+        "is_verified": True,
+        "email_verified": True,
+        "streak_count": 0,
+        "streak_last": None,
+        "xp": 0,
+    }
+    try:
+        await db.users.insert_one(user)
+    except DuplicateKeyError:
+        user = await db.users.find_one({"email": DEMO_STUDENT_EMAIL})
+        if not user:
+            raise
+    return user
 
 
 @router.post("/send-otp")
 async def send_auth_otp(body: SendOtpIn):
     config = await get_auth_config(db)
     channel = body.channel.lower()
-    target = body.target.strip()
+    target = body.target.strip().lower() if channel == "email" else body.target.strip()
     if config.get("mode") == "testing":
         if channel == "email" and target.lower() == SUPER_ADMIN_EMAIL:
             raise HTTPException(503, "Super Admin OTP requires live email delivery")
@@ -109,7 +150,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             linked_user = await db.users.find_one({"mobile": target})
             if linked_user and role_of(linked_user) == "admin":
                 raise HTTPException(403, "Admin OTP verification requires live delivery")
-    await verify_otp(db, body.channel, body.target, body.otp)
+    await verify_otp(db, channel, target, body.otp)
     lookup = {"email": target} if channel == "email" else {"mobile": target}
     doc = await db.users.find_one(lookup)
     if not doc:
@@ -126,6 +167,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             "email_verified": channel == "email",
             "role": "student",
             "is_admin": False,
+            "is_active": True,
             "streak_count": 0,
             "streak_last": None,
             "xp": 0,
@@ -136,6 +178,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
                 "password_hash": hash_password(secrets.token_urlsafe(32)),
                 "role": "admin",
                 "is_admin": True,
+                "is_active": True,
                 "is_verified": True,
                 "email_verified": True,
             })
@@ -152,6 +195,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
                     "email_verified": True,
                     "role": "admin",
                     "is_admin": True,
+                    "is_active": True,
                 }
                 await db.users.update_one({"id": doc["id"]}, {"$set": verified_fields})
                 doc.update(verified_fields)
@@ -160,9 +204,15 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
         if channel == "email":
             verified_fields["email_verified"] = True
         if super_admin_otp:
-            verified_fields.update({"role": "admin", "is_admin": True})
+            verified_fields.update({
+                "role": "admin",
+                "is_admin": True,
+                "is_active": True,
+            })
         await db.users.update_one({"id": doc["id"]}, {"$set": verified_fields})
         doc.update(verified_fields)
+    if doc.get("is_active", True) is not True and not super_admin_otp:
+        raise HTTPException(status_code=403, detail="This account is inactive")
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
@@ -200,7 +250,7 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
     doc = await db.users.find_one({"email": email})
     if not doc:
         tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
-        doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "is_verified": email_verified, "email_verified": email_verified, "streak_count": 0, "streak_last": None, "xp": 0}
+        doc = {"id": str(uuid.uuid4()), "name": name, "email": email, "password_hash": "", "created_at": datetime.now(timezone.utc), "signup_source": "Google", "is_verified": email_verified, "email_verified": email_verified, "is_active": True, "streak_count": 0, "streak_last": None, "xp": 0}
         if tenant_id: doc["tenant_id"] = tenant_id
         await db.users.insert_one(doc)
     elif email_verified:
@@ -230,7 +280,11 @@ def _out(doc: dict) -> UserOut:
 
 
 async def _auth_response(doc: dict, response: Response) -> AuthResponse:
-    token = await create_session(doc["id"])
+    try:
+        token = await create_session(doc["id"])
+    except PyMongoError as exc:
+        logger.exception("Failed to create authentication session for user %s", doc.get("id"))
+        raise HTTPException(status_code=503, detail="Authentication service is temporarily unavailable") from exc
     set_session_cookie(response, token)
     return AuthResponse(token=token, user=_out(doc))
 
@@ -243,7 +297,9 @@ async def signup(input: UserCreate, request: Request, response: Response):
         raise HTTPException(403, "Email/password signup is disabled")
     if len(input.password) < 8:
         raise HTTPException(status_code=422, detail="password must be at least 8 characters")
-    email = input.email.lower()
+    email = input.email.strip().lower()
+    if email == SUPER_ADMIN_EMAIL:
+        raise HTTPException(status_code=409, detail="This email is reserved for Super Admin access")
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=409, detail="an account with this email already exists")
     tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
@@ -256,12 +312,16 @@ async def signup(input: UserCreate, request: Request, response: Response):
         "signup_source": "Email",
         "is_verified": False,
         "email_verified": False,
+        "is_active": True,
         "streak_count": 0,
         "streak_last": None,
         "xp": 0,
     }
     if tenant_id: doc["tenant_id"] = tenant_id
-    await db.users.insert_one(doc)
+    try:
+        await db.users.insert_one(doc)
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="an account with this email already exists") from exc
     await _record_auth_event(doc, "signup", request)
     return await _auth_response(doc, response)
 
@@ -272,19 +332,38 @@ async def login(input: UserLogin, request: Request, response: Response):
     if not config.get("email_password", True):
         raise HTTPException(403, "Email/password login is disabled")
     email = input.email.strip().lower()
-    doc = await db.users.find_one({"email": email})
-    if not doc and email == SUPER_ADMIN_EMAIL:
+    if email == SUPER_ADMIN_EMAIL:
         await seed_admin()
-        doc = await db.users.find_one({"email": email})
-    if not doc or not verify_password(input.password, doc.get("password_hash", "")):
-        raise HTTPException(status_code=401, detail="invalid email or password")
+    doc = await db.users.find_one({"email": email})
+    stored_hash = (doc.get("password_hash") or doc.get("hashed_password", "")) if doc else ""
+    password_matches = verify_password(input.password, stored_hash)
+    if email == SUPER_ADMIN_EMAIL:
+        admin_password = os.getenv("ADMIN_DEFAULT_PASSWORD") or os.getenv("ADMIN_PASSWORD", "")
+        environment_password_matches = bool(admin_password) and secrets.compare_digest(input.password, admin_password)
+        if environment_password_matches and not password_matches and doc:
+            password_hash = hash_password(input.password)
+            await db.users.update_one(
+                {"id": doc["id"]},
+                {"$set": {"password_hash": password_hash}},
+            )
+            doc["password_hash"] = password_hash
+            password_matches = True
+    if not doc or not password_matches:
+        detail = (
+            "Incorrect password. Click Forgot? or use Email OTP to login."
+            if email == SUPER_ADMIN_EMAIL
+            else "invalid email or password"
+        )
+        raise HTTPException(status_code=401, detail=detail)
+    if doc.get("is_active", True) is not True:
+        raise HTTPException(status_code=403, detail="This account is inactive")
     if email == SUPER_ADMIN_EMAIL:
         if doc.get("is_verified") is not True or doc.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="Super Admin email verification is required")
-        admin_fields = {"role": "admin", "is_admin": True}
+        admin_fields = {"role": "admin", "is_admin": True, "is_active": True}
         await db.users.update_one({"id": doc["id"]}, {"$set": admin_fields})
         doc.update(admin_fields)
-    await touch_activity(doc)  # a returning login keeps the streak alive
+    await _touch_auth_activity(doc)
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
@@ -294,32 +373,18 @@ async def login(input: UserLogin, request: Request, response: Response):
 async def demo_login(request: Request, response: Response):
     if DEMO_STUDENT_EMAIL in admin_emails():
         raise HTTPException(status_code=503, detail="Demo account is not configured as a student")
-    doc = await db.users.find_one({"email": DEMO_STUDENT_EMAIL})
-    if not doc:
-        doc = {
-            "id": str(uuid.uuid4()),
-            "name": "Demo Student",
-            "email": DEMO_STUDENT_EMAIL,
-            "password_hash": hash_password(secrets.token_urlsafe(32)),
-            "created_at": datetime.now(timezone.utc),
-            "role": "student",
-            "is_admin": False,
-            "is_verified": True,
-            "email_verified": True,
-            "streak_count": 0,
-            "streak_last": None,
-            "xp": 0,
-        }
-        try:
-            await db.users.insert_one(doc)
-        except DuplicateKeyError:
-            doc = await db.users.find_one({"email": DEMO_STUDENT_EMAIL})
-            if not doc:
-                raise
-    fields = {"role": "student", "is_admin": False, "is_verified": True, "email_verified": True}
+    doc = await ensure_demo_student()
+    fields = {
+        "name": DEMO_STUDENT_NAME,
+        "role": "student",
+        "is_admin": False,
+        "is_active": True,
+        "is_verified": True,
+        "email_verified": True,
+    }
     await db.users.update_one({"id": doc["id"]}, {"$set": fields})
     doc.update(fields)
-    await touch_activity(doc)
+    await _touch_auth_activity(doc)
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
@@ -340,11 +405,18 @@ async def logout(request: Request, response: Response):
 
 @router.post("/change-password")
 async def change_password(input: PasswordChange, request: Request, user: dict = Depends(require_user)):
-    if not verify_password(input.current_password, user.get("password_hash", "")):
+    stored_hash = user.get("password_hash") or user.get("hashed_password", "")
+    if not verify_password(input.current_password, stored_hash):
         raise HTTPException(status_code=400, detail="current password is incorrect")
     if len(input.new_password) < 8:
         raise HTTPException(status_code=422, detail="new password must be at least 8 characters")
-    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(input.new_password)}})
+    await db.users.update_one(
+        {"id": user["id"]},
+        {
+            "$set": {"password_hash": hash_password(input.new_password)},
+            "$unset": {"hashed_password": ""},
+        },
+    )
     # sign out every other device; keep this one
     await db.sessions.delete_many({
         "user_id": user["id"],
@@ -405,7 +477,13 @@ async def reset_password(input: ResetPassword):
     )
     if not rec:
         raise HTTPException(status_code=400, detail="this reset link is invalid or has expired — request a new one")
-    await db.users.update_one({"id": rec["user_id"]}, {"$set": {"password_hash": hash_password(input.new_password)}})
+    await db.users.update_one(
+        {"id": rec["user_id"]},
+        {
+            "$set": {"password_hash": hash_password(input.new_password)},
+            "$unset": {"hashed_password": ""},
+        },
+    )
     await db.sessions.delete_many({"user_id": rec["user_id"]})  # sign out everywhere
     return {"ok": True}
 

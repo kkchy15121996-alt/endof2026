@@ -75,7 +75,7 @@ export default function Login() {
   const googleClientId = settingsGoogleClientId || environmentGoogleClientId;
   const googleEnabled = Boolean(
     googleClientId &&
-    (settingsGoogleClientId ? settings?.auth_integrations?.google_login_enabled : true),
+    (settings?.auth_integrations ? settings.auth_integrations.google_login_enabled : true),
   );
   useEffect(() => { if (settings?.auth_stage?.default_tab && !modeTouched) setMode(settings.auth_stage.default_tab); }, [settings?.auth_stage?.default_tab, modeTouched]);
   useEffect(() => {
@@ -173,7 +173,7 @@ export default function Login() {
   return <div className="relative flex h-[100dvh] min-h-[100dvh] items-center justify-center overflow-hidden p-4 text-slate-900 dark:text-white" style={background}>
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true"><div className="absolute left-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-sky-300/20 blur-3xl dark:bg-sky-500/10"/><div className="absolute right-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-indigo-300/20 blur-3xl dark:bg-indigo-500/10"/></div>
     {stage.style === "exam_stats" && <div className="absolute left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/70 bg-white/55 px-3 py-1.5 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur-xl sm:top-6 sm:text-xs"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500"/>Live exam prep · Daily tests · Progress insights</div>}
-    <div className="relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-6 px-0 lg:grid-cols-[minmax(0,1fr)_400px_minmax(0,1fr)] lg:px-8">
+    <div className="relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-6 overflow-hidden px-0 lg:grid-cols-[minmax(0,1fr)_400px_minmax(0,1fr)] lg:px-8">
     {stage.show_side_motto_cards && <>
       <aside aria-label="Platform motto and purpose" className="hidden w-full max-w-72 justify-self-end flex-col gap-3 lg:col-start-1 lg:row-start-1 lg:flex">
         <div className="rounded-[1.65rem] border border-white/60 bg-white/40 p-5 shadow-[0_24px_80px_-48px_rgba(15,23,42,.55)] backdrop-blur-2xl dark:border-white/10 dark:bg-slate-900/40">
@@ -212,15 +212,15 @@ export default function Login() {
       <div className="space-y-2">
         {googleEnabled
           ? <div ref={googleButtonRef} data-testid="google-login" className="flex min-h-10 w-full items-center justify-center overflow-hidden" aria-label="Continue with Google"/>
-          : <button type="button" data-testid="google-login" disabled title="Configure Google Client ID in /admin → Auth Keys" className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 opacity-75 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+          : <button type="button" data-testid="google-login" disabled title={googleClientId ? "Enable Google login in /admin → Auth Keys" : "Configure Google Client ID in /admin → Auth Keys"} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 opacity-75 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
               <GoogleMark/>Continue with Google
             </button>}
-        {!googleEnabled && <p className="text-center text-[11px] text-slate-500">{settingsGoogleClientId ? "Enable Google login in /admin → Auth Keys" : "Configure Google Client ID in /admin → Auth Keys"}</p>}
+        {!googleEnabled && <p className="text-center text-[11px] text-slate-500">{googleClientId ? "Enable Google login in /admin → Auth Keys" : "Configure Google Client ID in /admin → Auth Keys"}</p>}
         {google.isPending && <p className="text-center text-xs text-slate-500">Connecting to Google…</p>}
         {googleError && <p role="alert" className="text-center text-xs text-rose-600">{googleError}</p>}
       </div>
       <div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div>
-      {authConnectionState && <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-center text-xs font-medium text-sky-800">{authConnectionState === "retrying" ? "Connecting to server... (retrying backend)" : "Connecting to server... (waking up backend)"}</p>}
+      {authConnectionState && <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-center text-xs font-medium text-sky-800">{authConnectionState === "retrying" ? "Waking up backend server, retrying your login..." : "Waking up backend server, logging you in..."}</p>}
 
       <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" aria-label="Sign in method">{(["phone","email","password"] as const).map(item=><button type="button" key={item} onClick={()=>setAuthMethod(item)} className={`h-8 rounded-lg text-[11px] font-bold transition ${method===item?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"}`}>{item==="phone"?"Phone OTP":item==="email"?"Email OTP":"Password"}</button>)}</div>
 
@@ -234,7 +234,7 @@ export default function Login() {
       <p className="mt-3 text-center text-[10px] leading-relaxed text-slate-400">By continuing, you agree to our terms and privacy policy.</p>
       <button type="button" data-testid="demo-student-login" disabled={demo.isPending} onClick={() => demo.mutate()} className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700">
         {demo.isPending ? <Loader2 className="size-4 animate-spin"/> : null}
-        {demo.isPending ? "Connecting to demo account..." : "Try Instant Demo Student Account →"}
+        {demo.isPending ? "Connecting to demo account..." : "1-Click Demo Student Login →"}
       </button>
     </section>
     </div>

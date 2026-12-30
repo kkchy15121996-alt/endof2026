@@ -1,7 +1,9 @@
 """Cookie-session auth: pbkdf2 password hashing, session tokens, current-user dependency."""
 
 import hashlib
+import hmac
 import os
+import re
 import secrets
 from datetime import date, datetime, timedelta, timezone
 
@@ -28,11 +30,63 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
+    if not isinstance(password, str) or not isinstance(stored, str) or not stored:
+        return False
     try:
-        _, iterations, salt, digest = stored.split("$")
-        calc = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(iterations))
-        return secrets.compare_digest(calc.hex(), digest)
-    except (ValueError, AttributeError):
+        password_bytes = password.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    try:
+        scheme, iterations, salt, digest = stored.split("$")
+        if scheme == "pbkdf2":
+            calc = hashlib.pbkdf2_hmac("sha256", password_bytes, salt.encode(), int(iterations))
+            return hmac.compare_digest(calc.hex(), digest)
+    except (ValueError, AttributeError, TypeError, OverflowError):
+        pass
+
+    if stored.startswith(("$2a$", "$2b$", "$2y$")):
+        bcrypt_password = password_bytes[:72]
+        try:
+            import bcrypt
+
+            if bcrypt.checkpw(bcrypt_password, stored.encode("ascii")):
+                return True
+        except Exception:
+            pass
+        try:
+            from passlib.hash import bcrypt as passlib_bcrypt
+
+            clipped_password = bcrypt_password.decode("utf-8", errors="ignore")
+            return passlib_bcrypt.verify(clipped_password, stored)
+        except Exception:
+            return False
+
+    sha256_digest = ""
+    salt = ""
+    if re.fullmatch(r"[a-fA-F0-9]{64}", stored):
+        sha256_digest = stored.lower()
+    elif stored.startswith(("sha256$", "sha256:")):
+        parts = re.split(r"[$:]", stored)
+        sha256_digest = parts[-1].lower()
+        salt = parts[1] if len(parts) == 3 else ""
+    if sha256_digest:
+        candidates = {
+            hashlib.sha256(password_bytes).hexdigest(),
+            hashlib.sha256(f"{salt}{password}".encode("utf-8")).hexdigest(),
+            hashlib.sha256(f"{password}{salt}".encode("utf-8")).hexdigest(),
+        }
+        if any(hmac.compare_digest(candidate, sha256_digest) for candidate in candidates):
+            return True
+
+    try:
+        from passlib.context import CryptContext
+
+        context = CryptContext(
+            schemes=["bcrypt", "pbkdf2_sha256", "sha256_crypt"],
+            deprecated="auto",
+        )
+        return context.verify(password, stored)
+    except Exception:
         return False
 
 
@@ -110,6 +164,7 @@ def role_of(user: dict) -> str:
         user.get("email", "").lower() in admin_emails()
         and user.get("is_verified") is True
         and user.get("email_verified") is True
+        and user.get("is_active", True) is True
     ):
         return "admin"
     if user.get("partner_id"):
@@ -188,24 +243,22 @@ async def add_xp(user: dict, amount: int) -> None:
 
 
 async def seed_admin() -> None:
-    """Ensure every ADMIN_EMAILS account can sign in with ADMIN_PASSWORD.
-    The password is applied once per distinct ADMIN_PASSWORD value (tracked by a fingerprint),
-    so a password the owner later changes inside the app survives restarts, while changing
-    ADMIN_PASSWORD in the environment resets the admin login on the next start."""
+    """Ensure allowlisted admins are active and apply the configured bootstrap password once."""
     import hashlib
     import uuid
-    password = os.environ.get("ADMIN_PASSWORD", "")
+    password = os.environ.get("ADMIN_DEFAULT_PASSWORD") or os.environ.get("ADMIN_PASSWORD", "")
     if not password:
         if admin_emails():
             import logging
 
             logging.getLogger(__name__).warning(
-                "Admin password bootstrap skipped: ADMIN_PASSWORD is not configured"
+                "Admin password bootstrap skipped: ADMIN_DEFAULT_PASSWORD/ADMIN_PASSWORD is not configured"
             )
         admin = await db.users.find_one({"email": SUPER_ADMIN_EMAIL})
         fields = {
             "role": "admin",
             "is_admin": True,
+            "is_active": True,
             "is_verified": bool((admin or {}).get("is_verified", False)),
             "email_verified": bool((admin or {}).get("email_verified", False)),
         }
@@ -240,6 +293,7 @@ async def seed_admin() -> None:
             fields = {
                 "role": "admin",
                 "is_admin": True,
+                "is_active": True,
                 "is_verified": True,
                 "email_verified": True,
             }
@@ -252,7 +306,7 @@ async def seed_admin() -> None:
                 "id": str(uuid.uuid4()), "name": "Admin", "email": email,
                 "password_hash": hash_password(password), "created_at": utcnow(),
                 "role": "admin", "is_admin": True, "is_verified": True,
-                "email_verified": True,
+                "is_active": True, "email_verified": True,
                 "streak_count": 0, "streak_last": None, "xp": 0,
             })
         if password_changed:
