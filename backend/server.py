@@ -20,6 +20,7 @@ import io
 import urllib.request
 import hashlib
 import re
+import xml.etree.ElementTree as ET
 import html
 from html.parser import HTMLParser
 from urllib.parse import urljoin
@@ -367,6 +368,16 @@ class ReelIn(BaseModel):
     custom_cta_label: str = ""
     custom_cta_url: str = ""
     status: str = "pending"
+
+
+class YouTubeReelImportIn(BaseModel):
+    source: str
+    category: str = "Current Affairs"
+    exam_tags: list[str] = Field(default_factory=list)
+    teacher_name: str = ""
+    teacher_brand: str = ""
+    teacher_channel_url: str = ""
+    summary: str = ""
 
 
 class PartnerCreateIn(BaseModel):
@@ -1683,9 +1694,132 @@ async def cron_alert_sync(request: Request):
 
 
 def _youtube_id(url: str) -> str:
-    import re
-    match = re.search(r"(?:shorts/|youtu\.be/|v=)([A-Za-z0-9_-]{6,})", url)
-    return match.group(1) if match else ""
+    try:
+        parsed = urlparse(url if "://" in url else f"https://{url}")
+        host = parsed.netloc.lower().split(":", 1)[0]
+        if host not in {"youtu.be", "www.youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"} and not host.endswith(".youtube.com"):
+            return ""
+        parts = [part for part in parsed.path.split("/") if part]
+        candidate = parsed.query and dict(item.split("=", 1) for item in parsed.query.split("&") if "=" in item).get("v", "")
+        if host in {"youtu.be", "www.youtu.be"}:
+            candidate = parts[0] if parts else ""
+        elif host.endswith("youtube.com") and len(parts) >= 2 and parts[0] in {"shorts", "embed", "live", "v"}:
+            candidate = parts[1]
+        elif host == "youtube.com" and parts and parts[0] in {"shorts", "embed", "live", "v"}:
+            candidate = parts[1] if len(parts) > 1 else ""
+        return candidate if re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate or "") else ""
+    except Exception:
+        return ""
+
+
+async def _youtube_import(source: str, category: str, exam_tags: list[str], teacher_name: str,
+                          teacher_brand: str, teacher_channel_url: str, summary: str,
+                          status: str, teacher_id: str = "") -> dict[str, Any]:
+    source = source.strip()
+    if not source:
+        raise HTTPException(422, "Paste a YouTube video, channel, handle, or playlist URL/ID")
+    created = skipped = 0
+    videos: list[dict[str, str]] = []
+    channel_url = teacher_channel_url.strip()
+    if "://" in source:
+        normalized_source = source
+    elif source.lower().startswith(("youtube.com/", "www.youtube.com/", "m.youtube.com/", "youtu.be/", "www.youtu.be/")):
+        normalized_source = f"https://{source}"
+    else:
+        normalized_source = f"https://www.youtube.com/{source.lstrip('/')}"
+    parsed = urlparse(normalized_source)
+    query = dict(item.split("=", 1) for item in parsed.query.split("&") if "=" in item)
+    video_id = _youtube_id(source)
+    is_playlist = not video_id and (source.startswith("PL") or "list" in query or "/playlist" in parsed.path)
+    channel_id = source if source.startswith("UC") else ""
+    handle = ""
+    if not video_id and not is_playlist and not channel_id:
+        path_parts = [part for part in parsed.path.split("/") if part]
+        if source.startswith("@"):
+            handle = source.split("/", 1)[0]
+        elif path_parts and path_parts[0].startswith("@"):
+            handle = path_parts[0]
+        elif len(path_parts) > 1 and path_parts[0] == "channel" and path_parts[1].startswith("UC"):
+            channel_id = path_parts[1]
+        elif source.startswith("UC"):
+            channel_id = source
+    if video_id:
+        canonical = f"https://www.youtube.com/watch?v={video_id}"
+        async with httpx.AsyncClient(follow_redirects=True, timeout=12.0, headers={"User-Agent": "KapaGlobal Reels Import/1.0"}) as client:
+            response = await client.get("https://www.youtube.com/oembed", params={"url": canonical, "format": "json"})
+            if response.status_code != 200:
+                raise HTTPException(400, "YouTube could not provide public metadata for that video")
+            metadata = response.json()
+        title = str(metadata.get("title") or "YouTube Short")
+        author = str(metadata.get("author_name") or "YouTube Creator")
+        thumbnail = str(metadata.get("thumbnail_url") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
+        author_url = str(metadata.get("author_url") or "")
+        if not channel_url:
+            channel_url = author_url
+        video = {"video_id": video_id, "title": title, "video_url": canonical, "thumbnail_url": thumbnail, "source_name": teacher_name or author}
+        videos = [video]
+    else:
+        if not is_playlist and not channel_id and handle:
+            handle = handle.lstrip("@")
+            channel_url = channel_url or f"https://www.youtube.com/@{handle}"
+            async with httpx.AsyncClient(follow_redirects=True, timeout=12.0, headers={"User-Agent": "Mozilla/5.0 KapaGlobal Reels Import"}) as client:
+                page = await client.get(f"https://www.youtube.com/@{handle}")
+            match = re.search(r'"channelId"\s*:\s*"(UC[A-Za-z0-9_-]+)"', page.text)
+            if not match:
+                match = re.search(r'itemprop="channelId"\s+content="(UC[A-Za-z0-9_-]+)"', page.text)
+            if not match:
+                raise HTTPException(400, "Could not resolve that public YouTube handle to a channel ID")
+            channel_id = match.group(1)
+        if is_playlist:
+            playlist_id = query.get("list", "") or (source if source.startswith("PL") else "")
+            if not playlist_id:
+                raise HTTPException(422, "Playlist URL must include a list= playlist ID")
+            feed_url = "https://www.youtube.com/feeds/videos.xml"
+            feed_params = {"playlist_id": playlist_id}
+            channel_url = channel_url or f"https://www.youtube.com/playlist?list={playlist_id}"
+        else:
+            if not channel_id:
+                raise HTTPException(422, "Use a YouTube video URL, channel ID (UC…), @handle, or playlist ID (PL…)")
+            feed_url = "https://www.youtube.com/feeds/videos.xml"
+            feed_params = {"channel_id": channel_id}
+            channel_url = channel_url or f"https://www.youtube.com/channel/{channel_id}"
+        async with httpx.AsyncClient(follow_redirects=True, timeout=15.0, headers={"User-Agent": "KapaGlobal Reels Import/1.0"}) as client:
+            response = await client.get(feed_url, params=feed_params)
+        if response.status_code != 200:
+            raise HTTPException(400, "YouTube did not return a public feed for that channel or playlist")
+        try:
+            root = ET.fromstring(response.text)
+        except ET.ParseError:
+            raise HTTPException(400, "YouTube returned an unreadable channel/playlist feed")
+        ns = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015", "media": "http://search.yahoo.com/mrss/"}
+        feed_author = root.findtext("atom:author/atom:name", default="", namespaces=ns)
+        teacher_name = teacher_name or feed_author or "YouTube Creator"
+        teacher_brand = teacher_brand or teacher_name
+        for entry in root.findall("atom:entry", ns)[:15]:
+            entry_id = entry.findtext("yt:videoId", default="", namespaces=ns)
+            title = entry.findtext("atom:title", default="YouTube video", namespaces=ns)
+            if not entry_id:
+                continue
+            thumb_node = entry.find("media:group/media:thumbnail", ns)
+            thumbnail = thumb_node.attrib.get("url", "") if thumb_node is not None else f"https://i.ytimg.com/vi/{entry_id}/hqdefault.jpg"
+            videos.append({"video_id": entry_id, "title": title, "video_url": f"https://www.youtube.com/watch?v={entry_id}", "thumbnail_url": thumbnail, "source_name": teacher_name or "YouTube Creator"})
+    for video in videos[:15]:
+        existing = await db.exam_reels.find_one({"$or": [{"video_id": video["video_id"]}, {"video_url": video["video_url"]}]}, {"_id": 1})
+        if existing:
+            skipped += 1
+            continue
+        record = {
+            "id": str(uuid.uuid4()), **video, "summary": summary or "Watch this teacher video and explore more exam-focused lessons on the channel.",
+            "category": category, "exam_tags": exam_tags, "media_type": "youtube_short",
+            "source_url": video["video_url"], "teacher_id": teacher_id, "teacher_name": teacher_name or video["source_name"],
+            "teacher_brand": teacher_brand or teacher_name or video["source_name"], "teacher_logo_url": "", "teacher_channel_url": channel_url or teacher_channel_url,
+            "audio_url": "", "audio_title": "", "custom_cta_label": "", "custom_cta_url": "",
+            "likes_count": 0, "liked_by": [], "comments": [], "shares_count": 0,
+            "status": status, "created_at": datetime.now(timezone.utc),
+        }
+        await db.exam_reels.insert_one(record)
+        created += 1
+    return {"imported": created, "skipped": skipped, "total": len(videos[:15]), "mode": "single" if video_id else "channel_or_playlist"}
 
 
 async def _seed_reels():
@@ -1812,6 +1946,28 @@ async def partner_create_reel(body: ReelIn, user: dict = Depends(_require_partne
     reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_id": user.get("partner_id",""), "teacher_name": teacher.get("teacher_name", body.teacher_name), "teacher_brand": teacher.get("brand_name", body.teacher_brand), "teacher_logo_url": teacher.get("logo_url",""), "teacher_channel_url": teacher.get("channel_url", body.teacher_channel_url), "likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":status,"created_at":datetime.now(timezone.utc)}
     await db.exam_reels.insert_one(reel)
     return reel
+
+
+@app.post("/api/partner/reels/import-youtube")
+async def partner_import_youtube_reels(body: YouTubeReelImportIn, user: dict = Depends(_require_partner)):
+    teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
+    status = "approved" if teacher.get("trusted_partner") else "pending"
+    return await _youtube_import(
+        body.source, body.category, body.exam_tags,
+        str(teacher.get("teacher_name") or user.get("name") or body.teacher_name),
+        str(teacher.get("brand_name") or body.teacher_brand),
+        str(teacher.get("channel_url") or body.teacher_channel_url),
+        body.summary, status, str(user.get("partner_id", "")),
+    )
+
+
+@app.post("/api/admin/reels/import-youtube")
+async def admin_import_youtube_reels(body: YouTubeReelImportIn, admin: dict = Depends(_require_super_admin)):
+    return await _youtube_import(
+        body.source, body.category, body.exam_tags,
+        body.teacher_name or str(admin.get("name") or "KapaGlobal Admin"),
+        body.teacher_brand, body.teacher_channel_url, body.summary, "approved",
+    )
 
 
 @app.get("/api/partner/my-reels")

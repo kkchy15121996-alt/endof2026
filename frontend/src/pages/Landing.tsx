@@ -12,6 +12,7 @@ import { Logo, SiteFooter } from "@/components/AppShell";
 import { BlockView } from "@/pages/Courses";
 import { useMe } from "@/hooks/useMe";
 import TestSeries from "@/pages/TestSeries";
+import { youtubeEmbed } from "@/components/Media";
 
 const HERO_FALLBACK = "https://static.prod-images.emergentagent.com/jobs/d1128a5a-f4ac-4494-87e8-e80fb4828f04/images/030f90262fcf101a80293d8b071277b83a95da2918683465ce91ecfd287b64b9.jpeg";
 const DEFAULTS: SiteSettings = {
@@ -101,7 +102,8 @@ export default function Landing() {
   const [hubTab,setHubTab]=useState("Exam Notifications");
   const currentAffairs=useQuery({queryKey:["hub","current-affairs"],queryFn:()=>apiGet<{id:string;title:string;summary:string;date:string;section:string}[]>("/current-affairs"),staleTime:60_000});
   const officialAlerts=useQuery({queryKey:["hub","official-alerts"],queryFn:()=>apiGet<{id:string;title:string;conducting_body:string;synced_at:string;official_notice_url:string}[]>("/official-alerts"),staleTime:60_000});
-  const reels=useQuery({queryKey:["hub","reels"],queryFn:()=>apiGet<{id:string;title:string;summary:string;thumbnail_url:string;category:string}[]>("/reels"),staleTime:60_000});
+  const reels=useQuery({queryKey:["hub","reels"],queryFn:()=>apiGet<{id:string;title:string;summary:string;thumbnail_url:string;category:string;media_type:string;video_url:string;teacher_name:string}[]>("/reels"),staleTime:60_000});
+  const homeYoutubeReelIndex=reels.data?.findIndex((reel)=>reel.media_type==="youtube_short"&&Boolean(youtubeEmbed(reel.video_url)))??-1;
   const site = { ...DEFAULTS, ...(data ?? {}) };
   const activeHeroBanner = site.hero_banners?.find((b) => b.enabled);
   return (
@@ -255,7 +257,7 @@ export default function Landing() {
       <section className="bg-slate-950 px-4 py-14 text-white">
         <div className="mx-auto max-w-7xl">
           <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-[0.18em] text-sky-300">Exam News & Teacher Reels</p><h2 className="mt-2 font-heading text-3xl font-black">Night & Quick Revision</h2></div><Link to="/reels" className="rounded-full bg-indigo-600 px-5 py-2 text-sm font-bold">Watch Fullscreen Reels →</Link></div>
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{["Current Affairs","Exam Alerts","Quick Tricks","Polity"].map((category,i)=><Link key={category} to="/reels" className="group relative aspect-[9/16] overflow-hidden rounded-2xl border border-white/10 bg-slate-800"><img src={["https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=400","https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=400","https://images.unsplash.com/photo-1509228468518-180dd4864904?w=400","https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=400"][i]} alt="" className="h-full w-full object-cover opacity-70 transition-transform duration-300 group-hover:scale-105"/><span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black p-3 text-sm font-bold">{category}</span></Link>)}</div>
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{(reels.data??[]).slice(0,6).map((reel,index)=>{const embed=reel.media_type==="youtube_short"?youtubeEmbed(reel.video_url):null;return <Link key={reel.id} to="/reels" className="group relative aspect-[9/16] overflow-hidden rounded-2xl border border-white/10 bg-slate-800">{embed&&index===homeYoutubeReelIndex?<iframe src={`${embed}?autoplay=1&mute=1&loop=1&playlist=${embed.split("/").pop()}&controls=0&modestbranding=1&rel=0&playsinline=1`} title={reel.title} className="pointer-events-none h-full w-full border-0" allow="autoplay; encrypted-media"/>:<img src={reel.thumbnail_url||(embed?`https://img.youtube.com/vi/${embed.split("/").pop()}/hqdefault.jpg`:"")} alt="" loading="lazy" className="h-full w-full object-cover opacity-80 transition-transform duration-300 group-hover:scale-105"/>}<span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black p-3"><span className="block text-[10px] text-sky-200">{reel.teacher_name||reel.category}</span><span className="line-clamp-2 text-sm font-bold">{reel.title}</span></span></Link>})}<Link to="/reels" className="grid min-h-40 place-items-center rounded-2xl bg-indigo-600 p-6 text-center font-heading text-xl font-bold text-white">Launch Fullscreen Reels →</Link></div>
         </div>
       </section>
 
