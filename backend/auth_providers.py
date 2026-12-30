@@ -27,6 +27,7 @@ async def get_auth_config(db):
         "from_name": os.getenv("FROM_NAME", "KapaGlobal").strip(),
     }
     smtp_env = {key: value for key, value in smtp_env.items() if value}
+    google_env_client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     smtp_site = {}
     if integrations:
         smtp_site = {
@@ -49,7 +50,7 @@ async def get_auth_config(db):
         "email_enabled": True,
         "sms_otp": True,
         "whatsapp_otp": True,
-        "google_client_id": "",
+        "google_client_id": google_env_client_id,
         "google_client_secret": "",
         "google_redirect_uri": "",
         "smtp": smtp,
@@ -62,7 +63,7 @@ async def get_auth_config(db):
     defaults["smtp"] = smtp
     if integrations:
         provider = str(integrations.get("otp_provider") or "Demo/Test OTP")
-        google_client_id = str(integrations.get("google_client_id") or "")
+        google_client_id = str(integrations.get("google_client_id") or google_env_client_id)
         sms_provider = {
             "MSG91": "msg91",
             "Fast2SMS": "fast2sms",
@@ -76,7 +77,7 @@ async def get_auth_config(db):
             else "meta"
         )
         defaults.update({
-            "google_enabled": bool(integrations.get("google_login_enabled", False)) and bool(google_client_id),
+            "google_enabled": bool(integrations.get("google_login_enabled", bool(google_env_client_id))) and bool(google_client_id),
             "google_client_id": google_client_id,
             "google_client_secret": str(integrations.get("google_client_secret") or ""),
             "email_otp": bool(integrations.get("email_otp_enabled", True)),

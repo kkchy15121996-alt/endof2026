@@ -9,9 +9,12 @@ from html import escape
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pymongo.errors import DuplicateKeyError
 
 from lib.auth import (
     COOKIE_NAME,
+    SUPER_ADMIN_EMAIL,
+    admin_emails,
     add_xp,
     create_session,
     current_user,
@@ -19,8 +22,9 @@ from lib.auth import (
     destroy_session,
     hash_password,
     require_user,
-    session_tokens_from_request,
     role_of,
+    seed_admin,
+    session_tokens_from_request,
     set_session_cookie,
     touch_activity,
     verify_password,
@@ -53,6 +57,9 @@ class GoogleAuthIn(BaseModel):
     credential: str = ""
 
 
+DEMO_STUDENT_EMAIL = "demo@kalamrobot.in"
+
+
 async def _record_auth_event(user: dict, event_type: str, request: Request) -> None:
     now = datetime.now(timezone.utc)
     await db.user_activities.insert_one({
@@ -67,21 +74,42 @@ async def _record_auth_event(user: dict, event_type: str, request: Request) -> N
 @router.post("/send-otp")
 async def send_auth_otp(body: SendOtpIn):
     config = await get_auth_config(db)
+    channel = body.channel.lower()
+    target = body.target.strip()
+    if config.get("mode") == "testing":
+        if channel == "email" and target.lower() == SUPER_ADMIN_EMAIL:
+            raise HTTPException(503, "Super Admin OTP requires live email delivery")
+        if channel in {"sms", "whatsapp"}:
+            linked_user = await db.users.find_one({"mobile": target})
+            if linked_user and role_of(linked_user) == "admin":
+                raise HTTPException(503, "Admin OTP requires live delivery")
     enabled = {
         "email": config.get("email_otp", True),
         "sms": config.get("sms_otp", True),
         "whatsapp": config.get("whatsapp_otp", True),
     }
-    if not enabled.get(body.channel.lower(), False):
+    if not enabled.get(channel, False) and config.get("mode") != "testing":
         raise HTTPException(403, f"{body.channel} OTP is disabled")
-    return await send_otp(db, body.channel, body.target, config)
+    result = await send_otp(db, channel, target, config)
+    if result.get("mode") == "testing" and result.get("testing_otp"):
+        result["dev_otp"] = result["testing_otp"]
+    return result
 
 
 @router.post("/verify-otp", response_model=AuthResponse)
 async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Response):
-    await verify_otp(db, body.channel, body.target, body.otp)
     channel = body.channel.lower()
     target = body.target.strip().lower() if channel == "email" else body.target.strip()
+    config = await get_auth_config(db)
+    super_admin_otp = channel == "email" and target == SUPER_ADMIN_EMAIL
+    if config.get("mode") == "testing":
+        if super_admin_otp:
+            raise HTTPException(403, "Super Admin OTP verification requires live email delivery")
+        if channel in {"sms", "whatsapp"}:
+            linked_user = await db.users.find_one({"mobile": target})
+            if linked_user and role_of(linked_user) == "admin":
+                raise HTTPException(403, "Admin OTP verification requires live delivery")
+    await verify_otp(db, body.channel, body.target, body.otp)
     lookup = {"email": target} if channel == "email" else {"mobile": target}
     doc = await db.users.find_one(lookup)
     if not doc:
@@ -96,16 +124,43 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             "signup_source": {"email": "Email OTP", "sms": "Mobile OTP", "whatsapp": "WhatsApp OTP"}.get(channel, "OTP"),
             "is_verified": True,
             "email_verified": channel == "email",
+            "role": "student",
+            "is_admin": False,
             "streak_count": 0,
             "streak_last": None,
             "xp": 0,
         }
+        if super_admin_otp:
+            doc.update({
+                "name": body.name.strip() or "Super Admin",
+                "password_hash": hash_password(secrets.token_urlsafe(32)),
+                "role": "admin",
+                "is_admin": True,
+                "is_verified": True,
+                "email_verified": True,
+            })
         if tenant_id: doc["tenant_id"] = tenant_id
-        await db.users.insert_one(doc)
+        try:
+            await db.users.insert_one(doc)
+        except DuplicateKeyError:
+            doc = await db.users.find_one(lookup)
+            if not doc:
+                raise
+            if super_admin_otp:
+                verified_fields = {
+                    "is_verified": True,
+                    "email_verified": True,
+                    "role": "admin",
+                    "is_admin": True,
+                }
+                await db.users.update_one({"id": doc["id"]}, {"$set": verified_fields})
+                doc.update(verified_fields)
     else:
         verified_fields = {"is_verified": True}
         if channel == "email":
             verified_fields["email_verified"] = True
+        if super_admin_otp:
+            verified_fields.update({"role": "admin", "is_admin": True})
         await db.users.update_one({"id": doc["id"]}, {"$set": verified_fields})
         doc.update(verified_fields)
     await _record_auth_event(doc, "login", request)
@@ -216,19 +271,54 @@ async def login(input: UserLogin, request: Request, response: Response):
     config = await get_auth_config(db)
     if not config.get("email_password", True):
         raise HTTPException(403, "Email/password login is disabled")
-    doc = await db.users.find_one({"email": input.email.strip().lower()})
+    email = input.email.strip().lower()
+    doc = await db.users.find_one({"email": email})
+    if not doc and email == SUPER_ADMIN_EMAIL:
+        await seed_admin()
+        doc = await db.users.find_one({"email": email})
     if not doc or not verify_password(input.password, doc.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="invalid email or password")
+    if email == SUPER_ADMIN_EMAIL:
+        if doc.get("is_verified") is not True or doc.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="Super Admin email verification is required")
+        admin_fields = {"role": "admin", "is_admin": True}
+        await db.users.update_one({"id": doc["id"]}, {"$set": admin_fields})
+        doc.update(admin_fields)
     await touch_activity(doc)  # a returning login keeps the streak alive
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
 
-@router.post("/demo", response_model=AuthResponse)
+@router.post("/demo-login", response_model=AuthResponse)
+@router.post("/demo", response_model=AuthResponse, include_in_schema=False)
 async def demo_login(request: Request, response: Response):
-    doc = await db.users.find_one({"email": "demo@kalamrobot.in"})
+    if DEMO_STUDENT_EMAIL in admin_emails():
+        raise HTTPException(status_code=503, detail="Demo account is not configured as a student")
+    doc = await db.users.find_one({"email": DEMO_STUDENT_EMAIL})
     if not doc:
-        raise HTTPException(status_code=503, detail="demo account is not available")
+        doc = {
+            "id": str(uuid.uuid4()),
+            "name": "Demo Student",
+            "email": DEMO_STUDENT_EMAIL,
+            "password_hash": hash_password(secrets.token_urlsafe(32)),
+            "created_at": datetime.now(timezone.utc),
+            "role": "student",
+            "is_admin": False,
+            "is_verified": True,
+            "email_verified": True,
+            "streak_count": 0,
+            "streak_last": None,
+            "xp": 0,
+        }
+        try:
+            await db.users.insert_one(doc)
+        except DuplicateKeyError:
+            doc = await db.users.find_one({"email": DEMO_STUDENT_EMAIL})
+            if not doc:
+                raise
+    fields = {"role": "student", "is_admin": False, "is_verified": True, "email_verified": True}
+    await db.users.update_one({"id": doc["id"]}, {"$set": fields})
+    doc.update(fields)
     await touch_activity(doc)
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)

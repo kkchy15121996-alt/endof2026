@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check, LockKeyhole, Mail, MessageCircle, Smartphone, UserRound, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, LockKeyhole, Mail, MessageCircle, Smartphone, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiAuthPost, apiGet, ApiError, ApiTimeoutError, type AuthRequestState } from "@/lib/api";
 import { beginSession } from "@/lib/session";
@@ -70,7 +70,13 @@ export default function Login() {
   const googleButtonRef = useRef<HTMLDivElement | null>(null);
   const [googleError, setGoogleError] = useState("");
   const [authConnectionState, setAuthConnectionState] = useState<AuthRequestState>(null);
-  const googleEnabled = Boolean(settings?.auth_integrations?.google_login_enabled && settings.auth_integrations.google_client_id?.trim());
+  const settingsGoogleClientId = settings?.auth_integrations?.google_client_id?.trim() || "";
+  const environmentGoogleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "";
+  const googleClientId = settingsGoogleClientId || environmentGoogleClientId;
+  const googleEnabled = Boolean(
+    googleClientId &&
+    (settingsGoogleClientId ? settings?.auth_integrations?.google_login_enabled : true),
+  );
   useEffect(() => { if (settings?.auth_stage?.default_tab && !modeTouched) setMode(settings.auth_stage.default_tab); }, [settings?.auth_stage?.default_tab, modeTouched]);
   useEffect(() => {
     const defaultMethod = settings?.auth_stage?.default_auth_tab;
@@ -82,17 +88,23 @@ export default function Login() {
   }, [settings?.auth_stage?.default_auth_tab, methodTouched]);
   useEffect(() => { if (resendSeconds <= 0) return; const timer = window.setInterval(() => setResendSeconds(value => Math.max(0, value - 1)), 1000); return () => window.clearInterval(timer); }, [resendSeconds]);
 
-  const finish = (session: AuthResponse, message: string) => { beginSession(session); toast.success(message); navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard"); };
+  const finish = (session: AuthResponse, message: string) => {
+    const isAdmin = session.user.role === "admin" || session.user.is_admin;
+    beginSession(session);
+    toast.success(isAdmin ? "Super Admin access confirmed" : message);
+    navigate(isAdmin ? "/admin" : "/dashboard");
+  };
   const otpAddress = method === "phone" ? (() => { const digits = target.replace(/\D/g, ""); return digits.startsWith("91") ? `+${digits}` : `+91${digits}`; })() : target.trim();
   const authPost = <T,>(path: string, body: unknown) => apiAuthPost<T>(path, body, setAuthConnectionState);
-  const sendOtp = useMutation({ mutationFn: () => authPost<{ ok: boolean; mode: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { setOtpSent(true); setTestingOtp(data.testing_otp || ""); setOtp(""); setResendSeconds(45); toast.success(data.testing_otp ? `Testing OTP: ${data.testing_otp}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
+  const sendOtp = useMutation({ mutationFn: () => authPost<{ ok: boolean; mode: string; dev_otp?: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { const otpPreview = data.dev_otp || data.testing_otp || ""; setOtpSent(true); setTestingOtp(otpPreview); setOtp(""); setResendSeconds(45); toast.success(otpPreview ? `Testing OTP: ${otpPreview}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
   const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => authPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
   const google = useMutation({ mutationFn: (credential: string) => authPost<AuthResponse>("/auth/google", { credential }), onSuccess: session => finish(session, "Signed in with Google"), onError: error => toast.error(errorMessage(error)) });
   const login = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/login", { email: email.trim(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
   const signup = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
+  const demo = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/demo-login", {}), onSuccess: session => finish(session, "Demo student session ready"), onError: error => toast.error(errorMessage(error)) });
 
   useEffect(() => {
-    const clientId = settings?.auth_integrations?.google_client_id?.trim();
+    const clientId = googleClientId;
     const container = googleButtonRef.current;
     if (!googleEnabled || !clientId || !container) return;
     let active = true;
@@ -144,7 +156,7 @@ export default function Login() {
       script?.removeEventListener("error", onError);
       container.replaceChildren();
     };
-  }, [googleEnabled, settings?.auth_integrations?.google_client_id, google.mutate]);
+  }, [googleEnabled, googleClientId, google.mutate]);
 
   const setAuthMode = (next: Mode) => { setModeTouched(true); setMode(next); setOtpSent(false); setOtp(""); };
   const setAuthMethod = (next: Method) => { setMethodTouched(true); setMethod(next); setOtpSent(false); setOtp(""); if (next === "email") setOtpChannel("email"); else if (next === "phone" && otpChannel === "email") setOtpChannel("whatsapp"); };
@@ -161,8 +173,9 @@ export default function Login() {
   return <div className="relative flex h-[100dvh] min-h-[100dvh] items-center justify-center overflow-hidden p-4 text-slate-900 dark:text-white" style={background}>
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true"><div className="absolute left-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-sky-300/20 blur-3xl dark:bg-sky-500/10"/><div className="absolute right-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-indigo-300/20 blur-3xl dark:bg-indigo-500/10"/></div>
     {stage.style === "exam_stats" && <div className="absolute left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/70 bg-white/55 px-3 py-1.5 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur-xl sm:top-6 sm:text-xs"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500"/>Live exam prep · Daily tests · Progress insights</div>}
+    <div className="relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-6 px-0 lg:grid-cols-[minmax(0,1fr)_400px_minmax(0,1fr)] lg:px-8">
     {stage.show_side_motto_cards && <>
-      <aside aria-label="Platform motto and purpose" className="absolute left-[calc(50%-31rem)] top-1/2 z-0 hidden w-72 -translate-y-1/2 flex-col gap-3 lg:flex">
+      <aside aria-label="Platform motto and purpose" className="hidden w-full max-w-72 justify-self-end flex-col gap-3 lg:col-start-1 lg:row-start-1 lg:flex">
         <div className="rounded-[1.65rem] border border-white/60 bg-white/40 p-5 shadow-[0_24px_80px_-48px_rgba(15,23,42,.55)] backdrop-blur-2xl dark:border-white/10 dark:bg-slate-900/40">
           <span className="inline-flex rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-1 text-[9px] font-black tracking-[.13em] text-sky-800 dark:border-sky-300/15 dark:bg-sky-400/10 dark:text-sky-200">{stage.motto_badge}</span>
           <h2 className="mt-4 whitespace-pre-line font-heading text-[1.7rem] font-black leading-[1.08] tracking-tight text-slate-900 dark:text-white">{stage.motto_headline}</h2>
@@ -176,7 +189,7 @@ export default function Login() {
           </div>;
         })}
       </aside>
-      <aside aria-label="Live trust and learning ecosystem" className="absolute right-[calc(50%-31rem)] top-1/2 z-0 hidden w-72 -translate-y-1/2 flex-col gap-3 lg:flex">
+      <aside aria-label="Live trust and learning ecosystem" className="hidden w-full max-w-72 justify-self-start flex-col gap-3 lg:col-start-3 lg:row-start-1 lg:flex">
         <div className="rounded-[1.65rem] border border-white/60 bg-white/40 p-5 shadow-[0_24px_80px_-48px_rgba(15,23,42,.55)] backdrop-blur-2xl dark:border-white/10 dark:bg-slate-900/40">
           <span className="text-[9px] font-black tracking-[.16em] text-indigo-700 dark:text-indigo-300">BUILT FOR THE LONG GAME</span>
           <h2 className="mt-3 font-heading text-xl font-black leading-tight tracking-tight text-slate-900 dark:text-white">A smarter rhythm for every exam day.</h2>
@@ -191,14 +204,23 @@ export default function Login() {
         })}
       </aside>
     </>}
-    <section className="relative z-10 w-full max-w-[400px] rounded-2xl border bg-white/95 p-5 shadow-2xl backdrop-blur-xl dark:bg-slate-900/95 sm:p-6" style={{ borderColor: stage.card_accent_color }} aria-label="KapaGlobal account access">
+    <section className="w-full max-w-[400px] rounded-2xl border bg-white/95 p-5 shadow-2xl backdrop-blur-xl dark:bg-slate-900/95 sm:p-6 lg:col-start-2 lg:row-start-1" style={{ borderColor: stage.card_accent_color }} aria-label="KapaGlobal account access">
       <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="font-heading text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white">{loginTitle}</h1><p className="mt-0.5 text-xs leading-tight text-slate-500 dark:text-slate-400">{stage.login_subtitle}</p></div><Link to="/" aria-label="Home" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">Home <X className="size-3"/></Link></header>
 
       <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
 
+      <div className="space-y-2">
+        {googleEnabled
+          ? <div ref={googleButtonRef} data-testid="google-login" className="flex min-h-10 w-full items-center justify-center overflow-hidden" aria-label="Continue with Google"/>
+          : <button type="button" data-testid="google-login" disabled title="Configure Google Client ID in /admin → Auth Keys" className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 opacity-75 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+              <GoogleMark/>Continue with Google
+            </button>}
+        {!googleEnabled && <p className="text-center text-[11px] text-slate-500">{settingsGoogleClientId ? "Enable Google login in /admin → Auth Keys" : "Configure Google Client ID in /admin → Auth Keys"}</p>}
+        {google.isPending && <p className="text-center text-xs text-slate-500">Connecting to Google…</p>}
+        {googleError && <p role="alert" className="text-center text-xs text-rose-600">{googleError}</p>}
+      </div>
+      <div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div>
       {authConnectionState && <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-center text-xs font-medium text-sky-800">{authConnectionState === "retrying" ? "Connecting to server... (retrying backend)" : "Connecting to server... (waking up backend)"}</p>}
-
-      {googleEnabled && <><div ref={googleButtonRef} data-testid="google-login" className="flex h-10 w-full items-center justify-center overflow-hidden" aria-label="Continue with Google"/>{google.isPending&&<p className="text-center text-xs text-slate-500">Connecting to Google…</p>}{googleError&&<p role="alert" className="mt-1 text-center text-xs text-rose-600">{googleError}</p>}<div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div></>}
 
       <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" aria-label="Sign in method">{(["phone","email","password"] as const).map(item=><button type="button" key={item} onClick={()=>setAuthMethod(item)} className={`h-8 rounded-lg text-[11px] font-bold transition ${method===item?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"}`}>{item==="phone"?"Phone OTP":item==="email"?"Email OTP":"Password"}</button>)}</div>
 
@@ -210,8 +232,22 @@ export default function Login() {
 
       {testingOtp&&otpSent&&<p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">Testing OTP preview: {testingOtp}</p>}
       <p className="mt-3 text-center text-[10px] leading-relaxed text-slate-400">By continuing, you agree to our terms and privacy policy.</p>
+      <button type="button" data-testid="demo-student-login" disabled={demo.isPending} onClick={() => demo.mutate()} className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700">
+        {demo.isPending ? <Loader2 className="size-4 animate-spin"/> : null}
+        {demo.isPending ? "Connecting to demo account..." : "Try Instant Demo Student Account →"}
+      </button>
     </section>
+    </div>
   </div>;
+}
+
+function GoogleMark() {
+  return <svg aria-hidden="true" viewBox="0 0 48 48" className="size-5">
+    <path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5h6.6c3.9-3.6 6.1-8.8 6.1-14.9Z"/>
+    <path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5c-1.8 1.2-4.1 2-6.9 2-5.3 0-9.8-3.6-11.4-8.4H5.8v5.2A20 20 0 0 0 24 44Z"/>
+    <path fill="#FBBC05" d="M12.6 27.7a12 12 0 0 1 0-7.4v-5.2H5.8a20 20 0 0 0 0 17.8l6.8-5.2Z"/>
+    <path fill="#EA4335" d="M24 12c3 0 5.7 1 7.8 3.1l5.9-5.9A19.7 19.7 0 0 0 24 4 20 20 0 0 0 5.8 15.1l6.8 5.2C14.2 15.5 18.7 12 24 12Z"/>
+  </svg>;
 }
 
 function OtpEntry({ otp, setOtp, inputRef, resendSeconds, onResend, onVerify, verifying }: { otp:string; setOtp:(value:string)=>void; inputRef:React.RefObject<HTMLInputElement|null>; resendSeconds:number; onResend:()=>void; onVerify:()=>void; verifying:boolean }) {

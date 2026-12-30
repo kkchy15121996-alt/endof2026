@@ -92,6 +92,12 @@ def test_admin_role_requires_allowlisted_verified_email(monkeypatch) -> None:
         "is_verified": True,
         "email_verified": True,
     }) == "student"
+    assert auth.SUPER_ADMIN_EMAIL in auth.admin_emails()
+    assert auth.role_of({
+        "email": auth.SUPER_ADMIN_EMAIL,
+        "is_verified": True,
+        "email_verified": True,
+    }) == "admin"
 
 
 async def test_seed_admin_uses_configured_password_and_sets_verified_admin_fields(
@@ -137,6 +143,37 @@ async def test_seed_admin_uses_configured_password_and_sets_verified_admin_field
     assert seeded["email_verified"] is True
     assert auth.verify_password(password, seeded["password_hash"])
     assert auth.role_of(seeded) == "admin"
+    assert any(user["email"] == auth.SUPER_ADMIN_EMAIL for user in inserted_users)
+
+
+async def test_seed_admin_creates_unverified_super_admin_placeholder_without_password(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    document = None
+
+    class Users:
+        async def find_one(self, _query):
+            return document
+
+        async def insert_one(self, value):
+            nonlocal document
+            document = dict(value)
+
+        async def update_one(self, _query, update):
+            document.update(update["$set"])
+
+    monkeypatch.setattr(auth, "db", SimpleNamespace(users=Users()))
+
+    await auth.seed_admin()
+
+    assert document["email"] == auth.SUPER_ADMIN_EMAIL
+    assert document["role"] == "admin"
+    assert document["is_admin"] is True
+    assert document["is_verified"] is False
+    assert document["email_verified"] is False
+    assert auth.role_of(document) == "student"
 
 
 async def test_me_returns_the_valid_session_token_and_admin_fields(monkeypatch) -> None:

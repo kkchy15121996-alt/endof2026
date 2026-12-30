@@ -6,6 +6,7 @@ import secrets
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, Response
+from pymongo.errors import DuplicateKeyError
 
 from lib.dates import today_iso
 from lib.db import db
@@ -13,6 +14,7 @@ from lib.db import db
 COOKIE_NAME = "kr_session"
 SESSION_DAYS = 30
 _PBKDF2_ITERATIONS = 120_000
+SUPER_ADMIN_EMAIL = "kkchy15121996@gmail.com"
 
 
 def utcnow() -> datetime:
@@ -98,7 +100,8 @@ async def require_user(request: Request) -> dict:
 
 
 def admin_emails() -> set[str]:
-    return {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
+    configured = {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
+    return configured | {SUPER_ADMIN_EMAIL}
 
 
 def role_of(user: dict) -> str:
@@ -197,10 +200,38 @@ async def seed_admin() -> None:
             import logging
 
             logging.getLogger(__name__).warning(
-                "Admin bootstrap skipped: ADMIN_PASSWORD is not configured"
+                "Admin password bootstrap skipped: ADMIN_PASSWORD is not configured"
             )
+        admin = await db.users.find_one({"email": SUPER_ADMIN_EMAIL})
+        fields = {
+            "role": "admin",
+            "is_admin": True,
+            "is_verified": bool((admin or {}).get("is_verified", False)),
+            "email_verified": bool((admin or {}).get("email_verified", False)),
+        }
+        if admin:
+            await db.users.update_one({"id": admin["id"]}, {"$set": fields})
+        else:
+            placeholder = {
+                "id": str(uuid.uuid4()),
+                "name": "Super Admin",
+                "email": SUPER_ADMIN_EMAIL,
+                "password_hash": hash_password(secrets.token_urlsafe(48)),
+                "created_at": utcnow(),
+                **fields,
+                "streak_count": 0,
+                "streak_last": None,
+                "xp": 0,
+            }
+            try:
+                await db.users.insert_one(placeholder)
+            except DuplicateKeyError:
+                existing = await db.users.find_one({"email": SUPER_ADMIN_EMAIL})
+                if not existing:
+                    raise
+                await db.users.update_one({"id": existing["id"]}, {"$set": fields})
         return
-    for email in admin_emails():
+    for email in sorted(admin_emails()):
         fingerprint = hashlib.sha256(f"{email}:{password}".encode()).hexdigest()
         marker = await db.app_settings.find_one({"_id": f"admin_seed:{email}"})
         user = await db.users.find_one({"email": email})

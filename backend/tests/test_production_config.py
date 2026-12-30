@@ -78,6 +78,18 @@ async def test_site_auth_integrations_configure_google_and_otp_providers(
 
 
 @pytest.mark.asyncio
+async def test_google_client_id_can_fall_back_to_backend_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "env-client.apps.googleusercontent.com")
+
+    config = await get_auth_config(SimpleNamespace(auth_settings=EmptyAuthSettings()))
+
+    assert config["google_client_id"] == "env-client.apps.googleusercontent.com"
+
+
+@pytest.mark.asyncio
 async def test_production_never_uses_admin_sandbox_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("BREVO_API_KEY", raising=False)
