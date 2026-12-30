@@ -29,13 +29,36 @@ def _super_admin():
 
 
 @pytest.mark.asyncio
-async def test_health_endpoint_is_available_without_database_access() -> None:
+async def test_health_endpoint_reports_database_connectivity(monkeypatch) -> None:
+    async def ping(command):
+        assert command == "ping"
+        return {"ok": 1}
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(command=ping))
     transport = httpx.ASGITransport(app=server.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/api/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "db_connected": True}
+
+
+@pytest.mark.asyncio
+async def test_health_endpoint_reports_database_failure_without_leaking_details(monkeypatch) -> None:
+    async def ping(_command):
+        raise PyMongoError("sensitive connection details")
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(command=ping))
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/health")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "degraded",
+        "db_connected": False,
+        "db_error": "PyMongoError",
+    }
 
 
 @pytest.mark.asyncio
@@ -57,7 +80,10 @@ async def test_cors_headers_are_present_on_unhandled_500_responses() -> None:
     assert response.status_code == 500
     assert response.headers["access-control-allow-origin"] == "https://preview-123.vercel.app"
     assert response.headers["access-control-allow-credentials"] == "true"
-    assert response.json() == {"detail": "Internal server error"}
+    assert response.json() == {
+        "detail": "Internal server error",
+        "error_type": "RuntimeError",
+    }
 
 
 @pytest.mark.asyncio
@@ -98,6 +124,8 @@ async def test_cors_allows_production_and_local_login_origins() -> None:
         "https://kapaglobal.in",
         "https://www.kapaglobal.in",
         "http://localhost:3000",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
     )
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         for origin in origins:
@@ -105,6 +133,31 @@ async def test_cors_allows_production_and_local_login_origins() -> None:
             assert response.status_code == 200
             assert response.headers["access-control-allow-origin"] == origin
             assert response.headers["access-control-allow-credentials"] == "true"
+
+
+@pytest.mark.asyncio
+async def test_cors_preflight_allows_loopback_vite_preview() -> None:
+    app = FastAPI()
+    server.install_api_cors_middleware(app)
+
+    @app.post("/auth-check")
+    async def auth_check():
+        return {"ok": True}
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.options(
+            "/auth-check",
+            headers={
+                "Origin": "http://127.0.0.1:4173",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:4173"
+    assert "POST" in response.headers["access-control-allow-methods"]
 
 
 def test_render_deploy_hook_validator_only_accepts_render_deploy_urls() -> None:

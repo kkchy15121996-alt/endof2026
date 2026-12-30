@@ -208,13 +208,16 @@ class UnhandledErrorResponseMiddleware:
 
         try:
             await self.downstream(scope, receive, track_response_start)
-        except Exception:
+        except Exception as exc:
             if response_started:
                 raise
             logger.exception("Unhandled backend request error")
             from starlette.responses import JSONResponse
 
-            response = JSONResponse({"detail": "Internal server error"}, status_code=500)
+            response = JSONResponse(
+                {"detail": "Internal server error", "error_type": type(exc).__name__},
+                status_code=500,
+            )
             await response(scope, receive, send)
 
 
@@ -233,6 +236,10 @@ def install_api_cors_middleware(application: FastAPI) -> None:
                 "https://www.kapaglobal.in",
                 "http://localhost:3000",
                 "http://localhost:3001",
+                "http://localhost:4173",
+                "http://127.0.0.1:3000",
+                "http://127.0.0.1:3001",
+                "http://127.0.0.1:4173",
                 *os.environ.get("CORS_ORIGINS", "").split(","),
             ]
             if origin.strip() and origin.strip() != "*"
@@ -256,7 +263,19 @@ async def disable_dynamic_api_get_caching(request: Request, call_next):
 
 @app.get("/api/health")
 async def api_health():
-    return {"status": "ok"}
+    try:
+        await db.command("ping")
+    except PyMongoError as exc:
+        logger.error("Database health check failed (%s)", type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "degraded",
+                "db_connected": False,
+                "db_error": type(exc).__name__,
+            },
+        )
+    return {"status": "ok", "db_connected": True}
 
 
 # --- LOCAL_UPLOAD_FIX_START ---

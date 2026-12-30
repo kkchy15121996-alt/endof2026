@@ -37,8 +37,12 @@ function errorMessage(error: unknown): string {
     return "The server is still waking up. Please try again in a moment.";
   }
   if (error instanceof ApiError) {
-    const body = error.body as { detail?: unknown } | null;
-    if (typeof body?.detail === "string") return body.detail;
+    const body = error.body as { detail?: unknown; error_type?: unknown } | null;
+    if (typeof body?.detail === "string") {
+      return typeof body.error_type === "string"
+        ? `${body.detail} (${body.error_type})`
+        : body.detail;
+    }
     if (Array.isArray(body?.detail) && body.detail.length) return String((body.detail[0] as { msg?: string }).msg || "Invalid input");
   }
   return error instanceof Error ? error.message : "Something went wrong — please try again";
@@ -238,16 +242,13 @@ export default function Login() {
 
       <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
 
-      <div className="space-y-2">
+      {googleClientId && <div className="space-y-2">
         {googleEnabled
           ? <div ref={googleButtonRef} data-testid="google-login" className="flex min-h-10 w-full items-center justify-center overflow-hidden" aria-label="Continue with Google"/>
-          : <button type="button" data-testid="google-login" disabled title={googleClientId ? "Enable Google login in /admin → Auth Keys" : "Configure Google Client ID in /admin → Auth Keys"} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 opacity-75 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
-              <GoogleMark/>Continue with Google
-            </button>}
-        {!googleEnabled && <p className="text-center text-[11px] text-slate-500">{googleClientId ? "Enable Google login in /admin → Auth Keys" : "Configure Google Client ID in /admin → Auth Keys"}</p>}
+          : <p className="text-center text-[11px] text-slate-500">Enable Google login in /admin → Auth Keys</p>}
         {google.isPending && <p className="text-center text-xs text-slate-500">Connecting to Google…</p>}
         {googleError && <p role="alert" className="text-center text-xs text-rose-600">{googleError}</p>}
-      </div>
+      </div>}
       <div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div>
       {authConnectionState && <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-center text-xs font-medium text-sky-800">{authConnectionState === "retrying" ? "Waking up backend server, retrying your login..." : "Waking up backend server, logging you in..."}</p>}
 
@@ -268,15 +269,6 @@ export default function Login() {
     </section>
     </div>
   </div>;
-}
-
-function GoogleMark() {
-  return <svg aria-hidden="true" viewBox="0 0 48 48" className="size-5">
-    <path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5h6.6c3.9-3.6 6.1-8.8 6.1-14.9Z"/>
-    <path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5c-1.8 1.2-4.1 2-6.9 2-5.3 0-9.8-3.6-11.4-8.4H5.8v5.2A20 20 0 0 0 24 44Z"/>
-    <path fill="#FBBC05" d="M12.6 27.7a12 12 0 0 1 0-7.4v-5.2H5.8a20 20 0 0 0 0 17.8l6.8-5.2Z"/>
-    <path fill="#EA4335" d="M24 12c3 0 5.7 1 7.8 3.1l5.9-5.9A19.7 19.7 0 0 0 24 4 20 20 0 0 0 5.8 15.1l6.8 5.2C14.2 15.5 18.7 12 24 12Z"/>
-  </svg>;
 }
 
 function OtpEntry({ otp, setOtp, inputRef, resendSeconds, onResend, onVerify, verifying }: { otp:string; setOtp:(value:string)=>void; inputRef:React.RefObject<HTMLInputElement|null>; resendSeconds:number; onResend:()=>void; onVerify:()=>void; verifying:boolean }) {
