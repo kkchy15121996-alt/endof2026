@@ -11,6 +11,7 @@ import PyqPractice from "@/pages/PyqPractice";
 import TestSeries from "@/pages/TestSeries";
 import TestTake from "@/pages/TestTake";
 import Reels from "@/pages/Reels";
+import CreatorHub from "@/pages/CreatorHub";
 import Partner from "@/pages/Partner";
 import Saas from "@/pages/Saas";
 import MainsEvaluator from "@/pages/MainsEvaluator";
@@ -97,6 +98,7 @@ export default function App() {
       <Route path="/tests" element={<AppShell><TestSeries /></AppShell>} />
       <Route path="/test-series/:testId" element={<TestTake />} />
       <Route path="/reels" element={<Reels />} />
+      <Route path="/teacher/:slug" element={<CreatorHub />} />
       <Route path="/partner" element={<AppShell><RequirePartner><Partner /></RequirePartner></AppShell>} />
       <Route path="/saas" element={<AppShell><Saas /></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />

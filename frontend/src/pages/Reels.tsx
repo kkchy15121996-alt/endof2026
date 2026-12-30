@@ -4,13 +4,14 @@ import { Bookmark, BrainCircuit, CheckCircle2, ChevronDown, ChevronUp, Heart, Me
 import { toast } from "sonner";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 interface Reel {
   id: string; title: string; summary: string; category: string; exam_tags: string[];
   media_type: "youtube_short" | "mp4_url" | "animated_poster"; video_url: string; thumbnail_url: string;
   source_name: string; source_url: string; teacher_name: string; teacher_brand: string; teacher_logo_url: string;
   teacher_channel_url: string; audio_url?: string; audio_title?: string; custom_cta_label?: string;
+  teacher_slug?: string;
   custom_cta_url?: string; likes_count: number; comments: { user_name: string; text: string; teacher_reply?: string; teacher_reply_badge?: string }[];
   shares_count: number; status: string; quiz_questions?: unknown[]; quiz_verification_status?: string; linked_cbt_test_id?: string;
 }
@@ -28,6 +29,16 @@ function youtubeId(raw: string) {
   } catch { return ""; }
 }
 
+function creatorSlug(reel: Reel) {
+  if (reel.teacher_slug) return reel.teacher_slug;
+  try { const parts = new URL(reel.teacher_channel_url).pathname.split("/").filter(Boolean); const path = parts[0] ?? ""; const identity = path.startsWith("@") ? path.slice(1) : (["c","user"].includes(path) ? parts[1] : ""); if(identity) return identity.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""); } catch { /* use creator name */ }
+  return (reel.teacher_name || "creator").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+}
+
+function youtubeCommand(frame: HTMLIFrameElement | null | undefined, func: string, args: unknown[] = []) {
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube.com");
+}
+
 const FALLBACK_REELS: Reel[] = [
   { id: "fallback-pib", title: "PIB Exam Alert: official notice check", summary: "Open the exact official notice before planning your next mock or application.", category: "Exam Alerts", exam_tags: ["SSC", "UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4", thumbnail_url: "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=700", source_name: "PIB India", source_url: "https://pib.gov.in", teacher_name: "KapaGlobal Desk", teacher_brand: "KapaGlobal Exam News", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@PIBIndia", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
   { id: "fallback-upsc", title: "UPSC CSE: official syllabus map", summary: "Use the official syllabus as the first source of truth for every chapter.", category: "Current Affairs", exam_tags: ["UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", thumbnail_url: "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=700", source_name: "UPSC", source_url: "https://upsc.gov.in", teacher_name: "Sharma Sir", teacher_brand: "GS by Sharma Sir", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@UPSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
@@ -38,10 +49,14 @@ const FALLBACK_REELS: Reel[] = [
 export default function Reels() {
   const { data: me } = useMe();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const creatorFilter = searchParams.get("creator")?.toLowerCase() ?? "";
   const [category, setCategory] = useState("All");
   const [reels, setReels] = useState<Reel[]>([]);
   const [active, setActive] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(() => localStorage.getItem("kapaglobal-reels-muted") !== "false");
+  const [playing, setPlaying] = useState(true);
+  const [mediaFeedback, setMediaFeedback] = useState<"muted" | "unmuted" | "play" | "pause" | null>(null);
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [heartBurst, setHeartBurst] = useState(false);
@@ -50,6 +65,7 @@ export default function Reels() {
   const [expandedHeadline, setExpandedHeadline] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const iframeRefs = useRef<(HTMLIFrameElement | null)[]>([]);
+  const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const sessionIds = useRef<Record<string, string>>({});
   const track = (reel: Reel, event_type: string, extra: Record<string, unknown> = {}) => {
     const session_id = sessionIds.current[reel.id] ??= (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -63,22 +79,23 @@ export default function Reels() {
     let live = true;
     setActive(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}`)
-      .then((data) => { if (live) setReels(data.length ? data : FALLBACK_REELS.filter((reel) => category === "All" || reel.category === category)); })
-      .catch(() => { if (live) setReels(FALLBACK_REELS.filter((reel) => category === "All" || reel.category === category)); });
+    const query = `/reels?category=${encodeURIComponent(category)}${creatorFilter ? `&creator=${encodeURIComponent(creatorFilter)}` : ""}`;
+    void apiGet<Reel[]>(query)
+      .then((data) => { if (live) setReels(data.length ? data : FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))); })
+      .catch(() => { if (live) setReels(FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))); });
     return () => { live = false; };
-  }, [category]);
+  }, [category, creatorFilter]);
 
   useEffect(() => {
     const refreshApprovedReels = () => {
-      void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}`)
-        .then((data) => setReels(data.length ? data : FALLBACK_REELS.filter((reel) => category === "All" || reel.category === category)))
+      void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}${creatorFilter ? `&creator=${encodeURIComponent(creatorFilter)}` : ""}`)
+        .then((data) => setReels(data.length ? data : FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))))
         .catch(() => undefined);
     };
     const timer = window.setInterval(refreshApprovedReels, 20_000);
     window.addEventListener("focus", refreshApprovedReels);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refreshApprovedReels); };
-  }, [category]);
+  }, [category, creatorFilter]);
 
   const current = reels[active];
   useEffect(() => {
@@ -104,9 +121,19 @@ export default function Reels() {
   }, [active, reels.length, commentOpen]);
 
   useEffect(() => {
+    localStorage.setItem("kapaglobal-reels-muted", String(muted));
     const frame = iframeRefs.current[active];
-    frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func: muted ? "mute" : "unMute", args: [] }), "https://www.youtube.com");
-  }, [active, muted, reels.length]);
+    const video = videoRefs.current[active];
+    if (muted) youtubeCommand(frame, "mute");
+    else { youtubeCommand(frame, "unMute"); youtubeCommand(frame, "setVolume", [100]); youtubeCommand(frame, "playVideo"); }
+    if (video) { video.muted = muted; if (!muted) { video.volume = 1; void video.play().catch(() => undefined); } else if (playing) void video.play().catch(() => undefined); }
+    if (frame && !playing) youtubeCommand(frame, "pauseVideo");
+    else if (frame && playing) youtubeCommand(frame, "playVideo");
+  }, [active, muted, playing, reels.length]);
+
+  const feedback = (kind: "muted" | "unmuted" | "play" | "pause") => { setMediaFeedback(kind); window.setTimeout(() => setMediaFeedback((current) => current === kind ? null : current), 850); };
+  const toggleMute = () => { const nextMuted = !muted; setMuted(nextMuted); feedback(nextMuted ? "muted" : "unmuted"); const frame = iframeRefs.current[active]; if (nextMuted) youtubeCommand(frame, "mute"); else { youtubeCommand(frame, "unMute"); youtubeCommand(frame, "setVolume", [100]); youtubeCommand(frame, "playVideo"); const video = videoRefs.current[active]; if (video) { video.muted = false; video.volume = 1; void video.play().catch(() => undefined); } } };
+  const togglePlayback = (reel: Reel, index: number) => { const nextPlaying = !playing; setPlaying(nextPlaying); feedback(nextPlaying ? "play" : "pause"); if (reel.media_type === "youtube_short") youtubeCommand(iframeRefs.current[index], nextPlaying ? "playVideo" : "pauseVideo"); else { const video = videoRefs.current[index]; if (nextPlaying) void video?.play().catch(() => undefined); else video?.pause(); } };
 
   const follow = async (reel: Reel) => {
     const next = followed.includes(reel.teacher_name) ? followed.filter((name) => name !== reel.teacher_name) : [...followed, reel.teacher_name];
@@ -158,7 +185,7 @@ export default function Reels() {
     toast.success(wasSaved ? "Removed from saved reels" : "Saved for revision");
   };
   const burstLike = (reel: Reel, index: number, event: React.MouseEvent) => {
-    if ((event.target as HTMLElement).closest("button, a")) return;
+    if ((event.target as HTMLElement).closest("button:not([data-media-toggle]), a")) return;
     setHeartBurst(true);
     window.setTimeout(() => setHeartBurst(false), 700);
     void like(reel, index);
@@ -175,11 +202,13 @@ export default function Reels() {
           return <section key={reel.id} id={reel.id} className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black md:h-[88vh]" onDoubleClick={(event) => burstLike(reel, index, event)}>
             <div className="relative h-full w-full bg-black">
               {reel.media_type === "youtube_short" && id ? (isActive
-                ? <iframe ref={(element) => { iframeRefs.current[index] = element; }} onLoad={(event) => event.currentTarget.contentWindow?.postMessage(JSON.stringify({ event: "command", func: muted ? "mute" : "unMute", args: [] }), "https://www.youtube.com")} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=1&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0" />
+                ? <iframe ref={(element) => { iframeRefs.current[index] = element; }} onLoad={() => { const frame = iframeRefs.current[index]; if (muted) youtubeCommand(frame,"mute"); else { youtubeCommand(frame,"unMute"); youtubeCommand(frame,"setVolume",[100]); } if (playing) youtubeCommand(frame,"playVideo"); else youtubeCommand(frame,"pauseVideo"); }} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=${muted?1:0}&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0" />
                 : <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />)
-                : reel.media_type === "mp4_url" ? <video src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} onEnded={(event) => track(reel, "watch_complete", { watch_duration_sec: event.currentTarget.duration, video_duration_sec: event.currentTarget.duration, progress_pct: 100 })} className="absolute inset-0 h-full w-full object-cover" />
+                : reel.media_type === "mp4_url" ? <video ref={(element)=>{videoRefs.current[index]=element;}} src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive&&playing} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} onLoadedData={(event)=>{if(isActive&&!muted){event.currentTarget.volume=1;void event.currentTarget.play().catch(()=>undefined)}}} onEnded={(event) => track(reel, "watch_complete", { watch_duration_sec: event.currentTarget.duration, video_duration_sec: event.currentTarget.duration, progress_pct: 100 })} className="absolute inset-0 h-full w-full object-cover" />
                 : <img src={reel.thumbnail_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-black/80" />
+              <button type="button" data-media-toggle aria-label={playing?"Pause reel":"Play reel"} onClick={()=>togglePlayback(reel,index)} className="absolute inset-x-[25%] bottom-[28%] top-[28%] z-10 cursor-pointer bg-transparent" />
+              <AnimatePresence>{isActive&&mediaFeedback&&<motion.div initial={{opacity:0,scale:.7}} animate={{opacity:1,scale:1}} exit={{opacity:0,scale:.85}} className="pointer-events-none absolute left-1/2 top-1/2 z-30 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white shadow-xl backdrop-blur-sm">{mediaFeedback==="muted"?<VolumeX className="size-8"/>:mediaFeedback==="unmuted"?<Volume2 className="size-8"/>:mediaFeedback==="pause"?<span className="text-2xl font-black">Ⅱ</span>:<span className="text-2xl font-black">▶</span>}</motion.div>}</AnimatePresence>
 
               <div className="absolute left-1/2 top-4 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-xl reels-no-scrollbar md:top-5">
                 {categories.map((item) => <button key={item} onClick={() => setCategory(item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item)} className={`shrink-0 rounded-full px-3 py-2 text-[11px] font-semibold transition-colors ${category === (item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item) ? "bg-white text-black" : "text-white/90 hover:bg-white/10"}`}>{item}</button>)}
@@ -193,15 +222,16 @@ export default function Reels() {
                 <button onClick={() => void share(reel)} aria-label="Share reel" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Send className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.shares_count}</span></button>
                 <button onClick={() => void quiz(reel)} aria-label="Start reel quiz" className="flex flex-col items-center gap-1 drop-shadow-lg"><span className="grid size-9 place-items-center rounded-full border border-white/70 bg-black/25"><BrainCircuit className="h-5 w-5 drop-shadow"/></span><span className="text-[10px] font-bold">{reel.quiz_questions?.length ?? 5}-Q Quiz</span><span className="rounded-full bg-black/50 px-1.5 py-0.5 text-[8px] font-bold">{reel.quiz_verification_status === "partner_verified" || reel.quiz_verification_status === "admin_verified" ? "Teacher Verified ✓" : "AI Practice Quiz"}</span></button>
                 <button onClick={() => void save(reel)} aria-label={saved ? "Unsave reel" : "Save reel"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Bookmark className={`h-7 w-7 drop-shadow ${saved ? "fill-white" : ""}`} strokeWidth={2.3}/><span className="text-[10px] font-semibold">Save</span></button>
-                <button onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute video" : "Mute video"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg">{muted ? <VolumeX className="h-7 w-7 drop-shadow" strokeWidth={2.3}/> : <Volume2 className="h-7 w-7 drop-shadow" strokeWidth={2.3}/>}<span className="text-[10px] font-semibold">{muted ? "Unmute" : "Mute"}</span></button>
+                <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute video" : "Mute video"} className="flex min-w-10 cursor-pointer flex-col items-center gap-1 drop-shadow-lg">{muted ? <VolumeX className="h-7 w-7 drop-shadow" strokeWidth={2.3}/> : <Volume2 className="h-7 w-7 drop-shadow" strokeWidth={2.3}/>}<span className="text-[10px] font-semibold">{muted ? "Unmute" : "Mute"}</span></button>
               </div>
 
               <div className="absolute bottom-5 left-4 right-16 z-20 flex flex-col gap-2">
                 <div className="flex min-w-0 items-center gap-2">
+                  <Link to={`/teacher/${creatorSlug(reel)}`} className="flex min-w-0 items-center gap-2" aria-label={`Open ${reel.teacher_name} Creator Hub`}>
                   <div className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-white/15 text-xs font-bold ring-1 ring-white/60">{reel.teacher_logo_url ? <img src={reel.teacher_logo_url} alt="" className="h-full w-full object-cover"/> : (reel.teacher_name || "T").slice(0, 1)}</div>
-                  <span className="min-w-0 truncate text-sm font-semibold text-white">{reel.teacher_name}</span>
+                  <span className="min-w-0 truncate text-sm font-semibold text-white">{reel.teacher_name}</span></Link>
                   <button onClick={() => void follow(reel)} className="shrink-0 rounded-full border border-white/75 px-3 py-1 text-[11px] font-semibold">{followed.includes(reel.teacher_name) ? "Following" : "Follow"}</button>
-                  <a href={reel.teacher_channel_url} onClick={() => track(reel, "channel_click")} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-white/80">Channel ↗</a>
+                  <Link to={`/teacher/${creatorSlug(reel)}`} onClick={() => track(reel, "channel_click")} className="shrink-0 rounded-full border border-white/50 px-2 py-1 text-[11px] text-white/90">Channel ↗</Link>
                 </div>
                 <button onClick={() => setExpandedHeadline((idValue) => idValue === reel.id ? null : reel.id)} className={`${expandedHeadline === reel.id ? "" : "line-clamp-2"} text-left text-sm leading-snug text-white/95`}>{reel.title}{expandedHeadline === reel.id && reel.summary ? ` — ${reel.summary}` : ""}</button>
                 <div className="flex min-w-0 items-center gap-2">

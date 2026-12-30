@@ -1864,6 +1864,16 @@ def _youtube_id(url: str) -> str:
         return ""
 
 
+def _creator_slug(name: str, channel_url: str = "") -> str:
+    parts = [part for part in urlparse(channel_url or "").path.split("/") if part]
+    first = parts[0] if parts else ""
+    if first in {"c", "user"} and len(parts) > 1: basis = parts[1]
+    elif first == "channel" and len(parts) > 1 and not parts[1].startswith("UC"): basis = parts[1]
+    elif first.startswith("@"): basis = first[1:]
+    else: basis = name or "creator"
+    return re.sub(r"[^a-z0-9]+", "-", basis.lower()).strip("-")[:80] or "creator"
+
+
 async def _youtube_import(source: str, category: str, exam_tags: list[str], teacher_name: str,
                           teacher_brand: str, teacher_channel_url: str, summary: str,
                           status: str, teacher_id: str = "", tenant_id: str = "") -> dict[str, Any]:
@@ -1885,6 +1895,7 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
     is_playlist = not video_id and (source.startswith("PL") or "list" in query or "/playlist" in parsed.path)
     channel_id = source if source.startswith("UC") else ""
     handle = ""
+    channel_path = ""
     if not video_id and not is_playlist and not channel_id:
         path_parts = [part for part in parsed.path.split("/") if part]
         if source.startswith("@"):
@@ -1893,6 +1904,8 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
             handle = path_parts[0]
         elif len(path_parts) > 1 and path_parts[0] == "channel" and path_parts[1].startswith("UC"):
             channel_id = path_parts[1]
+        elif len(path_parts) > 1 and path_parts[0] in {"c", "user"}:
+            channel_path = "/".join(path_parts[:2])
         elif source.startswith("UC"):
             channel_id = source
     if video_id:
@@ -1911,16 +1924,21 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
         video = {"video_id": video_id, "title": title, "video_url": canonical, "thumbnail_url": thumbnail, "source_name": teacher_name or author}
         videos = [video]
     else:
-        if not is_playlist and not channel_id and handle:
+        if not is_playlist and not channel_id and (handle or channel_path):
             handle = handle.lstrip("@")
-            channel_url = channel_url or f"https://www.youtube.com/@{handle}"
-            async with httpx.AsyncClient(follow_redirects=True, timeout=12.0, headers={"User-Agent": "Mozilla/5.0 KapaGlobal Reels Import"}) as client:
-                page = await client.get(f"https://www.youtube.com/@{handle}")
-            match = re.search(r'"channelId"\s*:\s*"(UC[A-Za-z0-9_-]+)"', page.text)
+            channel_url = channel_url or (f"https://www.youtube.com/@{handle}" if handle else f"https://www.youtube.com/{channel_path}")
+            page_url = f"https://www.youtube.com/@{handle}" if handle else f"https://www.youtube.com/{channel_path}"
+            async with httpx.AsyncClient(follow_redirects=True, timeout=15.0, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"}) as client:
+                page = await client.get(page_url)
+            if page.status_code != 200:
+                raise HTTPException(400, f"YouTube channel page returned HTTP {page.status_code}; check that the handle/channel is public")
+            channel_pattern = r'UC[A-Za-z0-9_-]{22}'
+            match = re.search(r'"channelId"\s*:\s*"(' + channel_pattern + r')"', page.text)
+            if not match: match = re.search(r'"externalId"\s*:\s*"(' + channel_pattern + r')"', page.text)
+            if not match: match = re.search(r'itemprop="channelId"\s+content="(' + channel_pattern + r')"', page.text)
+            if not match: match = re.search(r'<meta\s+itemprop="channelId"\s+content="(' + channel_pattern + r')"', page.text)
             if not match:
-                match = re.search(r'itemprop="channelId"\s+content="(UC[A-Za-z0-9_-]+)"', page.text)
-            if not match:
-                raise HTTPException(400, "Could not resolve that public YouTube handle to a channel ID")
+                raise HTTPException(400, "Could not resolve the public YouTube handle/custom URL to a UC… channel ID")
             channel_id = match.group(1)
         if is_playlist:
             playlist_id = query.get("list", "") or (source if source.startswith("PL") else "")
@@ -1937,24 +1955,41 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
             channel_url = channel_url or f"https://www.youtube.com/channel/{channel_id}"
         async with httpx.AsyncClient(follow_redirects=True, timeout=15.0, headers={"User-Agent": "KapaGlobal Reels Import/1.0"}) as client:
             response = await client.get(feed_url, params=feed_params)
-        if response.status_code != 200:
-            raise HTTPException(400, "YouTube did not return a public feed for that channel or playlist")
-        try:
-            root = ET.fromstring(response.text)
-        except ET.ParseError:
-            raise HTTPException(400, "YouTube returned an unreadable channel/playlist feed")
         ns = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015", "media": "http://search.yahoo.com/mrss/"}
-        feed_author = root.findtext("atom:author/atom:name", default="", namespaces=ns)
+        feed_author = ""
+        if response.status_code == 200:
+            try:
+                root = ET.fromstring(response.text)
+                feed_author = root.findtext("atom:author/atom:name", default="", namespaces=ns)
+                for entry in root.findall("atom:entry", ns)[:15]:
+                    entry_id = entry.findtext("yt:videoId", default="", namespaces=ns)
+                    title = entry.findtext("atom:title", default="YouTube video", namespaces=ns)
+                    if not entry_id: continue
+                    thumb_node = entry.find("media:group/media:thumbnail", ns)
+                    thumbnail = thumb_node.attrib.get("url", "") if thumb_node is not None else f"https://i.ytimg.com/vi/{entry_id}/hqdefault.jpg"
+                    videos.append({"video_id": entry_id, "title": title, "video_url": f"https://www.youtube.com/watch?v={entry_id}", "thumbnail_url": thumbnail, "source_name": teacher_name or feed_author or "YouTube Creator"})
+            except ET.ParseError:
+                logger.warning("YouTube feed XML was unreadable for %s", source)
         teacher_name = teacher_name or feed_author or "YouTube Creator"
         teacher_brand = teacher_brand or teacher_name
-        for entry in root.findall("atom:entry", ns)[:15]:
-            entry_id = entry.findtext("yt:videoId", default="", namespaces=ns)
-            title = entry.findtext("atom:title", default="YouTube video", namespaces=ns)
-            if not entry_id:
-                continue
-            thumb_node = entry.find("media:group/media:thumbnail", ns)
-            thumbnail = thumb_node.attrib.get("url", "") if thumb_node is not None else f"https://i.ytimg.com/vi/{entry_id}/hqdefault.jpg"
-            videos.append({"video_id": entry_id, "title": title, "video_url": f"https://www.youtube.com/watch?v={entry_id}", "thumbnail_url": thumbnail, "source_name": teacher_name or "YouTube Creator"})
+        if not videos and channel_id:
+            async with httpx.AsyncClient(follow_redirects=True, timeout=15.0, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"}) as client:
+                ids: list[str] = []
+                for suffix in ("shorts", "videos"):
+                    page = await client.get(f"https://www.youtube.com/channel/{channel_id}/{suffix}")
+                    if page.status_code == 200:
+                        for candidate in re.findall(r'"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"', page.text):
+                            if candidate not in ids: ids.append(candidate)
+                    if len(ids) >= 15: break
+                for entry_id in ids[:15]:
+                    canonical = f"https://www.youtube.com/watch?v={entry_id}"
+                    try:
+                        meta = await client.get("https://www.youtube.com/oembed", params={"url": canonical, "format": "json"})
+                        metadata = meta.json() if meta.status_code == 200 else {}
+                    except (ValueError, httpx.HTTPError): metadata = {}
+                    videos.append({"video_id": entry_id, "title": str(metadata.get("title") or "YouTube video"), "video_url": canonical, "thumbnail_url": str(metadata.get("thumbnail_url") or f"https://i.ytimg.com/vi/{entry_id}/hqdefault.jpg"), "source_name": str(metadata.get("author_name") or teacher_name or "YouTube Creator")})
+        if not videos:
+            raise HTTPException(400, "No public videos were found in the YouTube channel/playlist feed or channel pages. Check visibility and try again.")
     for video in videos[:15]:
         existing = await db.exam_reels.find_one({"$or": [{"video_id": video["video_id"]}, {"video_url": video["video_url"]}]}, {"_id": 1})
         if existing:
@@ -1970,6 +2005,7 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
             "category": category, "exam_tags": exam_tags, "media_type": "youtube_short",
             "source_url": video["video_url"], "teacher_id": teacher_id, "teacher_name": teacher_name or video["source_name"],
             "teacher_brand": teacher_brand or teacher_name or video["source_name"], "teacher_logo_url": "", "teacher_channel_url": channel_url or teacher_channel_url,
+            "teacher_slug": _creator_slug(teacher_name or video["source_name"], channel_url or teacher_channel_url),
             "audio_url": "", "audio_title": "", "custom_cta_label": "", "custom_cta_url": "",
             "likes_count": 0, "liked_by": [], "comments": [], "shares_count": 0,
             "status": status, "is_active": status == "approved", "is_featured": False, "featured": False,
@@ -1979,7 +2015,8 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
         await db.exam_reels.insert_one(record)
         await _maybe_generate_reel_quiz(record)
         created += 1
-    return {"imported": created, "skipped": skipped, "total": len(videos[:15]), "mode": "single" if video_id else "channel_or_playlist"}
+    channel_id = channel_id or ""
+    return {"imported_count": created, "skipped_duplicates": skipped, "channel_id": channel_id, "message": f"Synced {created} videos successfully!", "imported": created, "skipped": skipped, "total": len(videos[:15]), "mode": "single" if video_id else "channel_or_playlist"}
 
 
 async def _seed_reels():
@@ -1998,13 +2035,16 @@ async def _seed_reels():
 
 
 @app.get("/api/reels")
-async def get_reels(request: Request, category: str | None = None, exam: str | None = None, user: dict | None = Depends(_current_user_optional)):
+async def get_reels(request: Request, category: str | None = None, exam: str | None = None, creator: str | None = None, user: dict | None = Depends(_current_user_optional)):
     await _seed_reels()
     query: dict = {"status": "approved", "is_active": {"$ne": False}}
     scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
     if scope: query = {"$and": [query, scope]}
     if category and category != "All": query["category"] = category
     reels = await db.exam_reels.find(query, {"_id": 0}).sort([("is_featured", -1), ("featured", -1), ("created_at", -1)]).to_list(500)
+    if creator:
+        creator_key = creator.lower().strip()
+        reels = [item for item in reels if str(item.get("teacher_slug", "")).lower() == creator_key or _creator_slug(str(item.get("teacher_name", "Creator")), str(item.get("teacher_channel_url", ""))) == creator_key]
     targets = []
     if user:
         target_doc = await db.user_target_exams.find_one({"user_id": user["id"]}) or {}
@@ -2294,6 +2334,7 @@ async def _generate_reel_quiz(reel: dict, question_count: int | None = None, dur
     await db.questions.insert_many(question_records)
     test = TestSeries(title=f"{reel.get('title', 'Reel')} · Quick CBT Quiz", description="Bilingual practice quiz generated for this reel.", subject=str(reel.get("category") or "Mixed"), subjects=[str(reel.get("category") or "Mixed")], kind="full", exam_category=str(reel.get("category") or "Reel Quiz"), difficulty="medium", duration_mins=duration, marks_per_q=float(config.get("marks_correct", 2)), negative=float(config.get("marks_wrong", 0.5)), marks_correct=float(config.get("marks_correct", 2)), marks_wrong=float(config.get("marks_wrong", 0.5)), question_ids=[question.id for question in question_models], source_url=str(reel.get("video_url", "")), content_provenance="ai_generated", cbt_enabled=True, enforce_fullscreen=True)
     test_record = test.model_dump()
+    test_record.update({"creator_id": reel.get("teacher_id", ""), "teacher_id": reel.get("teacher_id", ""), "creator_slug": reel.get("teacher_slug") or _creator_slug(str(reel.get("teacher_name", "Creator")), str(reel.get("teacher_channel_url", "")))})
     if reel.get("tenant_id"): test_record["tenant_id"] = reel["tenant_id"]
     await db.tests.insert_one(test_record)
     updated = {"quiz_questions": questions, "linked_cbt_test_id": test.id, "quiz_verification_status": "ai_draft", "quiz_duration_minutes": duration, "quiz_question_count": len(questions), "quiz_generated_at": datetime.now(timezone.utc)}
@@ -2470,7 +2511,8 @@ async def reel_quiz(reel_id: str, request: Request, user: dict = Depends(_requir
 async def partner_create_reel(body: ReelIn, request: Request, user: dict = Depends(_require_partner)):
     teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
     status = "approved" if teacher.get("trusted_partner") else "pending"
-    reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_id": user.get("partner_id",""), "teacher_name": teacher.get("teacher_name", body.teacher_name), "teacher_brand": teacher.get("brand_name", body.teacher_brand), "teacher_logo_url": teacher.get("logo_url",""), "teacher_channel_url": teacher.get("channel_url", body.teacher_channel_url), "likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":status,"created_at":datetime.now(timezone.utc)}
+    creator_name = teacher.get("teacher_name", body.teacher_name); creator_channel = teacher.get("channel_url", body.teacher_channel_url)
+    reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_id": user.get("partner_id",""), "teacher_name": creator_name, "teacher_brand": teacher.get("brand_name", body.teacher_brand), "teacher_logo_url": teacher.get("logo_url",""), "teacher_channel_url": creator_channel, "teacher_slug": _creator_slug(creator_name, creator_channel), "likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":status,"created_at":datetime.now(timezone.utc)}
     tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
     if tenant_id: reel["tenant_id"] = tenant_id
     await db.exam_reels.insert_one(reel)
@@ -2481,15 +2523,17 @@ async def partner_create_reel(body: ReelIn, request: Request, user: dict = Depen
 @app.post("/api/partner/reels/import-youtube")
 async def partner_import_youtube_reels(body: YouTubeReelImportIn, request: Request, user: dict = Depends(_require_partner)):
     teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
-    status = "approved" if teacher.get("trusted_partner") else "pending"
-    return await _youtube_import(
-        body.source, body.category, body.exam_tags,
-        str(teacher.get("teacher_name") or user.get("name") or body.teacher_name),
-        str(teacher.get("brand_name") or body.teacher_brand),
-        str(teacher.get("channel_url") or body.teacher_channel_url),
-        body.summary, status, str(user.get("partner_id", "")),
-        await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host")),
-    )
+    try:
+        return await _youtube_import(
+            body.source, body.category, body.exam_tags,
+            str(teacher.get("teacher_name") or user.get("name") or body.teacher_name),
+            str(teacher.get("brand_name") or body.teacher_brand),
+            str(teacher.get("channel_url") or body.teacher_channel_url),
+            body.summary, "approved", str(user.get("partner_id", "")),
+            await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host")),
+        )
+    except HTTPException: raise
+    except httpx.HTTPError as exc: raise HTTPException(400, f"YouTube sync request failed: {str(exc)[:180] or type(exc).__name__}") from exc
 
 
 @app.post("/api/reels/{reel_id}/regenerate-quiz")
@@ -2537,17 +2581,85 @@ async def partner_verify_reel_quiz(reel_id: str, body: dict, user: dict = Depend
 
 @app.post("/api/admin/reels/import-youtube")
 async def admin_import_youtube_reels(body: YouTubeReelImportIn, admin: dict = Depends(_require_super_admin)):
-    return await _youtube_import(
-        body.source, body.category, body.exam_tags,
-        body.teacher_name or str(admin.get("name") or "KapaGlobal Admin"),
-        body.teacher_brand, body.teacher_channel_url, body.summary, "approved",
-    )
+    try:
+        return await _youtube_import(
+            body.source, body.category, body.exam_tags,
+            body.teacher_name or str(admin.get("name") or "KapaGlobal Admin"),
+            body.teacher_brand, body.teacher_channel_url, body.summary, "approved",
+        )
+    except HTTPException: raise
+    except httpx.HTTPError as exc: raise HTTPException(400, f"YouTube sync request failed: {str(exc)[:180] or type(exc).__name__}") from exc
 
 
 @app.get("/api/partner/my-reels")
 async def partner_my_reels(user: dict = Depends(_require_partner)):
     reels = await db.exam_reels.find({"teacher_id": user.get("partner_id")}, {"_id":0}).sort("created_at",-1).to_list(100)
     return {"reels": reels}
+
+
+@app.get("/api/partner/articles")
+async def partner_creator_articles(user: dict = Depends(_require_partner)):
+    return {"articles": await db.creator_articles.find({"teacher_id": str(user.get("partner_id", ""))}, {"_id": 0}).sort("created_at", -1).to_list(200)}
+
+
+@app.post("/api/partner/articles")
+async def partner_create_creator_article(body: dict, user: dict = Depends(_require_partner)):
+    title = str(body.get("title", "")).strip(); content = str(body.get("content", "")).strip()
+    if not title or not content: raise HTTPException(422, "Article title and notes are required")
+    teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
+    channel = str(teacher.get("channel_url", "")); name = str(teacher.get("teacher_name") or user.get("name", "Creator")); slug = _creator_slug(name, channel)
+    article = {"id": str(uuid.uuid4()), "teacher_id": str(user.get("partner_id", "")), "creator_slug": slug, "teacher_name": name,
+        "title": title[:200], "subject": str(body.get("subject", "General"))[:100], "summary": str(body.get("summary", ""))[:500],
+        "content": content[:100000], "article_type": str(body.get("article_type", "article"))[:40], "source_url": str(body.get("source_url", ""))[:1000],
+        "published": True, "created_at": datetime.now(timezone.utc)}
+    await db.creator_articles.insert_one(article)
+    return jsonable_encoder(article)
+
+
+@app.get("/api/creators/{slug}/storefront")
+async def creator_storefront(slug: str, request: Request, user: dict | None = Depends(_current_user_optional)):
+    slug = re.sub(r"[^a-z0-9-]", "", slug.lower())
+    if not slug: raise HTTPException(404, "creator not found")
+    partners = await db.partner_teachers.find({}, {"_id": 0}).to_list(2000)
+    partner = next((item for item in partners if str(item.get("slug", "")).lower() == slug or _creator_slug(str(item.get("teacher_name", "")), str(item.get("channel_url", ""))) == slug), {})
+    partner_id = str(partner.get("id", ""))
+    query: dict = {"status": "approved", "is_active": {"$ne": False}}
+    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
+    if scope: query = {"$and": [query, scope]}
+    all_reels = await db.exam_reels.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    reels = [item for item in all_reels if str(item.get("teacher_slug", "")).lower() == slug or (partner_id and str(item.get("teacher_id", "")) == partner_id) or _creator_slug(str(item.get("teacher_name", "Creator")), str(item.get("teacher_channel_url", ""))) == slug]
+    if not partner and not reels: raise HTTPException(404, "creator not found")
+    name = str(partner.get("teacher_name") or (reels[0].get("teacher_name") if reels else "Creator"))
+    channel = str(partner.get("channel_url") or (reels[0].get("teacher_channel_url", "") if reels else ""))
+    linked_test_ids = list({str(item.get("linked_cbt_test_id")) for item in reels if item.get("linked_cbt_test_id")})
+    test_query_parts = [{"creator_slug": slug}]
+    if partner_id: test_query_parts.extend([{"teacher_id": partner_id}, {"creator_id": partner_id}])
+    if linked_test_ids: test_query_parts.append({"id": {"$in": linked_test_ids}})
+    tests = await db.tests.find({"$or": test_query_parts}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    folders_query: list[dict] = [{"creator_slug": slug}]
+    if partner_id: folders_query.extend([{"teacher_id": partner_id}, {"created_by": partner_id}, {"owner_id": partner_id}])
+    folders = await db.exam_folders.find({"$or": folders_query}, {"_id": 0}).sort("order", 1).to_list(300)
+    articles = await db.creator_articles.find({"creator_slug": slug, "published": True}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    playlists = partner.get("youtube_playlists", []) or []
+    if not playlists and channel: playlists = [{"title": "Video Classes & YouTube Channel", "url": channel}]
+    followers = await db.creator_follows.count_documents({"creator_slug": slug})
+    following = bool(user and await db.creator_follows.find_one({"creator_slug": slug, "user_id": str(user.get("id", ""))}))
+    subjects: dict[str, dict] = {}
+    for folder in folders:
+        subject = str(folder.get("subject") or folder.get("name") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["folders"].append(folder)
+    for test in tests:
+        subject = str(test.get("subject") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["tests"].append(test)
+    return jsonable_encoder({"creator": {"slug": slug, "id": partner_id, "name": name, "brand_name": partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "banner_url": partner.get("banner_url", ""), "avatar_url": partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": channel, "followers": followers, "following": following}, "subjects": list(subjects.values()), "tests": tests, "reels": reels, "articles": articles, "playlists": playlists})
+
+
+@app.put("/api/creators/{slug}/follow")
+async def creator_follow(slug: str, body: dict, user: dict = Depends(_require_user)):
+    slug = re.sub(r"[^a-z0-9-]", "", slug.lower()); following = bool(body.get("following"))
+    if not slug: raise HTTPException(422, "creator slug is required")
+    query = {"creator_slug": slug, "user_id": str(user["id"])}
+    if following: await db.creator_follows.update_one(query, {"$setOnInsert": {**query, "created_at": datetime.now(timezone.utc)}}, upsert=True)
+    else: await db.creator_follows.delete_one(query)
+    return {"following": following, "followers": await db.creator_follows.count_documents({"creator_slug": slug})}
 
 
 @app.get("/api/partner/analytics")
@@ -2669,6 +2781,8 @@ async def admin_reel_update(reel_id: str, body: dict, admin: dict = Depends(_req
             updates["media_type"] = "youtube_short"
         elif reel.get("media_type") == "youtube_short":
             raise HTTPException(422, "enter a valid YouTube video URL")
+    if "teacher_name" in updates or "teacher_channel_url" in updates:
+        updates["teacher_slug"] = _creator_slug(str(updates.get("teacher_name", reel.get("teacher_name", "Creator"))), str(updates.get("teacher_channel_url", reel.get("teacher_channel_url", ""))))
     updates["updated_at"] = datetime.now(timezone.utc)
     await db.exam_reels.update_one({"id": reel_id}, {"$set": updates})
     return jsonable_encoder(await db.exam_reels.find_one({"id": reel_id}, {"_id": 0}) or {})
@@ -2728,7 +2842,7 @@ async def admin_reel_delete(reel_id: str, admin: dict = Depends(_require_super_a
 
 @app.post("/api/admin/reels")
 async def admin_reel_create(body: ReelIn, admin: dict = Depends(_require_super_admin)):
-    reel = {**body.model_dump(), "id": str(uuid.uuid4()), "likes_count":0, "liked_by":[],"comments":[],"shares_count":0,"status":"approved","featured":False,"created_at":datetime.now(timezone.utc)}
+    reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_slug": _creator_slug(body.teacher_name, body.teacher_channel_url), "likes_count":0, "liked_by":[],"comments":[],"shares_count":0,"status":"approved","featured":False,"created_at":datetime.now(timezone.utc)}
     await db.exam_reels.insert_one(reel)
     reel = await _maybe_generate_reel_quiz(reel)
     return reel
