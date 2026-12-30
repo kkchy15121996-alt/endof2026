@@ -69,6 +69,17 @@ export default function Reels() {
     return () => { live = false; };
   }, [category]);
 
+  useEffect(() => {
+    const refreshApprovedReels = () => {
+      void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}`)
+        .then((data) => setReels(data.length ? data : FALLBACK_REELS.filter((reel) => category === "All" || reel.category === category)))
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(refreshApprovedReels, 20_000);
+    window.addEventListener("focus", refreshApprovedReels);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refreshApprovedReels); };
+  }, [category]);
+
   const current = reels[active];
   useEffect(() => {
     if (!current) return;

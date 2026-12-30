@@ -1960,6 +1960,11 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
         if existing:
             skipped += 1
             continue
+        normalized_video_id = _youtube_id(str(video.get("video_url", ""))) or str(video.get("video_id", ""))
+        if not normalized_video_id:
+            continue
+        video["video_id"] = normalized_video_id
+        video["video_url"] = f"https://www.youtube.com/watch?v={normalized_video_id}"
         record = {
             "id": str(uuid.uuid4()), **video, "summary": summary or "Watch this teacher video and explore more exam-focused lessons on the channel.",
             "category": category, "exam_tags": exam_tags, "media_type": "youtube_short",
@@ -1967,7 +1972,8 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
             "teacher_brand": teacher_brand or teacher_name or video["source_name"], "teacher_logo_url": "", "teacher_channel_url": channel_url or teacher_channel_url,
             "audio_url": "", "audio_title": "", "custom_cta_label": "", "custom_cta_url": "",
             "likes_count": 0, "liked_by": [], "comments": [], "shares_count": 0,
-            "status": status, "created_at": datetime.now(timezone.utc),
+            "status": status, "is_active": status == "approved", "is_featured": False, "featured": False,
+            "created_at": datetime.now(timezone.utc),
         }
         if tenant_id: record["tenant_id"] = tenant_id
         await db.exam_reels.insert_one(record)
@@ -1994,18 +2000,17 @@ async def _seed_reels():
 @app.get("/api/reels")
 async def get_reels(request: Request, category: str | None = None, exam: str | None = None, user: dict | None = Depends(_current_user_optional)):
     await _seed_reels()
-    query: dict = {"status": "approved"}
+    query: dict = {"status": "approved", "is_active": {"$ne": False}}
     scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
     if scope: query = {"$and": [query, scope]}
     if category and category != "All": query["category"] = category
-    reels = await db.exam_reels.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
+    reels = await db.exam_reels.find(query, {"_id": 0}).sort([("is_featured", -1), ("featured", -1), ("created_at", -1)]).to_list(500)
     targets = []
     if user:
         target_doc = await db.user_target_exams.find_one({"user_id": user["id"]}) or {}
         targets = [t.get("exam_name", "") for t in target_doc.get("target_exams", [])]
     if exam: targets.append(exam)
-    reels.sort(key=lambda r: -sum(1 for tag in r.get("exam_tags", []) if tag.lower() in [x.lower() for x in targets]))
-    return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store"})
+    return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store, max-age=0"})
 
 
 async def _get_reel_in_request_scope(reel_id: str, request: Request) -> dict | None:
@@ -2538,8 +2543,49 @@ async def admin_partner_update(partner_id: str, body: dict, admin: dict = Depend
 
 @app.put("/api/admin/reels/{reel_id}")
 async def admin_reel_update(reel_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
-    await db.exam_reels.update_one({"id": reel_id}, {"$set": body})
-    return await db.exam_reels.find_one({"id": reel_id}, {"_id":0}) or {}
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    allowed = {"title", "video_url", "category", "teacher_name", "teacher_channel_url", "source_name", "source_url", "quiz_questions", "summary", "exam_tags", "thumbnail_url", "teacher_brand", "status", "is_active", "is_featured", "featured"}
+    updates = {key: value for key, value in body.items() if key in allowed}
+    if "status" in updates and updates["status"] not in {"pending", "approved", "rejected"}:
+        raise HTTPException(422, "status must be pending, approved or rejected")
+    if updates.get("status") == "rejected":
+        updates["is_active"] = False
+    elif updates.get("status") == "approved":
+        updates["is_active"] = True
+        updates["approved_at"] = datetime.now(timezone.utc)
+    if "video_url" in updates:
+        video_id = _youtube_id(str(updates["video_url"]))
+        if video_id:
+            updates["video_id"] = video_id
+            updates["video_url"] = f"https://www.youtube.com/watch?v={video_id}"
+            updates["media_type"] = "youtube_short"
+        elif reel.get("media_type") == "youtube_short":
+            raise HTTPException(422, "enter a valid YouTube video URL")
+    updates["updated_at"] = datetime.now(timezone.utc)
+    await db.exam_reels.update_one({"id": reel_id}, {"$set": updates})
+    return jsonable_encoder(await db.exam_reels.find_one({"id": reel_id}, {"_id": 0}) or {})
+
+
+@app.put("/api/admin/reels/{reel_id}/approve")
+async def admin_reel_approve(reel_id: str, admin: dict = Depends(_require_super_admin)):
+    now = datetime.now(timezone.utc)
+    result = await db.exam_reels.update_one({"id": reel_id}, {"$set": {"status": "approved", "approved_at": now, "is_active": True, "updated_at": now}})
+    if not result.matched_count:
+        raise HTTPException(404, "reel not found")
+    return jsonable_encoder(await db.exam_reels.find_one({"id": reel_id}, {"_id": 0}) or {})
+
+
+@app.put("/api/admin/reels/{reel_id}/feature")
+async def admin_reel_feature(reel_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    featured = bool(body["featured"]) if "featured" in body else not bool(reel.get("is_featured", reel.get("featured", False)))
+    now = datetime.now(timezone.utc)
+    await db.exam_reels.update_one({"id": reel_id}, {"$set": {"is_featured": featured, "featured": featured, "updated_at": now}})
+    return {"id": reel_id, "is_featured": featured, "featured": featured}
 
 
 @app.put("/api/admin/reels/{reel_id}/quiz")
@@ -2568,8 +2614,10 @@ async def admin_verify_reel_quiz(reel_id: str, body: dict, admin: dict = Depends
 
 @app.delete("/api/admin/reels/{reel_id}")
 async def admin_reel_delete(reel_id: str, admin: dict = Depends(_require_super_admin)):
-    await db.exam_reels.delete_one({"id": reel_id})
-    return {"ok":True}
+    result = await db.exam_reels.delete_one({"id": reel_id})
+    if not result.deleted_count:
+        raise HTTPException(404, "reel not found")
+    return {"ok": True, "id": reel_id}
 
 
 @app.post("/api/admin/reels")
@@ -2582,14 +2630,14 @@ async def admin_reel_create(body: ReelIn, admin: dict = Depends(_require_super_a
 
 @app.get("/api/admin/reels")
 async def admin_reels(admin: dict = Depends(_require_super_admin)):
-    reels = await db.exam_reels.find({}, {"_id":0}).sort("created_at",-1).to_list(200)
+    reels = await db.exam_reels.find({}, {"_id":0}).sort("created_at", -1).to_list(1000)
     for reel in reels:
         test_id = str(reel.get("linked_cbt_test_id", ""))
         attempts = await db.test_attempts.find({"test_id": test_id}, {"score": 1, "percentage": 1}).to_list(10000) if test_id else []
         scores = [float(item.get("percentage", item.get("score", 0)) or 0) for item in attempts]
         reel["quiz_attempts"] = len(attempts)
         reel["quiz_avg_score"] = round(sum(scores) / len(scores), 1) if scores else 0
-    return reels
+    return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store, max-age=0"})
 
 
 @app.post("/api/revision/mistakes")
