@@ -12,8 +12,8 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Any
 import uuid
-from datetime import datetime, timezone
-from urllib.parse import urlparse, quote
+from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse, quote, unquote
 import json
 import csv
 import io
@@ -244,6 +244,9 @@ class PublicSiteSettingsUpdate(BaseModel):
     news_desk_subtitle: str | None = None
     news_desk_hero_image_url: str | None = None
     news_desk_ticker_text: str | None = None
+    platform_rpm_inr: float | None = Field(default=None, ge=0, le=10000)
+    partner_revenue_share_pct: float | None = Field(default=None, ge=0, le=100)
+    reel_quiz_config: dict | None = None
 
 
 class TestAnalyticsSubmit(BaseModel):
@@ -370,6 +373,15 @@ class ReelIn(BaseModel):
     status: str = "pending"
 
 
+class ReelTelemetryIn(BaseModel):
+    event_type: str
+    session_id: str = ""
+    watch_duration_sec: float = Field(default=0, ge=0, le=86400)
+    video_duration_sec: float = Field(default=0, ge=0, le=86400)
+    progress_pct: float = Field(default=0, ge=0, le=100)
+    saved: bool | None = None
+
+
 class YouTubeReelImportIn(BaseModel):
     source: str
     category: str = "Current Affairs"
@@ -474,6 +486,9 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "news_desk_subtitle": "Every story that matters — read through the UPSC lens.",
     "news_desk_hero_image_url": "",
     "news_desk_ticker_text": "",
+    "platform_rpm_inr": 45.0,
+    "partner_revenue_share_pct": 60.0,
+    "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
 }
 
 
@@ -1505,6 +1520,10 @@ async def update_public_site_settings(
     admin: dict = Depends(_require_site_settings_admin),
 ):
     updates = body.model_dump(exclude_unset=True)
+    if any(key in updates for key in ("platform_rpm_inr", "partner_revenue_share_pct")):
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
         return _public_site_settings_response(doc, await _apk_download_count())
@@ -1818,6 +1837,7 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
             "status": status, "created_at": datetime.now(timezone.utc),
         }
         await db.exam_reels.insert_one(record)
+        await _maybe_generate_reel_quiz(record)
         created += 1
     return {"imported": created, "skipped": skipped, "total": len(videos[:15]), "mode": "single" if video_id else "channel_or_playlist"}
 
@@ -1850,6 +1870,248 @@ async def get_reels(category: str | None = None, exam: str | None = None, user: 
     if exam: targets.append(exam)
     reels.sort(key=lambda r: -sum(1 for tag in r.get("exam_tags", []) if tag.lower() in [x.lower() for x in targets]))
     return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store"})
+
+
+REEL_EVENT_TYPES = {"impression", "watch_3s", "watch_complete", "like", "save", "share", "comment", "quiz_started", "channel_click", "source_click"}
+
+
+def _reel_location(request: Request) -> tuple[str, str, str]:
+    # Trust only deployment-provided coarse geo headers; never persist a raw IP address.
+    city = unquote(request.headers.get("x-vercel-ip-city", "") or request.headers.get("cf-ipcity", "")).strip()
+    state = unquote(request.headers.get("x-vercel-ip-country-region", "") or request.headers.get("cf-region", "")).strip()
+    country = request.headers.get("x-vercel-ip-country", "") or request.headers.get("cf-ipcountry", "")
+    return city[:100] or "Unknown", state[:100] or "Unknown", country[:8].upper() or "Unknown"
+
+
+def _reel_device(request: Request) -> str:
+    explicit = request.headers.get("x-client-platform", "").lower()
+    ua = request.headers.get("user-agent", "").lower()
+    if "android app" in explicit or "capacitor" in ua or "; wv" in ua:
+        return "Android App"
+    if "?1" in request.headers.get("sec-ch-ua-mobile", "") or any(token in ua for token in ("mobile", "iphone", "android")):
+        return "Mobile"
+    return "Desktop"
+
+
+@app.post("/api/reels/{reel_id}/track")
+async def track_reel_event(reel_id: str, body: ReelTelemetryIn, request: Request, user: dict | None = Depends(_current_user_optional)):
+    event_type = body.event_type.strip().lower()
+    if event_type not in REEL_EVENT_TYPES:
+        raise HTTPException(422, "unsupported reel event_type")
+    reel = await db.exam_reels.find_one({"id": reel_id}, {"_id": 0})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    now = datetime.now(timezone.utc)
+    city, state, country = _reel_location(request)
+    user_id = str(user.get("id", "")) if user else ""
+    event = {
+        "id": str(uuid.uuid4()), "reel_id": reel_id, "video_id": str(reel.get("video_id", "")),
+        "reel_title": str(reel.get("title", ""))[:300], "partner_id": str(reel.get("teacher_id", "")),
+        "event_type": event_type, "session_id": body.session_id[:120] or (user_id or "anonymous"),
+        "watch_duration_sec": float(body.watch_duration_sec), "video_duration_sec": float(body.video_duration_sec),
+        "progress_pct": float(body.progress_pct), "device_type": _reel_device(request),
+        "city": city, "state": state, "country": country, "user_id": user_id,
+        "user_name": str(user.get("name", ""))[:160] if user else "", "user_email": str(user.get("email", ""))[:254] if user else "",
+        "saved": body.saved, "timestamp": now,
+    }
+    await db.reel_telemetry_events.insert_one(event)
+    if user_id:
+        profile_set = {"user_id": user_id, "user_name": event["user_name"], "user_email": event["user_email"],
+                       "last_city": city, "last_state": state, "last_country": country, "last_active_at": now}
+        update: dict[str, Any] = {"$set": profile_set, "$push": {"activity_timeline": {"$each": [{
+            "event_type": event_type, "reel_id": reel_id, "reel_title": event["reel_title"], "city": city,
+            "state": state, "timestamp": now,
+        }], "$sort": {"timestamp": -1}, "$slice": 250}}}
+        if event_type == "save":
+            update["$addToSet" if body.saved is not False else "$pull"] = {"saved_reel_ids": reel_id}
+        elif event_type == "like":
+            update["$addToSet"] = {"liked_reel_ids": reel_id}
+        elif event_type == "comment":
+            update["$addToSet"] = {"commented_reel_ids": reel_id}
+        elif event_type == "quiz_started":
+            update["$inc"] = {"quiz_count": 1}
+        await db.user_activity_profiles.update_one({"user_id": user_id}, update, upsert=True)
+    return {"ok": True, "event_id": event["id"]}
+
+
+async def _reels_by_ids(reel_ids: list[str]) -> dict[str, dict]:
+    if not reel_ids:
+        return {}
+    docs = await db.exam_reels.find({"id": {"$in": list(set(reel_ids))}}, {"_id": 0}).to_list(500)
+    return {str(doc.get("id")): doc for doc in docs}
+
+
+async def _admin_user_profile(user_id: str) -> dict:
+    user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0}) or {}
+    profile = await db.user_activity_profiles.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    target = await db.user_target_exams.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    events = await db.reel_telemetry_events.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(5000)
+    sessions: dict[tuple[str, str], dict] = {}
+    for event in events:
+        if event.get("event_type") in {"watch_3s", "watch_complete"}:
+            key = (event.get("reel_id", ""), event.get("session_id", ""))
+            session = sessions.setdefault(key, {"duration": 0.0, "seen": False})
+            session["duration"] = max(session["duration"], float(event.get("watch_duration_sec", 0) or 0))
+            session["seen"] = True
+    watched_ids = list(dict.fromkeys(key[0] for key in sessions if key[0]))
+    saved_ids = profile.get("saved_reel_ids", [])
+    liked_ids = profile.get("liked_reel_ids", [])
+    commented_ids = profile.get("commented_reel_ids", [])
+    reel_map = await _reels_by_ids(watched_ids + saved_ids + liked_ids + commented_ids)
+    def cards(ids: list[str]) -> list[dict]:
+        return [{"id": rid, "title": reel_map.get(rid, {}).get("title", "Reel")} for rid in dict.fromkeys(ids)]
+    exams = target.get("target_exams", [])
+    return jsonable_encoder({
+        "user_id": user_id, "name": user.get("name") or profile.get("user_name", "Student"),
+        "email": user.get("email") or profile.get("user_email", ""),
+        "target_exams": [item.get("exam_name", item) if isinstance(item, dict) else item for item in exams],
+        "last_city": profile.get("last_city", "Unknown"), "last_state": profile.get("last_state", "Unknown"),
+        "last_country": profile.get("last_country", "Unknown"), "total_reels_watched": len(sessions),
+        "total_watch_time_minutes": round(sum(item["duration"] for item in sessions.values()) / 60, 1),
+        "saved_reels": cards(saved_ids), "liked_reels": cards(liked_ids), "commented_reels": cards(commented_ids),
+        "quizzes_attempted": int(profile.get("quiz_count", 0)),
+        "activity_timeline": profile.get("activity_timeline", [])[:250], "last_active_at": profile.get("last_active_at"),
+    })
+
+
+@app.get("/api/admin/users/{user_id}/profile")
+async def admin_user_profile(user_id: str, admin: dict = Depends(_require_super_admin)):
+    return await _admin_user_profile(user_id)
+
+
+@app.get("/api/admin/analytics/users")
+async def admin_user_analytics(admin: dict = Depends(_require_super_admin)):
+    profiles = await db.user_activity_profiles.find({}, {"_id": 0}).sort("last_active_at", -1).to_list(1000)
+    rows = []
+    for profile in profiles:
+        user_id = str(profile.get("user_id", ""))
+        events = await db.reel_telemetry_events.find({"user_id": user_id, "event_type": {"$in": ["watch_3s", "watch_complete"]}}, {"reel_id": 1, "session_id": 1, "watch_duration_sec": 1}).to_list(5000)
+        grouped: dict[tuple[str, str], float] = {}
+        for event in events:
+            key = (event.get("reel_id", ""), event.get("session_id", ""))
+            grouped[key] = max(grouped.get(key, 0), float(event.get("watch_duration_sec", 0) or 0))
+        rows.append({"user_id": user_id, "name": profile.get("user_name", "Student"), "email": profile.get("user_email", ""),
+                     "city": profile.get("last_city", "Unknown"), "state": profile.get("last_state", "Unknown"),
+                     "saved_reels_count": len(profile.get("saved_reel_ids", [])), "watch_time_minutes": round(sum(grouped.values()) / 60, 1),
+                     "total_reels_watched": len(grouped), "last_active_at": profile.get("last_active_at")})
+    return {"users": rows}
+
+
+def _normalized_quiz_items(items: list[dict], count: int) -> list[dict]:
+    clean = []
+    for item in items[:count]:
+        opts_en = item.get("options_en") or item.get("options") or []
+        opts_hi = item.get("options_hi") or opts_en
+        if isinstance(opts_en, dict): opts_en = [opts_en.get(key, {}) for key in ("A", "B", "C", "D")]
+        if isinstance(opts_hi, dict): opts_hi = [opts_hi.get(key, {}) for key in ("A", "B", "C", "D")]
+        opts_en = [{"key": str(opt.get("key") or "ABCD"[i]), "text": str(opt.get("text", ""))} if isinstance(opt, dict) else {"key": "ABCD"[i], "text": str(opt)} for i, opt in enumerate(opts_en)]
+        opts_hi = [{"key": str(opt.get("key") or "ABCD"[i]), "text": str(opt.get("text", ""))} if isinstance(opt, dict) else {"key": "ABCD"[i], "text": str(opt)} for i, opt in enumerate(opts_hi)]
+        answer = str(item.get("answer_key", "A")).upper().strip()
+        if len(opts_en) != 4 or len(opts_hi) != 4 or answer not in {"A", "B", "C", "D"}:
+            continue
+        clean.append({"id": str(uuid.uuid4()), "question_en": str(item.get("question_en") or item.get("question_text") or ""),
+            "question_hi": str(item.get("question_hi") or item.get("question_en") or item.get("question_text") or ""),
+            "options_en": opts_en, "options_hi": opts_hi, "answer_key": answer,
+            "explanation_en": str(item.get("explanation_en") or item.get("explanation") or "Review the concept and eliminate distractors."),
+            "explanation_hi": str(item.get("explanation_hi") or item.get("explanation") or "अवधारणा को समझें और गलत विकल्पों को हटाएँ।"),
+            "chapter": str(item.get("chapter") or ""), "difficulty": str(item.get("difficulty") or "moderate")})
+    return clean
+
+
+async def _generate_reel_quiz(reel: dict, question_count: int | None = None, duration_minutes: int | None = None) -> dict:
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    config = {**PUBLIC_SITE_SETTINGS_DEFAULTS["reel_quiz_config"], **(settings.get("reel_quiz_config") or {})}
+    count = max(3, min(20, int(question_count or config["default_question_count"])))
+    duration = max(1, min(30, int(duration_minutes or config["default_duration_minutes"])))
+    topic = f"{reel.get('title', '')}. {reel.get('summary', '')}. Category: {reel.get('category', 'General')}"
+    raw_items = await _llm_bilingual_mcqs(topic, count, str(reel.get("category") or "Mixed"), "Moderate")
+    questions = _normalized_quiz_items(raw_items, count)
+    if len(questions) < 3:
+        raise HTTPException(502, "AI quiz generation returned fewer than three valid bilingual questions")
+    from models.content import Question, TestSeries
+    question_models = []
+    for item in questions:
+        question_models.append(Question(kind="ai", subject=str(reel.get("category") or "Mixed"), topic=item["chapter"], topic_tag=item["chapter"],
+            question_text=item["question_en"], question_en=item["question_en"], question_hi=item["question_hi"],
+            options=item["options_en"], options_en=item["options_en"], options_hi=item["options_hi"], answer_key=item["answer_key"],
+            explanation=item["explanation_en"], heavy_explanation=item["explanation_en"], difficulty=item["difficulty"], created_by="reel-quiz-engine"))
+    await db.questions.insert_many([question.model_dump() for question in question_models])
+    test = TestSeries(title=f"{reel.get('title', 'Reel')} · Quick CBT Quiz", description="Bilingual practice quiz generated for this reel.", subject=str(reel.get("category") or "Mixed"), subjects=[str(reel.get("category") or "Mixed")], kind="full", exam_category=str(reel.get("category") or "Reel Quiz"), difficulty="medium", duration_mins=duration, marks_per_q=float(config.get("marks_correct", 2)), negative=float(config.get("marks_wrong", 0.5)), marks_correct=float(config.get("marks_correct", 2)), marks_wrong=float(config.get("marks_wrong", 0.5)), question_ids=[question.id for question in question_models], source_url=str(reel.get("video_url", "")), content_provenance="ai_generated", cbt_enabled=True, enforce_fullscreen=True)
+    await db.tests.insert_one(test.model_dump())
+    updated = {"quiz_questions": questions, "linked_cbt_test_id": test.id, "quiz_verification_status": "ai_draft", "quiz_duration_minutes": duration, "quiz_question_count": len(questions), "quiz_generated_at": datetime.now(timezone.utc)}
+    await db.exam_reels.update_one({"id": reel["id"]}, {"$set": updated})
+    return {**reel, **updated}
+
+
+async def _maybe_generate_reel_quiz(reel: dict) -> dict:
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    config = {**PUBLIC_SITE_SETTINGS_DEFAULTS["reel_quiz_config"], **(settings.get("reel_quiz_config") or {})}
+    is_youtube = reel.get("media_type") == "youtube_short" or bool(_youtube_id(str(reel.get("video_url", ""))))
+    if not config.get("auto_generate_on_upload", True) or not is_youtube:
+        return reel
+    try:
+        return await _generate_reel_quiz(reel)
+    except Exception as exc:
+        logger.warning("Reel quiz generation failed for %s: %s", reel.get("id"), exc)
+        await db.exam_reels.update_one({"id": reel["id"]}, {"$set": {"quiz_questions": [], "linked_cbt_test_id": "", "quiz_verification_status": "ai_draft", "quiz_generation_error": str(exc)[:300]}})
+        return reel
+
+
+@app.get("/api/admin/analytics/overview")
+async def admin_reels_analytics_overview(admin: dict = Depends(_require_super_admin)):
+    events = await db.reel_telemetry_events.find({}, {"_id": 0}).to_list(100000)
+    profiles = await db.user_activity_profiles.find({}, {"_id": 0}).sort("last_active_at", -1).to_list(1000)
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    rpm = float(settings.get("platform_rpm_inr", 45) or 0); share = float(settings.get("partner_revenue_share_pct", 60) or 0)
+    views = sum(1 for event in events if event.get("event_type") == "impression")
+    state_views: dict[str, int] = {}; city_views: dict[str, int] = {}
+    for event in events:
+        if event.get("event_type") == "impression":
+            state = event.get("state", "Unknown"); city = event.get("city", "Unknown")
+            state_views[state] = state_views.get(state, 0) + 1; city_views[city] = city_views.get(city, 0) + 1
+    users = []
+    for profile in profiles:
+        uid = str(profile.get("user_id", "")); user_events = [e for e in events if e.get("user_id") == uid]
+        grouped: dict[tuple[str, str], float] = {}
+        for event in user_events:
+            if event.get("event_type") in {"watch_3s", "watch_complete"}:
+                key = (event.get("reel_id", ""), event.get("session_id", "")); grouped[key] = max(grouped.get(key, 0), float(event.get("watch_duration_sec", 0) or 0))
+        users.append({"user_id": uid, "name": profile.get("user_name", "Student"), "email": profile.get("user_email", ""),
+            "city": profile.get("last_city", "Unknown"), "state": profile.get("last_state", "Unknown"),
+            "saved_reels_count": len(profile.get("saved_reel_ids", [])), "watch_time_minutes": round(sum(grouped.values()) / 60, 1), "last_active_at": profile.get("last_active_at")})
+    partners = await db.partner_teachers.find({}, {"_id": 0}).to_list(1000)
+    partner_rows = []
+    for partner in partners:
+        pid = str(partner.get("id", "")); partner_views = sum(1 for e in events if e.get("partner_id") == pid and e.get("event_type") == "impression")
+        gross = partner_views * rpm / 1000; earned = gross * share / 100; paid = float(partner.get("paid_out_total", 0) or 0)
+        partner_rows.append({"partner_id": pid, "teacher_name": partner.get("teacher_name", "Partner"), "views": partner_views,
+            "estimated_partner_revenue_inr": round(earned, 2), "platform_net_revenue_inr": round(gross - earned, 2),
+            "payout_balance_inr": round(max(0, earned - paid), 2), "paid_out_total_inr": round(paid, 2),
+            "last_payout_at": partner.get("last_payout_at"), "payout_status": partner.get("payout_status", "Pending")})
+    gross = views * rpm / 1000; partner_net = gross * share / 100
+    return jsonable_encoder({"kpis": {"views": views, "watch_time_minutes": round(sum(float(e.get("watch_duration_sec", 0) or 0) for e in events if e.get("event_type") in {"watch_3s", "watch_complete"}) / 60, 1),
+        "saves": sum(1 for e in events if e.get("event_type") == "save" and e.get("saved") is not False), "users": len(profiles), "gross_revenue_inr": round(gross, 2), "platform_net_revenue_inr": round(gross - partner_net, 2)},
+        "settings": {"platform_rpm_inr": rpm, "partner_revenue_share_pct": share, "reel_quiz_config": {**PUBLIC_SITE_SETTINGS_DEFAULTS["reel_quiz_config"], **(settings.get("reel_quiz_config") or {})}},
+        "states": [{"name": k, "views": v} for k, v in sorted(state_views.items(), key=lambda x: -x[1])],
+        "cities": [{"name": k, "views": v} for k, v in sorted(city_views.items(), key=lambda x: -x[1])[:20]],
+        "audience": users, "partners": partner_rows})
+
+
+@app.post("/api/admin/partners/{partner_id}/payout")
+async def admin_partner_payout(partner_id: str, admin: dict = Depends(_require_super_admin)):
+    partner = await db.partner_teachers.find_one({"id": partner_id})
+    if not partner:
+        raise HTTPException(404, "partner not found")
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    rpm = float(settings.get("platform_rpm_inr", 45) or 0); share = float(settings.get("partner_revenue_share_pct", 60) or 0)
+    reels = await db.exam_reels.find({"teacher_id": partner_id}, {"id": 1}).to_list(1000); ids = [r["id"] for r in reels]
+    views = await db.reel_telemetry_events.count_documents({"reel_id": {"$in": ids}, "event_type": "impression"}) if ids else 0
+    earned = views * rpm * share / 100000; paid = float(partner.get("paid_out_total", 0) or 0); amount = round(max(0, earned - paid), 2)
+    now = datetime.now(timezone.utc)
+    if amount <= 0:
+        return {"ok": True, "amount_inr": 0, "payout_status": "No balance"}
+    await db.partner_teachers.update_one({"id": partner_id}, {"$inc": {"paid_out_total": amount}, "$set": {"last_payout_at": now, "last_payout_amount": amount, "payout_status": "Paid"}, "$push": {"payout_history": {"amount_inr": amount, "status": "Paid", "paid_at": now}}})
+    return jsonable_encoder({"ok": True, "amount_inr": amount, "payout_status": "Paid", "paid_at": now})
 
 
 @app.post("/api/reels/{reel_id}/like")
@@ -1920,6 +2182,11 @@ async def reel_quiz(reel_id: str, user: dict = Depends(_require_user)):
     reel = await db.exam_reels.find_one({"id": reel_id})
     if not reel:
         raise HTTPException(404, "reel not found")
+    if reel.get("linked_cbt_test_id") and await db.tests.find_one({"id": reel["linked_cbt_test_id"]}):
+        return {"test_id": reel["linked_cbt_test_id"], "quiz_verification_status": reel.get("quiz_verification_status", "ai_draft")}
+    if reel.get("media_type") == "youtube_short":
+        reel = await _generate_reel_quiz(reel)
+        return {"test_id": reel["linked_cbt_test_id"], "quiz_verification_status": reel.get("quiz_verification_status", "ai_draft")}
     category = reel.get("category", "")
     questions = await db.questions.find({"subject": {"$regex": category.split()[0], "$options": "i"}}).to_list(30)
     if len(questions) < 5:
@@ -1945,6 +2212,7 @@ async def partner_create_reel(body: ReelIn, user: dict = Depends(_require_partne
     status = "approved" if teacher.get("trusted_partner") else "pending"
     reel = {**body.model_dump(), "id": str(uuid.uuid4()), "teacher_id": user.get("partner_id",""), "teacher_name": teacher.get("teacher_name", body.teacher_name), "teacher_brand": teacher.get("brand_name", body.teacher_brand), "teacher_logo_url": teacher.get("logo_url",""), "teacher_channel_url": teacher.get("channel_url", body.teacher_channel_url), "likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":status,"created_at":datetime.now(timezone.utc)}
     await db.exam_reels.insert_one(reel)
+    reel = await _maybe_generate_reel_quiz(reel)
     return reel
 
 
@@ -1961,6 +2229,49 @@ async def partner_import_youtube_reels(body: YouTubeReelImportIn, user: dict = D
     )
 
 
+@app.post("/api/reels/{reel_id}/regenerate-quiz")
+async def regenerate_reel_quiz(reel_id: str, body: dict, request: Request):
+    user = await _require_user(request)
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    is_admin = str(user.get("email", "")).lower() == "kkchy15121996@gmail.com" and user.get("is_verified") is True and user.get("email_verified") is True
+    if not is_admin and str(user.get("partner_id", "")) != str(reel.get("teacher_id", "")):
+        raise HTTPException(403, "only the owning partner or super admin can regenerate this quiz")
+    try:
+        return await _generate_reel_quiz(reel, body.get("question_count"), body.get("duration_minutes"))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Reel quiz regeneration failed")
+        raise HTTPException(502, "AI quiz generation failed; please try again") from exc
+
+
+@app.put("/api/partner/reels/{reel_id}/quiz")
+async def partner_verify_reel_quiz(reel_id: str, body: dict, user: dict = Depends(_require_partner)):
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel or str(reel.get("teacher_id", "")) != str(user.get("partner_id", "")):
+        raise HTTPException(404, "owned reel not found")
+    questions = _normalized_quiz_items(body.get("quiz_questions", []), 20)
+    if not 3 <= len(questions) <= 20:
+        raise HTTPException(422, "quiz must contain between 3 and 20 valid questions")
+    from models.content import Question
+    qdocs = []
+    for item in questions:
+        qdocs.append(Question(kind="ai", subject=str(reel.get("category") or "Mixed"), topic=item["chapter"], topic_tag=item["chapter"], question_text=item["question_en"], question_en=item["question_en"], question_hi=item["question_hi"], options=item["options_en"], options_en=item["options_en"], options_hi=item["options_hi"], answer_key=item["answer_key"], explanation=item["explanation_en"], heavy_explanation=item["explanation_en"], difficulty=item["difficulty"], created_by=user["id"]))
+    await db.questions.insert_many([q.model_dump() for q in qdocs])
+    test_id = str(reel.get("linked_cbt_test_id") or "")
+    from models.content import TestSeries
+    if test_id:
+        await db.tests.update_one({"id": test_id}, {"$set": {"question_ids": [q.id for q in qdocs], "duration_mins": max(1, min(30, int(body.get("duration_minutes", reel.get("quiz_duration_minutes", 5))))), "marks_per_q": float(body.get("marks_correct", 2)), "negative": float(body.get("marks_wrong", 0.5))}})
+    else:
+        test = TestSeries(title=f"{reel.get('title', 'Reel')} · Quick CBT Quiz", description="Teacher-verified bilingual reel quiz", subject=str(reel.get("category") or "Mixed"), subjects=[str(reel.get("category") or "Mixed")], kind="full", exam_category=str(reel.get("category") or "Reel Quiz"), difficulty="medium", duration_mins=max(1, min(30, int(body.get("duration_minutes", 5)))), marks_per_q=float(body.get("marks_correct", 2)), negative=float(body.get("marks_wrong", 0.5)), question_ids=[q.id for q in qdocs], source_url=str(reel.get("video_url", "")), content_provenance="original_practice", cbt_enabled=True, enforce_fullscreen=True)
+        await db.tests.insert_one(test.model_dump()); test_id = test.id
+    updates = {"quiz_questions": questions, "linked_cbt_test_id": test_id, "quiz_verification_status": "partner_verified", "quiz_duration_minutes": max(1, min(30, int(body.get("duration_minutes", reel.get("quiz_duration_minutes", 5))))), "quiz_question_count": len(questions), "quiz_verified_by": user.get("id"), "quiz_verified_at": datetime.now(timezone.utc)}
+    await db.exam_reels.update_one({"id": reel_id}, {"$set": updates})
+    return jsonable_encoder({**reel, **updates})
+
+
 @app.post("/api/admin/reels/import-youtube")
 async def admin_import_youtube_reels(body: YouTubeReelImportIn, admin: dict = Depends(_require_super_admin)):
     return await _youtube_import(
@@ -1974,6 +2285,81 @@ async def admin_import_youtube_reels(body: YouTubeReelImportIn, admin: dict = De
 async def partner_my_reels(user: dict = Depends(_require_partner)):
     reels = await db.exam_reels.find({"teacher_id": user.get("partner_id")}, {"_id":0}).sort("created_at",-1).to_list(100)
     return {"reels": reels}
+
+
+@app.get("/api/partner/analytics")
+async def partner_reel_analytics(period: str = "28d", user: dict = Depends(_require_partner)):
+    if period not in {"7d", "28d", "lifetime"}:
+        raise HTTPException(422, "period must be 7d, 28d or lifetime")
+    partner_id = str(user.get("partner_id", ""))
+    reels = await db.exam_reels.find({"teacher_id": partner_id}, {"_id": 0}).to_list(1000)
+    reel_map = {str(r.get("id")): r for r in reels}
+    ids = list(reel_map)
+    all_events = await db.reel_telemetry_events.find({"reel_id": {"$in": ids}} if ids else {"reel_id": "__none__"}, {"_id": 0}).to_list(100000)
+    now = datetime.now(timezone.utc)
+    days = 7 if period == "7d" else 28 if period == "28d" else 0
+    since = now - timedelta(days=days) if days else None
+    selected = [e for e in all_events if since is None or (isinstance(e.get("timestamp"), datetime) and e["timestamp"] >= since)]
+    settings = await db.site_settings.find_one({"key": "main"}) or {}
+    rpm = float(settings.get("platform_rpm_inr", 45) or 45)
+    share = float(settings.get("partner_revenue_share_pct", 60) or 0)
+    def revenue(views: int) -> float: return round(views * rpm * share / 100000, 2)
+    event_types = {"impression", "like", "save", "share", "quiz_started", "channel_click"}
+    by_reel: dict[str, list[dict]] = {rid: [] for rid in ids}
+    for event in selected:
+        by_reel.setdefault(event.get("reel_id", ""), []).append(event)
+    views = sum(1 for e in selected if e.get("event_type") == "impression")
+    engagements = sum(1 for e in selected if e.get("event_type") in event_types - {"impression"})
+    watch_sessions: dict[tuple[str, str], dict] = {}
+    for event in selected:
+        if event.get("event_type") in {"watch_3s", "watch_complete"}:
+            key = (event.get("reel_id", ""), event.get("session_id", ""))
+            slot = watch_sessions.setdefault(key, {"duration": 0.0, "video_duration": 0.0, "progress": 0.0})
+            slot["duration"] = max(slot["duration"], float(event.get("watch_duration_sec", 0) or 0))
+            slot["video_duration"] = max(slot["video_duration"], float(event.get("video_duration_sec", 0) or 0))
+            slot["progress"] = max(slot["progress"], float(event.get("progress_pct", 0) or 0))
+    watch_seconds = sum(s["duration"] for s in watch_sessions.values())
+    avd = watch_seconds / max(1, len(watch_sessions))
+    duration_denominator = sum(s["video_duration"] for s in watch_sessions.values())
+    retention = min(100.0, 100 * watch_seconds / duration_denominator) if duration_denominator else 0.0
+    hourly = []
+    for offset in range(47, -1, -1):
+        hour = (now - timedelta(hours=offset)).replace(minute=0, second=0, microsecond=0)
+        end = hour + timedelta(hours=1)
+        hourly.append({"label": hour.strftime("%H:00"), "timestamp": hour.isoformat(), "views": sum(1 for e in all_events if e.get("event_type") == "impression" and isinstance(e.get("timestamp"), datetime) and hour <= e["timestamp"] < end)})
+    trajectory = []
+    for offset in range(89, -1, -1):
+        day = (now - timedelta(days=offset)).date()
+        rows = [e for e in all_events if isinstance(e.get("timestamp"), datetime) and e["timestamp"].date() == day]
+        dv = sum(1 for e in rows if e.get("event_type") == "impression")
+        trajectory.append({"date": day.isoformat(), "views": dv, "watch_hours": round(sum(float(e.get("watch_duration_sec", 0) or 0) for e in rows if e.get("event_type") in {"watch_3s", "watch_complete"}) / 3600, 2), "revenue": revenue(dv)})
+    geo_states: dict[str, int] = {}; geo_cities: dict[str, int] = {}; devices: dict[str, int] = {}; retention_bins = [0] * 10
+    for event in selected:
+        if event.get("event_type") == "impression":
+            state = event.get("state", "Unknown"); city = event.get("city", "Unknown"); device = event.get("device_type", "Unknown")
+            geo_states[state] = geo_states.get(state, 0) + 1; geo_cities[city] = geo_cities.get(city, 0) + 1; devices[device] = devices.get(device, 0) + 1
+        if event.get("event_type") == "watch_3s":
+            idx = min(9, max(0, int(float(event.get("progress_pct", 0) or 0) // 10)))
+            retention_bins[idx] += 1
+    performance = []
+    for rid, reel in reel_map.items():
+        rows = by_reel.get(rid, []); v = sum(1 for e in rows if e.get("event_type") == "impression")
+        ws = [s for (r, _), s in watch_sessions.items() if r == rid]
+        perf_watch = sum(s["duration"] for s in ws); denom = sum(s["video_duration"] for s in ws)
+        performance.append({"reel_id": rid, "title": reel.get("title", "Reel"), "views": v,
+            "avg_watch_pct": round(100 * perf_watch / denom, 1) if denom else 0,
+            "saves": sum(1 for e in rows if e.get("event_type") == "save" and e.get("saved") is not False),
+            "quiz_conversions": sum(1 for e in rows if e.get("event_type") == "quiz_started"),
+            "channel_clicks": sum(1 for e in rows if e.get("event_type") == "channel_click"), "revenue_inr": revenue(v)})
+    return jsonable_encoder({"period": period, "rpm_inr": rpm, "partner_share_pct": share,
+        "kpis": {"views": views, "views_delta_pct": 0, "watch_hours": round(watch_seconds / 3600, 2), "avd_seconds": round(avd, 1), "retention_pct": round(retention, 1),
+                 "saves": sum(1 for e in selected if e.get("event_type") == "save" and e.get("saved") is not False), "likes": sum(1 for e in selected if e.get("event_type") == "like"),
+                 "shares": sum(1 for e in selected if e.get("event_type") == "share"), "engagement_rate_pct": round(100 * engagements / max(1, views), 1),
+                 "estimated_revenue_inr": revenue(views)},
+        "pulse_48h": hourly, "trajectory": trajectory, "retention_curve": [{"progress_pct": i * 10, "viewers": retention_bins[i]} for i in range(10)],
+        "top_states": [{"name": k, "views": v} for k, v in sorted(geo_states.items(), key=lambda x: -x[1])[:10]],
+        "top_cities": [{"name": k, "views": v} for k, v in sorted(geo_cities.items(), key=lambda x: -x[1])[:10]],
+        "device_split": [{"name": k, "views": v} for k, v in sorted(devices.items(), key=lambda x: -x[1])], "reels": sorted(performance, key=lambda x: -x["views"])})
 
 
 @app.post("/api/admin/partners")
@@ -2004,6 +2390,30 @@ async def admin_reel_update(reel_id: str, body: dict, admin: dict = Depends(_req
     return await db.exam_reels.find_one({"id": reel_id}, {"_id":0}) or {}
 
 
+@app.put("/api/admin/reels/{reel_id}/quiz")
+async def admin_verify_reel_quiz(reel_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    reel = await db.exam_reels.find_one({"id": reel_id})
+    if not reel:
+        raise HTTPException(404, "reel not found")
+    questions = _normalized_quiz_items(body.get("quiz_questions", []), 20)
+    if not 3 <= len(questions) <= 20:
+        raise HTTPException(422, "quiz must contain between 3 and 20 valid questions")
+    from models.content import Question
+    qdocs = [Question(kind="ai", subject=str(reel.get("category") or "Mixed"), topic=item["chapter"], topic_tag=item["chapter"], question_text=item["question_en"], question_en=item["question_en"], question_hi=item["question_hi"], options=item["options_en"], options_en=item["options_en"], options_hi=item["options_hi"], answer_key=item["answer_key"], explanation=item["explanation_en"], heavy_explanation=item["explanation_en"], difficulty=item["difficulty"], created_by=admin["id"]) for item in questions]
+    await db.questions.insert_many([q.model_dump() for q in qdocs])
+    duration = max(1, min(30, int(body.get("duration_minutes", reel.get("quiz_duration_minutes", 5)))))
+    test_id = str(reel.get("linked_cbt_test_id") or "")
+    if test_id:
+        await db.tests.update_one({"id": test_id}, {"$set": {"question_ids": [q.id for q in qdocs], "duration_mins": duration, "marks_per_q": float(body.get("marks_correct", 2)), "negative": float(body.get("marks_wrong", 0.5))}})
+    else:
+        from models.content import TestSeries
+        test = TestSeries(title=f"{reel.get('title', 'Reel')} · Quick CBT Quiz", description="Admin-verified bilingual reel quiz", subject=str(reel.get("category") or "Mixed"), subjects=[str(reel.get("category") or "Mixed")], kind="full", exam_category=str(reel.get("category") or "Reel Quiz"), difficulty="medium", duration_mins=duration, marks_per_q=float(body.get("marks_correct", 2)), negative=float(body.get("marks_wrong", 0.5)), question_ids=[q.id for q in qdocs], source_url=str(reel.get("video_url", "")), content_provenance="original_practice", cbt_enabled=True, enforce_fullscreen=True)
+        await db.tests.insert_one(test.model_dump()); test_id = test.id
+    updates = {"quiz_questions": questions, "linked_cbt_test_id": test_id, "quiz_verification_status": "admin_verified", "quiz_duration_minutes": duration, "quiz_question_count": len(questions), "quiz_verified_by": admin.get("id"), "quiz_verified_at": datetime.now(timezone.utc)}
+    await db.exam_reels.update_one({"id": reel_id}, {"$set": updates})
+    return jsonable_encoder({**reel, **updates})
+
+
 @app.delete("/api/admin/reels/{reel_id}")
 async def admin_reel_delete(reel_id: str, admin: dict = Depends(_require_super_admin)):
     await db.exam_reels.delete_one({"id": reel_id})
@@ -2014,12 +2424,20 @@ async def admin_reel_delete(reel_id: str, admin: dict = Depends(_require_super_a
 async def admin_reel_create(body: ReelIn, admin: dict = Depends(_require_super_admin)):
     reel = {**body.model_dump(), "id": str(uuid.uuid4()), "likes_count":0, "liked_by":[],"comments":[],"shares_count":0,"status":"approved","featured":False,"created_at":datetime.now(timezone.utc)}
     await db.exam_reels.insert_one(reel)
+    reel = await _maybe_generate_reel_quiz(reel)
     return reel
 
 
 @app.get("/api/admin/reels")
 async def admin_reels(admin: dict = Depends(_require_super_admin)):
-    return await db.exam_reels.find({}, {"_id":0}).sort("created_at",-1).to_list(200)
+    reels = await db.exam_reels.find({}, {"_id":0}).sort("created_at",-1).to_list(200)
+    for reel in reels:
+        test_id = str(reel.get("linked_cbt_test_id", ""))
+        attempts = await db.test_attempts.find({"test_id": test_id}, {"score": 1, "percentage": 1}).to_list(10000) if test_id else []
+        scores = [float(item.get("percentage", item.get("score", 0)) or 0) for item in attempts]
+        reel["quiz_attempts"] = len(attempts)
+        reel["quiz_avg_score"] = round(sum(scores) / len(scores), 1) if scores else 0
+    return reels
 
 
 @app.post("/api/revision/mistakes")

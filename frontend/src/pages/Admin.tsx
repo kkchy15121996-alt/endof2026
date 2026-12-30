@@ -22,6 +22,7 @@ import { ChangePasswordForm } from "@/components/ChangePasswordDialog";
 import { PaymentSettingsPanel } from "@/components/admin/PaymentSettings";
 import { ShippingSettingsPanel } from "@/components/admin/ShippingSettings";
 import YoutubeReelImporter from "@/components/YoutubeReelImporter";
+import AdminReelsAnalytics from "@/components/AdminReelsAnalytics";
 import { OrdersAdmin } from "@/components/admin/OrdersAdmin";
 import { BusinessAnalytics, Customer360, GstInvoiceStudio, StaffRolesManager } from "@/components/admin/EnterpriseAdmin";
 import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
@@ -1530,7 +1531,7 @@ export default function Admin() {
         <TabsContent value="ca" className="mt-6"><CrudSection collection="current_affairs" title="Current Affairs" fields={CA_FIELDS} rowActions={(r) => <><LiveUpdatesButton id={r.id} /><CoverButton id={r.id} hasImage={(r.media as { kind: string }[]).some((m) => m.kind === "image")} /></>} display={(r) => ({ primary: String(r.title), secondary: `${r.date} · ${r.section ?? ""} · ${r.priority} · ${(r.media as unknown[]).length} media` })} /></TabsContent>
         <TabsContent value="questions" className="mt-6"><CrudSection collection="questions" title="Questions" fields={Q_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.id} · ${r.kind} · ${r.subject} · ${r.year ?? ""} · ans ${r.answer_key}` })} /></TabsContent>
         <TabsContent value="tests" className="mt-6"><div className="space-y-6"><ExamCatalogManager /><TestEngineStudio /><ExamEngineRulesEditor /><TestCutoffEditor /><CrudSection collection="tests" title="Test Series & Questions" fields={TEST_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${(r.question_ids as string[]).length} Qs · ${r.duration_mins} min · ${r.exam_category ?? "UPSC CSE"} · ${r.kind}` })} /></div></TabsContent>
-        <TabsContent value="reels" className="mt-6"><ReelsPartnerAdmin /><YoutubeReelImporter endpoint="/admin/reels/import-youtube" adminMode onImported={()=>window.location.reload()} /></TabsContent>
+        <TabsContent value="reels" className="mt-6"><ReelsPartnerAdmin /><AdminReelsAnalytics /><YoutubeReelImporter endpoint="/admin/reels/import-youtube" adminMode onImported={()=>window.location.reload()} /></TabsContent>
         <TabsContent value="official-alerts" className="mt-6"><OfficialAlertsAdmin /></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}

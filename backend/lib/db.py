@@ -98,6 +98,12 @@ INDEXES: dict[str, list[IndexModel]] = {
     "notif_history": [IndexModel([("post_id", ASCENDING), ("at", DESCENDING)], name="post_at")],
     "site_settings": [IndexModel([("key", ASCENDING)], name="key", unique=True)],
     "site_config": [IndexModel([("key", ASCENDING)], name="key", unique=True)],
+    "reel_telemetry_events": [
+        IndexModel([("reel_id", ASCENDING), ("timestamp", DESCENDING)], name="reel_recent"),
+        IndexModel([("partner_id", ASCENDING), ("timestamp", DESCENDING)], name="partner_recent"),
+        IndexModel([("user_id", ASCENDING), ("timestamp", DESCENDING)], name="user_recent"),
+    ],
+    "user_activity_profiles": [IndexModel([("user_id", ASCENDING)], name="user_profile", unique=True)],
 }
 
 

@@ -12,7 +12,7 @@ interface Reel {
   source_name: string; source_url: string; teacher_name: string; teacher_brand: string; teacher_logo_url: string;
   teacher_channel_url: string; audio_url?: string; audio_title?: string; custom_cta_label?: string;
   custom_cta_url?: string; likes_count: number; comments: { user_name: string; text: string; teacher_reply?: string; teacher_reply_badge?: string }[];
-  shares_count: number; status: string;
+  shares_count: number; status: string; quiz_questions?: unknown[]; quiz_verification_status?: string; linked_cbt_test_id?: string;
 }
 
 const categories = ["All", "Current Affairs", "Exam Alerts", "Quick Tricks", "Polity"];
@@ -50,6 +50,11 @@ export default function Reels() {
   const [expandedHeadline, setExpandedHeadline] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const iframeRefs = useRef<(HTMLIFrameElement | null)[]>([]);
+  const sessionIds = useRef<Record<string, string>>({});
+  const track = (reel: Reel, event_type: string, extra: Record<string, unknown> = {}) => {
+    const session_id = sessionIds.current[reel.id] ??= (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    void apiPost(`/reels/${reel.id}/track`, { event_type, session_id, ...extra }).catch(() => undefined);
+  };
   const [followed, setFollowed] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("kapaglobal-followed-teachers") || "[]"); } catch { return []; }
   });
@@ -65,6 +70,12 @@ export default function Reels() {
   }, [category]);
 
   const current = reels[active];
+  useEffect(() => {
+    if (!current) return;
+    track(current, "impression");
+    const timer = window.setTimeout(() => track(current, "watch_3s", { watch_duration_sec: 3 }), 3000);
+    return () => window.clearTimeout(timer);
+  }, [current?.id]);
   const goTo = (index: number) => {
     const node = scrollRef.current;
     if (!node || reels.length === 0) return;
@@ -93,6 +104,7 @@ export default function Reels() {
     if (me) await apiPut("/user/followed-teachers", { followed_teachers: next }).catch(() => undefined);
   };
   const like = async (reel: Reel, index: number) => {
+    track(reel, "like");
     if (!me) { toast.message("Sign in to like reels"); return; }
     const wasLiked = likedIds.includes(reel.id);
     setLikedIds((ids) => wasLiked ? ids.filter((id) => id !== reel.id) : [...ids, reel.id]);
@@ -100,6 +112,7 @@ export default function Reels() {
     await apiPost(`/reels/${reel.id}/like`, {}).catch(() => toast.error("Could not update like"));
   };
   const share = async (reel: Reel) => {
+    track(reel, "share");
     const url = `${location.origin}/reels#${reel.id}`;
     await apiPost(`/reels/${reel.id}/share`, {}).catch(() => undefined);
     try {
@@ -114,6 +127,7 @@ export default function Reels() {
   const sendComment = async () => {
     if (!comment.trim() || !current) return;
     try {
+      track(current, "comment");
       await apiPost(`/reels/${current.id}/comment`, { text: comment.trim() });
       setReels((items) => items.map((item) => item.id === current.id ? { ...item, comments: [...item.comments, { user_name: me?.name || "Student", text: comment.trim() }] } : item));
       setComment("");
@@ -121,11 +135,13 @@ export default function Reels() {
     } catch { toast.error("Could not send your question"); }
   };
   const quiz = async (reel: Reel) => {
+    track(reel, "quiz_started");
     try { const result = await apiPost<{ test_id: string }>(`/reels/${reel.id}/quiz`, {}); navigate(`/test-series/${result.test_id}`); }
     catch { navigate("/test-series"); }
   };
   const save = async (reel: Reel) => {
     const wasSaved = savedIds.includes(reel.id);
+    track(reel, "save", { saved: !wasSaved });
     setSavedIds((ids) => wasSaved ? ids.filter((id) => id !== reel.id) : [...ids, reel.id]);
     if (!wasSaved) await apiPost("/revision/mistakes", { question_ids: [reel.id] }).catch(() => undefined);
     toast.success(wasSaved ? "Removed from saved reels" : "Saved for revision");
@@ -150,7 +166,7 @@ export default function Reels() {
               {reel.media_type === "youtube_short" && id ? (isActive
                 ? <iframe ref={(element) => { iframeRefs.current[index] = element; }} onLoad={(event) => event.currentTarget.contentWindow?.postMessage(JSON.stringify({ event: "command", func: muted ? "mute" : "unMute", args: [] }), "https://www.youtube.com")} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=1&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0" />
                 : <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />)
-                : reel.media_type === "mp4_url" ? <video src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} className="absolute inset-0 h-full w-full object-cover" />
+                : reel.media_type === "mp4_url" ? <video src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} onEnded={(event) => track(reel, "watch_complete", { watch_duration_sec: event.currentTarget.duration, video_duration_sec: event.currentTarget.duration, progress_pct: 100 })} className="absolute inset-0 h-full w-full object-cover" />
                 : <img src={reel.thumbnail_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-black/80" />
 
@@ -164,7 +180,7 @@ export default function Reels() {
                 </motion.button>
                 <button onClick={() => setCommentOpen(true)} aria-label="Ask teacher" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><MessageCircle className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.comments.length}</span></button>
                 <button onClick={() => void share(reel)} aria-label="Share reel" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Send className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.shares_count}</span></button>
-                <button onClick={() => void quiz(reel)} aria-label="Start five question quiz" className="flex flex-col items-center gap-1 drop-shadow-lg"><span className="grid size-9 place-items-center rounded-full border border-white/70 bg-black/25"><BrainCircuit className="h-5 w-5 drop-shadow"/></span><span className="text-[10px] font-bold">5-Q Quiz</span></button>
+                <button onClick={() => void quiz(reel)} aria-label="Start reel quiz" className="flex flex-col items-center gap-1 drop-shadow-lg"><span className="grid size-9 place-items-center rounded-full border border-white/70 bg-black/25"><BrainCircuit className="h-5 w-5 drop-shadow"/></span><span className="text-[10px] font-bold">{reel.quiz_questions?.length ?? 5}-Q Quiz</span><span className="rounded-full bg-black/50 px-1.5 py-0.5 text-[8px] font-bold">{reel.quiz_verification_status === "partner_verified" || reel.quiz_verification_status === "admin_verified" ? "Teacher Verified ✓" : "AI Practice Quiz"}</span></button>
                 <button onClick={() => void save(reel)} aria-label={saved ? "Unsave reel" : "Save reel"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Bookmark className={`h-7 w-7 drop-shadow ${saved ? "fill-white" : ""}`} strokeWidth={2.3}/><span className="text-[10px] font-semibold">Save</span></button>
                 <button onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute video" : "Mute video"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg">{muted ? <VolumeX className="h-7 w-7 drop-shadow" strokeWidth={2.3}/> : <Volume2 className="h-7 w-7 drop-shadow" strokeWidth={2.3}/>}<span className="text-[10px] font-semibold">{muted ? "Unmute" : "Mute"}</span></button>
               </div>
@@ -174,11 +190,11 @@ export default function Reels() {
                   <div className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-white/15 text-xs font-bold ring-1 ring-white/60">{reel.teacher_logo_url ? <img src={reel.teacher_logo_url} alt="" className="h-full w-full object-cover"/> : (reel.teacher_name || "T").slice(0, 1)}</div>
                   <span className="min-w-0 truncate text-sm font-semibold text-white">{reel.teacher_name}</span>
                   <button onClick={() => void follow(reel)} className="shrink-0 rounded-full border border-white/75 px-3 py-1 text-[11px] font-semibold">{followed.includes(reel.teacher_name) ? "Following" : "Follow"}</button>
-                  <a href={reel.teacher_channel_url} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-white/80">Channel ↗</a>
+                  <a href={reel.teacher_channel_url} onClick={() => track(reel, "channel_click")} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-white/80">Channel ↗</a>
                 </div>
                 <button onClick={() => setExpandedHeadline((idValue) => idValue === reel.id ? null : reel.id)} className={`${expandedHeadline === reel.id ? "" : "line-clamp-2"} text-left text-sm leading-snug text-white/95`}>{reel.title}{expandedHeadline === reel.id && reel.summary ? ` — ${reel.summary}` : ""}</button>
                 <div className="flex min-w-0 items-center gap-2">
-                  <a href={reel.source_url || reel.video_url} target="_blank" rel="noreferrer" className="inline-flex max-w-[62%] shrink-0 items-center gap-1 truncate rounded-full border border-white/15 bg-black/35 px-2.5 py-1.5 text-[10px] text-white/95 backdrop-blur-md">Source: {reel.source_name || reel.teacher_name} ↗</a>
+                  <a href={reel.source_url || reel.video_url} onClick={() => track(reel, "source_click")} target="_blank" rel="noreferrer" className="inline-flex max-w-[62%] shrink-0 items-center gap-1 truncate rounded-full border border-white/15 bg-black/35 px-2.5 py-1.5 text-[10px] text-white/95 backdrop-blur-md">Source: {reel.source_name || reel.teacher_name} ↗</a>
                   <div className="min-w-0 flex-1 overflow-hidden rounded-full border border-white/10 bg-black/35 px-2.5 py-1.5 backdrop-blur-md"><motion.div animate={{ x: ["0%", "-22%", "0%"] }} transition={{ duration: 8, ease: "linear", repeat: Infinity }} className="flex w-max items-center gap-1 text-[10px] text-white/85"><Music2 className="size-3 shrink-0"/><span>{reel.audio_title || reel.teacher_brand || "Original audio"}</span></motion.div></div>
                 </div>
               </div>
