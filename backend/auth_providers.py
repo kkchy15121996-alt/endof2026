@@ -14,6 +14,10 @@ OTP_TTL_MINUTES = 5
 
 async def get_auth_config(db):
     stored = await db.auth_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+    site_settings = getattr(db, "site_settings", None)
+    site_doc = await site_settings.find_one({"key": "main"}, {"_id": 0, "auth_integrations": 1}) if site_settings else None
+    integrations = (site_doc or {}).get("auth_integrations")
+    integrations = integrations if isinstance(integrations, dict) else None
     smtp_env = {
         "host": os.getenv("SMTP_HOST", "").strip(),
         "port": os.getenv("SMTP_PORT", "587").strip(),
@@ -23,7 +27,18 @@ async def get_auth_config(db):
         "from_name": os.getenv("FROM_NAME", "KapaGlobal").strip(),
     }
     smtp_env = {key: value for key, value in smtp_env.items() if value}
-    smtp = {**(stored.get("smtp") or {}), **smtp_env}
+    smtp_site = {}
+    if integrations:
+        smtp_site = {
+            "host": integrations.get("smtp_host", ""),
+            "port": integrations.get("smtp_port", 587),
+            "user": integrations.get("smtp_user", ""),
+            "pass": integrations.get("smtp_pass", ""),
+            "from_email": integrations.get("smtp_from_email", ""),
+            "from_name": integrations.get("smtp_from_name", ""),
+        }
+        smtp_site = {key: value for key, value in smtp_site.items() if value}
+    smtp = {**(stored.get("smtp") or {}), **smtp_site, **smtp_env}
     smtp_ready = bool(os.getenv("BREVO_API_KEY")) or all(
         smtp.get(key) for key in ("user", "pass")
     )
@@ -45,18 +60,72 @@ async def get_auth_config(db):
     }
     defaults.update(stored)
     defaults["smtp"] = smtp
+    if integrations:
+        provider = str(integrations.get("otp_provider") or "Demo/Test OTP")
+        google_client_id = str(integrations.get("google_client_id") or "")
+        sms_provider = {
+            "MSG91": "msg91",
+            "Fast2SMS": "fast2sms",
+            "Twilio": "twilio",
+            "Meta WhatsApp Cloud": "meta",
+            "Demo/Test OTP": "demo",
+        }.get(provider, "")
+        whatsapp_provider = (
+            "twilio whatsapp"
+            if integrations.get("whatsapp_provider") == "Twilio"
+            else "meta"
+        )
+        defaults.update({
+            "google_enabled": bool(integrations.get("google_login_enabled", False)) and bool(google_client_id),
+            "google_client_id": google_client_id,
+            "google_client_secret": str(integrations.get("google_client_secret") or ""),
+            "email_otp": bool(integrations.get("email_otp_enabled", True)),
+            "sms_otp": bool(integrations.get("sms_otp_enabled", False)),
+            "whatsapp_otp": bool(integrations.get("whatsapp_otp_enabled", False)),
+            "email_provider": str(integrations.get("email_provider") or "SMTP / Gmail App Password"),
+            "resend_api_key": str(integrations.get("resend_api_key") or ""),
+            "sms": {
+                "provider": sms_provider,
+                "api_key": str(integrations.get("sms_api_key") or ""),
+                "sender": str(
+                    (integrations.get("dlt_template_id") or "")
+                    if provider == "MSG91"
+                    else (integrations.get("sms_sender_id") or "")
+                ),
+                "account_sid": str(integrations.get("twilio_account_sid") or ""),
+            },
+            "whatsapp": {
+                "provider": whatsapp_provider,
+                "token": str(integrations.get("whatsapp_api_key") or ""),
+                "phone_number_id": str(integrations.get("whatsapp_phone_number_id") or ""),
+                "template": str(integrations.get("whatsapp_template_id") or ""),
+                "sender": str(integrations.get("whatsapp_sender_id") or ""),
+                "account_sid": str(integrations.get("twilio_account_sid") or ""),
+            },
+        })
     if (
         os.getenv("APP_ENV", "").lower() == "production"
         or os.getenv("BREVO_API_KEY", "").strip()
     ):
         defaults["mode"] = "live"
     else:
-        defaults["mode"] = stored.get("mode") or ("live" if smtp_ready else "testing")
+        requested_mode = integrations.get("mode") if integrations else None
+        if requested_mode in {"test", "live"}:
+            defaults["mode"] = "testing" if requested_mode == "test" else "live"
+        else:
+            defaults["mode"] = stored.get("mode") or ("live" if smtp_ready else "testing")
     return defaults
 
 
 async def save_auth_config(db, body: dict):
     await db.auth_settings.update_one({"key": "main"}, {"$set": {**body, "key": "main"}}, upsert=True)
+
+
+async def _provider_post(client, provider: str, url: str, **kwargs):
+    try:
+        return await client.post(url, **kwargs)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"{provider} delivery request failed") from exc
 
 
 def otp_digest(target: str, channel: str, otp: str, salt: str) -> str:
@@ -112,6 +181,32 @@ async def send_otp(db, channel: str, target: str, config: dict):
             f"<div><p>Your verification OTP is <strong>{otp}</strong>.</p>"
             f"<p>Expires in {OTP_TTL_MINUTES} minutes.</p></div>"
         )
+        if str(config.get("email_provider", "")).lower() == "resend api":
+            api_key = str(config.get("resend_api_key") or "").strip()
+            sender_email = str(smtp.get("from_email") or os.getenv("EMAIL_FROM") or "").strip()
+            if not api_key or not sender_email:
+                raise HTTPException(503, "Resend API key and sender email are required")
+            sender_name = "".join(
+                char for char in str(smtp.get("from_name") or "KapaGlobal")
+                if char not in "<>\r\n"
+            )[:60] or "KapaGlobal"
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await _provider_post(
+                    client,
+                    "Resend",
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "from": f"{sender_name} <{sender_email}>",
+                        "to": [target],
+                        "subject": "Your verification OTP",
+                        "text": text,
+                        "html": html,
+                    },
+                )
+            if response.is_error:
+                raise HTTPException(502, f"Resend email delivery failed: HTTP {response.status_code}")
+            return {"ok": True, "mode": "live", "expires_in": OTP_TTL_MINUTES * 60}
         await send_email(
             to=[target],
             subject="Your verification OTP",
@@ -119,12 +214,20 @@ async def send_otp(db, channel: str, target: str, config: dict):
             html=html,
             from_name=str(smtp.get("from_name", "KapaGlobal")),
             smtp_config=smtp,
+            force_smtp=str(config.get("email_provider", "")).lower() == "smtp / gmail app password",
         )
         return {"ok": True, "mode": "live", "expires_in": OTP_TTL_MINUTES * 60}
 
     if channel == "sms":
         sms = config.get("sms", {})
         provider = str(sms.get("provider", "")).lower()
+        if provider == "fast2sms":
+            api_key = str(sms.get("api_key") or "").strip()
+            if not api_key:
+                raise HTTPException(503, "Fast2SMS API key is missing")
+            from lib.sms import normalize_mobile, send_otp_sms
+            await send_otp_sms(normalize_mobile(target), otp, api_key)
+            return {"ok": True, "mode": "live", "expires_in": OTP_TTL_MINUTES * 60}
         async with httpx.AsyncClient(timeout=15) as client:
             if provider == "twilio":
                 account = sms.get("account_sid")
@@ -132,15 +235,19 @@ async def send_otp(db, channel: str, target: str, config: dict):
                 from_number = sms.get("sender")
                 if not account or not token or not from_number:
                     raise HTTPException(503, "Twilio SMS settings are incomplete")
-                response = await client.post(
+                response = await _provider_post(
+                    client,
+                    "Twilio",
                     f"https://api.twilio.com/2010-04-01/Accounts/{account}/Messages.json",
                     auth=(str(account), str(token)),
                     data={"From": str(from_number), "To": target, "Body": f"Your OTP is {otp}"},
                 )
             elif provider == "msg91":
-                if not sms.get("api_key"):
-                    raise HTTPException(503, "MSG91 API key is missing")
-                response = await client.post(
+                if not sms.get("api_key") or not sms.get("sender"):
+                    raise HTTPException(503, "MSG91 API key and flow template ID are required")
+                response = await _provider_post(
+                    client,
+                    "MSG91",
                     "https://api.msg91.com/api/v5/flow/",
                     headers={"authkey": str(sms["api_key"])},
                     json={"template_id": sms.get("sender", ""), "recipients": [{"mobiles": target, "otp": otp}]},
@@ -160,7 +267,9 @@ async def send_otp(db, channel: str, target: str, config: dict):
             template = whatsapp.get("template")
             if not token or not phone_id or not template:
                 raise HTTPException(503, "WhatsApp Cloud API settings are incomplete")
-            response = await client.post(
+            response = await _provider_post(
+                client,
+                "Meta WhatsApp",
                 f"https://graph.facebook.com/v22.0/{phone_id}/messages",
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                 json={
@@ -171,7 +280,20 @@ async def send_otp(db, channel: str, target: str, config: dict):
                 },
             )
         elif provider == "twilio whatsapp":
-            raise HTTPException(501, "Twilio WhatsApp live delivery requires account SID and sender configuration")
+            account = whatsapp.get("account_sid")
+            token = whatsapp.get("token")
+            sender = str(whatsapp.get("sender") or "")
+            if not account or not token or not sender:
+                raise HTTPException(503, "Twilio WhatsApp settings are incomplete")
+            source = sender if sender.startswith("whatsapp:") else f"whatsapp:{sender}"
+            destination = target if target.startswith("whatsapp:") else f"whatsapp:{target}"
+            response = await _provider_post(
+                client,
+                "Twilio WhatsApp",
+                f"https://api.twilio.com/2010-04-01/Accounts/{account}/Messages.json",
+                auth=(str(account), str(token)),
+                data={"From": source, "To": destination, "Body": f"Your OTP is {otp}"},
+            )
         else:
             raise HTTPException(501, f"Live WhatsApp provider '{provider or 'unset'}' is not supported")
     if response.is_error:

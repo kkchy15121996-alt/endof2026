@@ -262,6 +262,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     reel_quiz_config: dict | None = None
     section_guides: dict | None = None
     auth_stage: dict | None = None
+    auth_integrations: dict | None = None
 
 
 class TenantCreateIn(BaseModel):
@@ -522,6 +523,10 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
         "style": "minimal_gradient",
         "background_image_url": "",
         "default_tab": "login",
+        "login_title": "Welcome to {brand_name}",
+        "login_subtitle": "Your learning journey, all in one place",
+        "card_accent_color": "#0EA5E9",
+        "default_auth_tab": "phone",
         "show_side_motto_cards": True,
         "motto_badge": "INDIA'S EXAM COMMAND CENTER",
         "motto_headline": "Your next rank\nstarts here.",
@@ -533,15 +538,130 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
             {"title": "60-Sec Exam Reels + 5-Q Daily Quiz", "subtitle": "Quick revision loops that fit into every day."},
         ],
     },
+    "auth_integrations": {
+        "mode": "live",
+        "google_client_id": "",
+        "google_login_enabled": False,
+        "otp_provider": "Demo/Test OTP",
+        "whatsapp_provider": "Meta WhatsApp Cloud",
+        "sms_otp_enabled": False,
+        "whatsapp_otp_enabled": False,
+        "email_otp_enabled": True,
+        "email_provider": "SMTP / Gmail App Password",
+    },
 }
 
 
-def _public_site_settings_response(values: dict, download_count: int = 0) -> dict:
+def _public_auth_integrations(values: dict, auth_config: dict | None = None) -> dict:
+    source = values.get("auth_integrations")
+    source = source if isinstance(source, dict) else {}
+    config = auth_config or {}
+    mode = str(config.get("mode") or source.get("mode") or "live")
+    google_client_id = str(config.get("google_client_id") or source.get("google_client_id") or "")
+    return {
+        "mode": "test" if mode == "testing" else "live",
+        "google_client_id": google_client_id,
+        "google_login_enabled": bool(config.get("google_enabled", source.get("google_login_enabled", False))) and bool(google_client_id),
+        "otp_provider": str(source.get("otp_provider") or "Demo/Test OTP"),
+        "whatsapp_provider": str(source.get("whatsapp_provider") or "Meta WhatsApp Cloud"),
+        "sms_otp_enabled": bool(config.get("sms_otp", source.get("sms_otp_enabled", False))),
+        "whatsapp_otp_enabled": bool(config.get("whatsapp_otp", source.get("whatsapp_otp_enabled", False))),
+        "email_otp_enabled": bool(config.get("email_otp", source.get("email_otp_enabled", True))),
+        "email_provider": str(source.get("email_provider") or "SMTP / Gmail App Password"),
+    }
+
+
+def _legacy_auth_integration_values(config: dict) -> dict:
+    sms = config.get("sms") if isinstance(config.get("sms"), dict) else {}
+    whatsapp = config.get("whatsapp") if isinstance(config.get("whatsapp"), dict) else {}
+    smtp = config.get("smtp") if isinstance(config.get("smtp"), dict) else {}
+    sms_provider = str(sms.get("provider") or "").lower()
+    whatsapp_provider = str(whatsapp.get("provider") or "").lower()
+    provider_names = {
+        "msg91": "MSG91",
+        "fast2sms": "Fast2SMS",
+        "twilio": "Twilio",
+        "meta": "Meta WhatsApp Cloud",
+        "meta whatsapp cloud api": "Meta WhatsApp Cloud",
+        "twilio whatsapp": "Twilio",
+    }
+    if config.get("mode") == "testing":
+        otp_provider = "Demo/Test OTP"
+    else:
+        otp_provider = provider_names.get(sms_provider) or provider_names.get(whatsapp_provider) or "Demo/Test OTP"
+    google_client_id = str(config.get("google_client_id") or "")
+    is_sms_provider = sms_provider in {"msg91", "fast2sms", "twilio"}
+    is_whatsapp_provider = whatsapp_provider in {"meta", "meta whatsapp cloud api", "twilio whatsapp"}
+    return {
+        "mode": "test" if config.get("mode") == "testing" else "live",
+        "google_client_id": google_client_id,
+        "google_client_secret": str(config.get("google_client_secret") or ""),
+        "google_login_enabled": bool(config.get("google_enabled", False)) and bool(google_client_id),
+        "otp_provider": otp_provider,
+        "whatsapp_provider": "Twilio" if whatsapp_provider == "twilio whatsapp" else "Meta WhatsApp Cloud",
+        "whatsapp_api_key": str(whatsapp.get("token") or ""),
+        "whatsapp_template_id": str(whatsapp.get("template") or ""),
+        "whatsapp_phone_number_id": str(whatsapp.get("phone_number_id") or ""),
+        "whatsapp_sender_id": str(whatsapp.get("sender") or ""),
+        "whatsapp_otp_enabled": bool(config.get("whatsapp_otp", False)) and is_whatsapp_provider,
+        "sms_api_key": str(sms.get("api_key") or ""),
+        "sms_sender_id": "" if sms_provider == "msg91" else str(sms.get("sender") or ""),
+        "dlt_template_id": str(sms.get("sender") or "") if sms_provider == "msg91" else "",
+        "sms_otp_enabled": bool(config.get("sms_otp", False)) and is_sms_provider,
+        "twilio_account_sid": str(sms.get("account_sid") or whatsapp.get("account_sid") or ""),
+        "email_otp_enabled": bool(config.get("email_otp", True)),
+        "email_provider": str(config.get("email_provider") or "SMTP / Gmail App Password"),
+        "smtp_host": str(smtp.get("host") or ""),
+        "smtp_port": smtp.get("port", 587),
+        "smtp_user": str(smtp.get("user") or ""),
+        "smtp_pass": str(smtp.get("pass") or ""),
+        "smtp_from_email": str(smtp.get("from_email") or ""),
+        "smtp_from_name": str(smtp.get("from_name") or "KapaGlobal"),
+        "resend_api_key": str(config.get("resend_api_key") or ""),
+    }
+
+
+def _admin_auth_integrations(values: dict, auth_config: dict | None = None) -> dict:
+    source = values.get("auth_integrations")
+    source = source if isinstance(source, dict) else _legacy_auth_integration_values(auth_config or {})
+    editable_fields = {
+        "mode", "google_client_id", "google_login_enabled", "otp_provider", "whatsapp_provider",
+        "whatsapp_template_id", "whatsapp_phone_number_id", "whatsapp_sender_id",
+        "whatsapp_otp_enabled", "sms_sender_id", "dlt_template_id", "sms_otp_enabled",
+        "twilio_account_sid", "email_otp_enabled", "email_provider", "smtp_host",
+        "smtp_port", "smtp_user", "smtp_from_email", "smtp_from_name",
+    }
+    secret_fields = (
+        "google_client_secret",
+        "whatsapp_api_key",
+        "sms_api_key",
+        "smtp_pass",
+        "resend_api_key",
+    )
+    result = {
+        key: value
+        for key, value in source.items()
+        if key in editable_fields
+    }
+    result.update({f"{key}_configured": bool(source.get(key)) for key in secret_fields})
+    return {**PUBLIC_SITE_SETTINGS_DEFAULTS["auth_integrations"], **result}
+
+
+def _public_site_settings_response(
+    values: dict,
+    download_count: int = 0,
+    auth_config: dict | None = None,
+) -> dict:
     out = dict(PUBLIC_SITE_SETTINGS_DEFAULTS)
-    out.update({key: values[key] for key in PUBLIC_SITE_SETTINGS_DEFAULTS if key in values})
+    out.update({
+        key: values[key]
+        for key in PUBLIC_SITE_SETTINGS_DEFAULTS
+        if key in values and key != "auth_integrations"
+    })
     saved_auth_stage = values.get("auth_stage")
     if isinstance(saved_auth_stage, dict):
         out["auth_stage"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["auth_stage"], **saved_auth_stage}
+    out["auth_integrations"] = _public_auth_integrations(values, auth_config)
     out["apk_download_count"] = download_count
     return out
 
@@ -1559,14 +1679,32 @@ async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, re
 async def get_public_site_settings():
     from fastapi.responses import JSONResponse
     doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+    from auth_providers import get_auth_config
+    auth_config = await get_auth_config(db)
     return JSONResponse(
-        content=_public_site_settings_response(doc, await _apk_download_count()),
+        content=_public_site_settings_response(doc, await _apk_download_count(), auth_config),
         headers={"Cache-Control": "no-store"},
     )
 
 
 def _tenant_public(tenant: dict) -> dict:
     return {key: tenant.get(key) for key in ("tenant_id", "slug", "custom_domain", "brand_name", "logo_url", "primary_color", "secondary_color", "footer_text", "plan_tier", "approval_status", "domain_status", "service_status", "trial_ends_at")}
+
+
+@app.get("/api/admin/site-settings")
+async def get_admin_site_settings(admin: dict = Depends(_require_super_admin)):
+    from fastapi.responses import JSONResponse
+    doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+    from auth_providers import get_auth_config
+    auth_config = await get_auth_config(db)
+    response = _public_site_settings_response(doc, await _apk_download_count(), auth_config)
+    response["auth_integrations"] = _admin_auth_integrations(doc, auth_config)
+    response["auth_integrations"]["mode"] = "test" if auth_config.get("mode") == "testing" else "live"
+    response["auth_integrations"]["production_mode_locked"] = bool(
+        os.getenv("APP_ENV", "").lower() == "production"
+        or os.getenv("BREVO_API_KEY", "").strip()
+    )
+    return JSONResponse(content=response, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/tenant/resolve")
@@ -1721,6 +1859,18 @@ async def update_public_site_settings(
             if not isinstance(value, str) or len(value.strip()) > limit:
                 raise HTTPException(status_code=422, detail=f"auth_stage.{key} must be text no longer than {limit} characters")
             normalized_text[key] = value.strip()
+        login_title = stage.get("login_title")
+        login_subtitle = stage.get("login_subtitle")
+        accent_color = stage.get("card_accent_color")
+        default_auth_tab = stage.get("default_auth_tab")
+        if not isinstance(login_title, str) or len(login_title.strip()) > 80:
+            raise HTTPException(status_code=422, detail="auth_stage.login_title must be text no longer than 80 characters")
+        if not isinstance(login_subtitle, str) or len(login_subtitle.strip()) > 140:
+            raise HTTPException(status_code=422, detail="auth_stage.login_subtitle must be text no longer than 140 characters")
+        if not isinstance(accent_color, str) or len(accent_color) != 7 or accent_color[0] != "#" or any(char not in "0123456789abcdefABCDEF" for char in accent_color[1:]):
+            raise HTTPException(status_code=422, detail="auth_stage.card_accent_color must be a 6-digit hex color")
+        if not isinstance(default_auth_tab, str) or default_auth_tab not in {"phone", "email", "password"}:
+            raise HTTPException(status_code=422, detail="auth_stage.default_auth_tab must be phone, email, or password")
         highlights = stage.get("side_highlights")
         if not isinstance(highlights, list) or len(highlights) != 4:
             raise HTTPException(status_code=422, detail="auth_stage.side_highlights must contain exactly four highlights")
@@ -1739,13 +1889,116 @@ async def update_public_site_settings(
             "style": style,
             "background_image_url": image_url,
             "default_tab": default_tab,
+            "login_title": login_title.strip(),
+            "login_subtitle": login_subtitle.strip(),
+            "card_accent_color": accent_color.upper(),
+            "default_auth_tab": default_auth_tab,
             "show_side_motto_cards": show_side_motto_cards,
             **normalized_text,
             "side_highlights": normalized_highlights,
         }
+    if "auth_integrations" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for auth integrations")
+        integration_updates = updates["auth_integrations"]
+        if not isinstance(integration_updates, dict):
+            raise HTTPException(status_code=422, detail="auth_integrations must be an object")
+        allowed_fields = {
+            "mode", "google_client_id", "google_client_secret", "google_login_enabled",
+            "whatsapp_provider",
+            "otp_provider", "whatsapp_api_key", "whatsapp_template_id",
+            "whatsapp_phone_number_id", "whatsapp_sender_id", "whatsapp_otp_enabled",
+            "sms_api_key", "sms_sender_id", "dlt_template_id", "sms_otp_enabled",
+            "twilio_account_sid", "email_otp_enabled", "email_provider", "smtp_host",
+            "smtp_port", "smtp_user", "smtp_pass", "smtp_from_email", "smtp_from_name",
+            "resend_api_key",
+        }
+        unknown_fields = set(integration_updates) - allowed_fields
+        if unknown_fields:
+            raise HTTPException(status_code=422, detail=f"unsupported auth_integrations fields: {', '.join(sorted(unknown_fields))}")
+        current_settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "auth_integrations": 1}) or {}
+        saved_integrations = current_settings.get("auth_integrations")
+        if not isinstance(saved_integrations, dict):
+            legacy_auth_settings = await db.auth_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+            saved_integrations = _legacy_auth_integration_values(legacy_auth_settings)
+        integration = {
+            **PUBLIC_SITE_SETTINGS_DEFAULTS["auth_integrations"],
+            **{key: saved_integrations[key] for key in allowed_fields if key in saved_integrations},
+        }
+        integration.update(integration_updates)
+
+        if not isinstance(integration.get("mode"), str) or integration["mode"] not in {"test", "live"}:
+            raise HTTPException(status_code=422, detail="auth_integrations.mode must be test or live")
+        if not isinstance(integration.get("otp_provider"), str) or integration["otp_provider"] not in {"MSG91", "Fast2SMS", "Twilio", "Meta WhatsApp Cloud", "Demo/Test OTP"}:
+            raise HTTPException(status_code=422, detail="auth_integrations.otp_provider is not supported")
+        if not isinstance(integration.get("whatsapp_provider"), str) or integration["whatsapp_provider"] not in {"Meta WhatsApp Cloud", "Twilio"}:
+            raise HTTPException(status_code=422, detail="auth_integrations.whatsapp_provider is not supported")
+        if not isinstance(integration.get("email_provider"), str) or integration["email_provider"] not in {"SMTP / Gmail App Password", "Resend API"}:
+            raise HTTPException(status_code=422, detail="auth_integrations.email_provider is not supported")
+
+        boolean_fields = {"google_login_enabled", "sms_otp_enabled", "whatsapp_otp_enabled", "email_otp_enabled"}
+        for key in boolean_fields:
+            if not isinstance(integration.get(key), bool):
+                raise HTTPException(status_code=422, detail=f"auth_integrations.{key} must be a boolean")
+        production_mode_locked = bool(
+            os.getenv("APP_ENV", "").lower() == "production"
+            or os.getenv("BREVO_API_KEY", "").strip()
+        )
+        if integration["mode"] == "test" and production_mode_locked:
+            raise HTTPException(status_code=422, detail="Test / Sandbox mode is unavailable on this deployment")
+        if integration["otp_provider"] == "Meta WhatsApp Cloud" and integration["sms_otp_enabled"]:
+            raise HTTPException(status_code=422, detail="Meta WhatsApp Cloud cannot deliver SMS OTP")
+        if integration["otp_provider"] == "Demo/Test OTP" and integration["mode"] == "live" and (
+            integration["sms_otp_enabled"] or integration["whatsapp_otp_enabled"]
+        ):
+            raise HTTPException(status_code=422, detail="Demo/Test OTP requires Test / Sandbox mode")
+
+        secret_fields = {"google_client_secret", "whatsapp_api_key", "sms_api_key", "smtp_pass", "resend_api_key"}
+        text_limits = {
+            "google_client_id": 512, "whatsapp_template_id": 256,
+            "whatsapp_phone_number_id": 128, "whatsapp_sender_id": 128,
+            "sms_sender_id": 128, "dlt_template_id": 256,
+            "twilio_account_sid": 128, "smtp_host": 255, "smtp_user": 255,
+            "smtp_from_email": 255, "smtp_from_name": 120,
+        }
+        normalized_integrations = {
+            key: integration.get(key, "")
+            for key in allowed_fields - secret_fields - boolean_fields - {"mode", "otp_provider", "email_provider", "smtp_port"}
+        }
+        for key, limit in text_limits.items():
+            value = integration.get(key, "")
+            if not isinstance(value, str) or len(value.strip()) > limit:
+                raise HTTPException(status_code=422, detail=f"auth_integrations.{key} must be text no longer than {limit} characters")
+            normalized_integrations[key] = value.strip()
+        if integration["google_login_enabled"] and not normalized_integrations["google_client_id"].lower().endswith(".apps.googleusercontent.com"):
+            raise HTTPException(status_code=422, detail="A valid Google OAuth Client ID is required when Google login is enabled")
+        for key in secret_fields:
+            value = integration_updates.get(key)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                normalized_integrations[key] = str(saved_integrations.get(key, ""))
+            elif not isinstance(value, str) or len(value) > 4096:
+                raise HTTPException(status_code=422, detail=f"auth_integrations.{key} must be text no longer than 4096 characters")
+            else:
+                normalized_integrations[key] = value.strip()
+        normalized_integrations.update({key: integration[key] for key in boolean_fields})
+        normalized_integrations.update({
+            "mode": integration["mode"],
+            "otp_provider": integration["otp_provider"],
+            "email_provider": integration["email_provider"],
+        })
+        smtp_port = integration.get("smtp_port", 587)
+        if isinstance(smtp_port, str) and smtp_port.isdigit():
+            smtp_port = int(smtp_port)
+        if isinstance(smtp_port, bool) or not isinstance(smtp_port, int) or not 1 <= smtp_port <= 65535:
+            raise HTTPException(status_code=422, detail="auth_integrations.smtp_port must be between 1 and 65535")
+        normalized_integrations["smtp_port"] = smtp_port
+        updates["auth_integrations"] = normalized_integrations
     if not updates:
         doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
-        return _public_site_settings_response(doc, await _apk_download_count())
+        from auth_providers import get_auth_config
+        auth_config = await get_auth_config(db)
+        return _public_site_settings_response(doc, await _apk_download_count(), auth_config)
 
 
     set_values = dict(updates)
@@ -1769,7 +2022,9 @@ async def update_public_site_settings(
         upsert=True,
     )
     doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
-    return _public_site_settings_response(doc, await _apk_download_count())
+    from auth_providers import get_auth_config
+    auth_config = await get_auth_config(db)
+    return _public_site_settings_response(doc, await _apk_download_count(), auth_config)
 
 
 @app.put("/api/admin/tests/{test_id}")

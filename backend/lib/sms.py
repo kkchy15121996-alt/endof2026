@@ -23,13 +23,14 @@ def normalize_mobile(value: str) -> str:
     return digits
 
 
-async def send_otp_sms(mobile: str, otp: str) -> None:
-    if not sms_configured():
+async def send_otp_sms(mobile: str, otp: str, api_key: str | None = None) -> None:
+    api_key = api_key or os.environ.get("FAST2SMS_API_KEY", "")
+    if not api_key:
         raise HTTPException(503, "SMS verification is not set up yet")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
             resp = await client.post("https://www.fast2sms.com/dev/bulkV2",
-                                     headers={"authorization": os.environ["FAST2SMS_API_KEY"]},
+                                     headers={"authorization": api_key},
                                      json={"route": "otp", "variables_values": otp, "numbers": mobile})
         data = resp.json()
     except (httpx.HTTPError, ValueError) as exc:

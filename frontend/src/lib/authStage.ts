@@ -4,6 +4,10 @@ export type AuthStageSettings = {
   style: "minimal_gradient" | "exam_stats" | "custom_image";
   background_image_url: string;
   default_tab: "login" | "signup";
+  login_title: string;
+  login_subtitle: string;
+  card_accent_color: string;
+  default_auth_tab: "phone" | "email" | "password";
   show_side_motto_cards: boolean;
   motto_badge: string;
   motto_headline: string;
@@ -15,6 +19,10 @@ export const DEFAULT_AUTH_STAGE: AuthStageSettings = {
   style: "minimal_gradient",
   background_image_url: "",
   default_tab: "login",
+  login_title: "Welcome to {brand_name}",
+  login_subtitle: "Your learning journey, all in one place",
+  card_accent_color: "#0EA5E9",
+  default_auth_tab: "phone",
   show_side_motto_cards: true,
   motto_badge: "INDIA'S EXAM COMMAND CENTER",
   motto_headline: "Your next rank\nstarts here.",

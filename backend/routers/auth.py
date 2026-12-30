@@ -127,8 +127,11 @@ async def google_auth(body: GoogleAuthIn, request: Request, response: Response):
         if not body.credential:
             raise HTTPException(422, "Google credential is required")
         import httpx
-        async with httpx.AsyncClient(timeout=15) as client:
-            token_response = await client.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential})
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                token_response = await client.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": body.credential})
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "Google credential verification is unavailable") from exc
         if token_response.is_error:
             raise HTTPException(401, "Invalid Google credential")
         claims = token_response.json()

@@ -32,6 +32,7 @@ import { BusinessAnalytics, Customer360, GstInvoiceStudio, StaffRolesManager } f
 import { ExamEligibilityRulesAdmin } from "@/components/ExamEligibility";
 import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
+import { DEFAULT_AUTH_INTEGRATIONS, type AdminAuthIntegrationsSettings, type AuthIntegrationsSettings } from "@/lib/authIntegrations";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -53,6 +54,37 @@ const TEST_SUBJECTS = [
   "Defence GK", "General", "Mixed",
 ];
 const card = "rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)]";
+
+function authIntegrationDraft(source?: AdminAuthIntegrationsSettings): AuthIntegrationsSettings {
+  return {
+    ...DEFAULT_AUTH_INTEGRATIONS,
+    mode: source?.mode === "test" ? "test" : "live",
+    google_client_id: source?.google_client_id || "",
+    google_client_secret: "",
+    google_login_enabled: Boolean(source?.google_login_enabled),
+    otp_provider: source?.otp_provider || DEFAULT_AUTH_INTEGRATIONS.otp_provider,
+    whatsapp_provider: source?.whatsapp_provider || DEFAULT_AUTH_INTEGRATIONS.whatsapp_provider,
+    whatsapp_api_key: "",
+    whatsapp_template_id: source?.whatsapp_template_id || "",
+    whatsapp_phone_number_id: source?.whatsapp_phone_number_id || "",
+    whatsapp_sender_id: source?.whatsapp_sender_id || "",
+    whatsapp_otp_enabled: Boolean(source?.whatsapp_otp_enabled),
+    sms_api_key: "",
+    sms_sender_id: source?.sms_sender_id || "",
+    dlt_template_id: source?.dlt_template_id || "",
+    sms_otp_enabled: Boolean(source?.sms_otp_enabled),
+    twilio_account_sid: source?.twilio_account_sid || "",
+    email_otp_enabled: source?.email_otp_enabled !== false,
+    email_provider: source?.email_provider || DEFAULT_AUTH_INTEGRATIONS.email_provider,
+    smtp_host: source?.smtp_host || "",
+    smtp_port: typeof source?.smtp_port === "number" ? source.smtp_port : DEFAULT_AUTH_INTEGRATIONS.smtp_port,
+    smtp_user: source?.smtp_user || "",
+    smtp_pass: "",
+    smtp_from_email: source?.smtp_from_email || "",
+    smtp_from_name: source?.smtp_from_name || DEFAULT_AUTH_INTEGRATIONS.smtp_from_name,
+    resend_api_key: "",
+  };
+}
 
 const CA_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1257,7 +1289,12 @@ function LoginSliderStudio() {
       <div className={card + " space-y-3"}>
         <div><h3 className="font-heading text-xl">Centered Login Card · Outer Stage</h3><p className="mt-1 text-xs text-slate-500">Controls the background surrounding the compact login card and its initial tab.</p></div>
         {isSuperAdmin && <>
-        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">Stage style<select value={authStage.style} onChange={event=>setAuthStage({...authStage,style:event.target.value as AuthStageSettings["style"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="minimal_gradient">Clean Minimal Gradient</option><option value="exam_stats">Subtle Exam Stats Pill</option><option value="custom_image">Custom Background Image / Banner URL</option></select></label><label className="text-xs font-bold">Default login tab<select value={authStage.default_tab} onChange={event=>setAuthStage({...authStage,default_tab:event.target.value as AuthStageSettings["default_tab"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="login">Login</option><option value="signup">Sign Up</option></select></label>{authStage.style==="custom_image"&&<label className="text-xs font-bold sm:col-span-2">Background image URL<Input value={authStage.background_image_url} onChange={event=>setAuthStage({...authStage,background_image_url:event.target.value})} placeholder="https://… or /uploads/banner.webp"/></label>}</div>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">Stage style<select value={authStage.style} onChange={event=>setAuthStage({...authStage,style:event.target.value as AuthStageSettings["style"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="minimal_gradient">Clean Minimal Gradient</option><option value="exam_stats">Subtle Exam Stats Pill</option><option value="custom_image">Custom Background Image / Banner URL</option></select></label><label className="text-xs font-bold">Default login tab<select value={authStage.default_tab} onChange={event=>setAuthStage({...authStage,default_tab:event.target.value as AuthStageSettings["default_tab"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="login">Login</option><option value="signup">Sign Up</option></select></label>{authStage.style==="custom_image"&&<label className="text-xs font-bold sm:col-span-2">Background image URL<Input value={authStage.background_image_url} onChange={event=>setAuthStage({...authStage,background_image_url:event.target.value})} placeholder="https://… or /uploads/banner.webp"/></label>}
+          <label className="text-xs font-bold">Login card title<Input maxLength={80} value={authStage.login_title} onChange={event=>setAuthStage({...authStage,login_title:event.target.value})} placeholder="Welcome to {brand_name}"/></label>
+          <label className="text-xs font-bold">Login card subtitle<Input maxLength={140} value={authStage.login_subtitle} onChange={event=>setAuthStage({...authStage,login_subtitle:event.target.value})}/></label>
+          <label className="text-xs font-bold">Default sign-in method<select value={authStage.default_auth_tab} onChange={event=>setAuthStage({...authStage,default_auth_tab:event.target.value as AuthStageSettings["default_auth_tab"]})} className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm"><option value="phone">Phone OTP</option><option value="email">Email OTP</option><option value="password">Password</option></select></label>
+          <label className="flex items-center gap-3 text-xs font-bold">Login card accent<Input type="color" className="h-10 w-16 p-1" value={authStage.card_accent_color} onChange={event=>setAuthStage({...authStage,card_accent_color:event.target.value})}/></label>
+        </div>
         <div className="space-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4">
           <div><h4 className="font-heading text-base font-bold">Desktop Motto & Trust Cards</h4><p className="mt-1 text-xs text-slate-500">Shown on wide screens beside the centered login card; automatically hidden on mobile and tablet.</p></div>
           <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={authStage.show_side_motto_cards} onChange={event=>setAuthStage({...authStage,show_side_motto_cards:event.target.checked})}/> Show side motto cards</label>
@@ -1447,56 +1484,138 @@ function BrandFooterAppSyncStudio() {
 
 function AuthKeysStudio() {
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ["auth-config"], queryFn: () => apiGet<Record<string, unknown>>("/admin/auth-config") });
-  const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
-  useEffect(() => { if (data && !draft) setDraft(data); }, [data, draft]);
-  const save = useMutation({
-    mutationFn: (body: Record<string, unknown>) => apiPost<Record<string, unknown>>("/admin/auth-config", body),
-    onSuccess: () => { toast.success("Auth & messaging settings saved"); void qc.invalidateQueries({ queryKey: ["auth-config"] }); },
+  const { data: me } = useMe();
+  const isSuperAdmin = me?.email?.trim().toLowerCase() === "kkchy15121996@gmail.com";
+  const { data: preferences } = useQuery({ queryKey: ["auth-preferences"], queryFn: () => apiGet<Record<string, boolean>>("/admin/auth-config") });
+  const { data: adminSettings, isLoading: integrationsLoading } = useQuery({
+    queryKey: ["admin-auth-integrations"],
+    queryFn: () => apiGet<{ auth_integrations?: AdminAuthIntegrationsSettings }>("/admin/site-settings"),
+    enabled: isSuperAdmin,
   });
-  if (!draft) return <PageLoader />;
-  const set = (key: string, value: unknown) => setDraft({ ...draft, [key]: value });
-  const nested = (section: string, key: string, value: unknown) => set(section, { ...((draft[section] as Record<string, unknown>) || {}), [key]: value });
+  const [preferenceDraft, setPreferenceDraft] = useState<Record<string, boolean> | null>(null);
+  const [integrations, setIntegrations] = useState<AuthIntegrationsSettings | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  useEffect(() => { if (preferences) setPreferenceDraft(preferences); }, [preferences]);
+  useEffect(() => {
+    if (adminSettings?.auth_integrations) {
+      setIntegrations(authIntegrationDraft(adminSettings.auth_integrations));
+    }
+  }, [adminSettings?.auth_integrations]);
+  const savePreferences = useMutation({
+    mutationFn: (body: Record<string, boolean>) => apiPost<Record<string, boolean>>("/admin/auth-config", body),
+    onSuccess: () => { toast.success("Account preferences saved"); void qc.invalidateQueries({ queryKey: ["auth-preferences"] }); },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save account preferences"),
+  });
+  const saveIntegrations = useMutation({
+    mutationFn: (body: AuthIntegrationsSettings) => apiPut<{ auth_integrations?: AdminAuthIntegrationsSettings }>("/admin/site-settings", { auth_integrations: body }),
+    onSuccess: () => {
+      toast.success("Auth integrations saved");
+      void qc.invalidateQueries({ queryKey: ["admin-auth-integrations"] });
+      void qc.invalidateQueries({ queryKey: ["public-auth-settings"] });
+      void qc.invalidateQueries({ queryKey: ["site-settings-public"] });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save auth integrations"),
+  });
+  if (!preferenceDraft || (isSuperAdmin && (integrationsLoading || !integrations))) return <PageLoader />;
+  const setIntegration = <K extends keyof AuthIntegrationsSettings>(key: K, value: AuthIntegrationsSettings[K]) => {
+    setIntegrations(current => current ? { ...current, [key]: value } : current);
+  };
+  const integration = integrations;
+  const input = "h-10 w-full rounded-lg border bg-white px-3 text-sm";
+  const secretField = (key: "google_client_secret" | "whatsapp_api_key" | "sms_api_key" | "smtp_pass" | "resend_api_key", label: string, configured?: boolean) => (
+    <label className="block text-xs font-bold">{label}
+      <Input type="password" autoComplete="new-password" value={integration?.[key] || ""} onChange={event=>setIntegration(key,event.target.value)} placeholder={configured ? "Saved — leave blank to keep current" : "Enter secret"} />
+      <span className="mt-1 block font-normal text-slate-500">{configured ? "A value is stored securely; blank input preserves it." : "Not configured."}</span>
+    </label>
+  );
   return (
     <div className="space-y-5" data-testid="auth-keys-studio">
+      {isSuperAdmin && integration && <>
+        <div className={card + " space-y-4"}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><h3 className="font-heading text-xl">Live & Production Auth Keys</h3><p className="mt-1 text-xs text-slate-500">Keys are stored server-side. Public site settings expose only the Google Client ID and non-secret toggles.</p></div>
+            <Button type="button" variant="outline" onClick={()=>setHelpOpen(true)}>How to Get Google Client ID & OTP Keys (?)</Button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-bold">Environment mode<select className={`mt-1 ${input}`} value={integration.mode} disabled={Boolean(adminSettings?.auth_integrations?.production_mode_locked)} onChange={event=>setIntegration("mode",event.target.value as AuthIntegrationsSettings["mode"])}><option value="test">Test / Sandbox Mode</option><option value="live">Live Production Mode</option></select></label>
+            <label className="text-xs font-bold">Primary OTP provider<select className={`mt-1 ${input}`} value={integration.otp_provider} onChange={event=>setIntegration("otp_provider",event.target.value as AuthIntegrationsSettings["otp_provider"])}>{["MSG91","Fast2SMS","Twilio","Meta WhatsApp Cloud","Demo/Test OTP"].map(provider=><option key={provider} value={provider}>{provider}</option>)}</select></label>
+          </div>
+          {adminSettings?.auth_integrations?.production_mode_locked && <p className="rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">This deployment enforces Live mode. Sandbox OTP previews and mock Google accounts are restricted to non-production environments.</p>}
+        </div>
+
+        <div className={card + " grid gap-3 md:grid-cols-2"}>
+          <div className="md:col-span-2"><h3 className="font-heading text-lg">Google OAuth Login</h3><p className="mt-1 text-xs text-slate-500">The Client ID is published safely at runtime. The client secret remains backend-only.</p></div>
+          <label className="flex items-center gap-2 text-sm font-semibold md:col-span-2"><input type="checkbox" checked={integration.google_login_enabled} onChange={event=>setIntegration("google_login_enabled",event.target.checked)}/> Enable Continue with Google</label>
+          <label className="block text-xs font-bold md:col-span-2">Google Client ID<Input value={integration.google_client_id} onChange={event=>setIntegration("google_client_id",event.target.value)} placeholder="xxxx.apps.googleusercontent.com"/></label>
+          {secretField("google_client_secret","Google Client Secret",adminSettings?.auth_integrations?.google_client_secret_configured)}
+        </div>
+
+        <div className={card + " space-y-3"}>
+          <div><h3 className="font-heading text-lg">SMS & WhatsApp OTP</h3><p className="mt-1 text-xs text-slate-500">Configure delivery credentials, then enable only the channels supported by the selected provider.</p></div>
+          <div className="flex flex-wrap gap-5">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={integration.sms_otp_enabled} onChange={event=>setIntegration("sms_otp_enabled",event.target.checked)}/> Enable SMS OTP</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={integration.whatsapp_otp_enabled} onChange={event=>setIntegration("whatsapp_otp_enabled",event.target.checked)}/> Enable WhatsApp OTP</label>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {secretField("sms_api_key","SMS API Key / Twilio Auth Token",adminSettings?.auth_integrations?.sms_api_key_configured)}
+            <label className="block text-xs font-bold">SMS Sender ID<Input value={integration.sms_sender_id} onChange={event=>setIntegration("sms_sender_id",event.target.value)} placeholder="Approved sender ID or Twilio number"/></label>
+            <label className="block text-xs font-bold">DLT / MSG91 Template ID<Input value={integration.dlt_template_id} onChange={event=>setIntegration("dlt_template_id",event.target.value)} placeholder="Provider template ID"/></label>
+            <label className="block text-xs font-bold">Twilio Account SID<Input value={integration.twilio_account_sid} onChange={event=>setIntegration("twilio_account_sid",event.target.value)} placeholder="AC… (required for Twilio)"/></label>
+            <label className="block text-xs font-bold">WhatsApp delivery provider<select className={`mt-1 ${input}`} value={integration.whatsapp_provider} onChange={event=>setIntegration("whatsapp_provider",event.target.value as AuthIntegrationsSettings["whatsapp_provider"])}><option value="Meta WhatsApp Cloud">Meta WhatsApp Cloud</option><option value="Twilio">Twilio</option></select></label>
+            {secretField("whatsapp_api_key","WhatsApp Access Token / Twilio Auth Token",adminSettings?.auth_integrations?.whatsapp_api_key_configured)}
+            <label className="block text-xs font-bold">WhatsApp Template Name / ID<Input value={integration.whatsapp_template_id} onChange={event=>setIntegration("whatsapp_template_id",event.target.value)} placeholder="Approved OTP template"/></label>
+            <label className="block text-xs font-bold">Meta Phone Number ID<Input value={integration.whatsapp_phone_number_id} onChange={event=>setIntegration("whatsapp_phone_number_id",event.target.value)} placeholder="WhatsApp Cloud API phone number ID"/></label>
+            <label className="block text-xs font-bold">WhatsApp Sender Number<Input value={integration.whatsapp_sender_id} onChange={event=>setIntegration("whatsapp_sender_id",event.target.value)} placeholder="WhatsApp sender (Twilio format supported)"/></label>
+          </div>
+        </div>
+
+        <div className={card + " space-y-3"}>
+          <div><h3 className="font-heading text-lg">Email OTP Delivery</h3><p className="mt-1 text-xs text-slate-500">Use the selected mail transport for email verification codes.</p></div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-bold">Email provider<select className={`mt-1 ${input}`} value={integration.email_provider} onChange={event=>setIntegration("email_provider",event.target.value as AuthIntegrationsSettings["email_provider"])}><option>SMTP / Gmail App Password</option><option>Resend API</option></select></label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={integration.email_otp_enabled} onChange={event=>setIntegration("email_otp_enabled",event.target.checked)}/> Enable Email OTP</label>
+          </div>
+          {integration.email_provider === "SMTP / Gmail App Password" ? <div className="grid gap-3 md:grid-cols-2">
+            <label className="block text-xs font-bold">SMTP Host<Input value={integration.smtp_host} onChange={event=>setIntegration("smtp_host",event.target.value)} placeholder="smtp.gmail.com"/></label>
+            <label className="block text-xs font-bold">SMTP Port<Input type="number" min={1} max={65535} value={integration.smtp_port} onChange={event=>setIntegration("smtp_port",Number(event.target.value))}/></label>
+            <label className="block text-xs font-bold">SMTP Username<Input value={integration.smtp_user} onChange={event=>setIntegration("smtp_user",event.target.value)} placeholder="you@example.com"/></label>
+            {secretField("smtp_pass","SMTP / Gmail App Password",adminSettings?.auth_integrations?.smtp_pass_configured)}
+            <label className="block text-xs font-bold">From Email<Input value={integration.smtp_from_email} onChange={event=>setIntegration("smtp_from_email",event.target.value)} placeholder="you@example.com"/></label>
+            <label className="block text-xs font-bold">From Name<Input value={integration.smtp_from_name} onChange={event=>setIntegration("smtp_from_name",event.target.value)}/></label>
+          </div> : <div className="grid gap-3 md:grid-cols-2">
+            {secretField("resend_api_key","Resend API Key",adminSettings?.auth_integrations?.resend_api_key_configured)}
+            <label className="block text-xs font-bold">Verified Sender Email<Input value={integration.smtp_from_email} onChange={event=>setIntegration("smtp_from_email",event.target.value)} placeholder="onboarding@yourdomain.com"/></label>
+          </div>}
+        </div>
+        <Button disabled={saveIntegrations.isPending} onClick={()=>saveIntegrations.mutate(integration)}>{saveIntegrations.isPending?"Saving…":"Save Auth Integration Keys"}</Button>
+      </>}
+      {!isSuperAdmin && <div className={card}><h3 className="font-heading text-lg">Super Admin only</h3><p className="mt-1 text-sm text-slate-500">Live auth integration keys can only be edited by the verified Super Admin account.</p></div>}
+
       <div className={card + " space-y-3"}>
-        <h3 className="font-heading text-xl">Environment Mode</h3>
-        <div className="flex gap-2">{["testing", "live"].map((mode)=><Button key={mode} type="button" variant={draft.mode===mode?"default":"outline"} onClick={()=>set("mode",mode)}>{mode==="testing"?"TESTING MODE":"LIVE PRODUCTION"}</Button>)}</div>
+        <h3 className="font-heading text-lg">Account & Welcome Preferences</h3>
+        <div className="flex flex-wrap gap-5">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(preferenceDraft.email_password)} onChange={event=>setPreferenceDraft({...preferenceDraft,email_password:event.target.checked})}/> Enable email/password accounts</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(preferenceDraft.welcome_email)} onChange={event=>setPreferenceDraft({...preferenceDraft,welcome_email:event.target.checked})}/> Send Welcome Email</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(preferenceDraft.welcome_whatsapp)} onChange={event=>setPreferenceDraft({...preferenceDraft,welcome_whatsapp:event.target.checked})}/> Send WhatsApp / Exam Alert</label>
+        </div>
+        <Button variant="outline" disabled={savePreferences.isPending} onClick={()=>savePreferences.mutate(preferenceDraft)}>{savePreferences.isPending?"Saving…":"Save Account Preferences"}</Button>
       </div>
-      <div className={card + " grid gap-3 md:grid-cols-2"}>
-        <h3 className="font-heading text-xl md:col-span-2">Login Methods</h3>
-        {([["google_enabled","Google (Gmail)"],["email_password","Email Password"],["email_otp","Email OTP"],["sms_otp","Mobile SMS OTP"],["whatsapp_otp","WhatsApp OTP"]] as const).map(([key,label])=> <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(draft[key])} onChange={(e)=>set(key,e.target.checked)} /> {label}</label>)}
-      </div>
-      <div className={card + " grid gap-3 md:grid-cols-2"}>
-        <h3 className="font-heading text-xl md:col-span-2">Google OAuth</h3>
-        <Input placeholder="Google Client ID" value={String(draft.google_client_id || "")} onChange={(e)=>set("google_client_id",e.target.value)} />
-        <Input placeholder="Google Client Secret" type="password" value={String(draft.google_client_secret || "")} onChange={(e)=>set("google_client_secret",e.target.value)} />
-        <Input className="md:col-span-2" placeholder="Authorized Redirect URI" value={String(draft.google_redirect_uri || "")} onChange={(e)=>set("google_redirect_uri",e.target.value)} />
-      </div>
-      <div className={card + " grid gap-3 md:grid-cols-2"}>
-        <h3 className="font-heading text-xl md:col-span-2">SMTP Email</h3>
-        {([["host","SMTP Host"],["port","SMTP Port"],["user","SMTP Username"],["pass","SMTP Password"],["from_name","Sender Name"],["from_email","Sender Email"]] as const).map(([key,label])=><Input key={key} type={key==="pass"?"password":"text"} placeholder={label} value={String(((draft.smtp as Record<string,unknown>)||{})[key]||"")} onChange={(e)=>nested("smtp",key,e.target.value)} />)}
-      </div>
-      <div className={card + " grid gap-3 md:grid-cols-2"}>
-        <h3 className="font-heading text-xl md:col-span-2">SMS Provider</h3>
-        <Input placeholder="Provider" value={String(((draft.sms as Record<string,unknown>)||{})["provider"]||"")} onChange={(e)=>nested("sms","provider",e.target.value)} />
-        <Input placeholder="API Key / Auth Token" type="password" value={String(((draft.sms as Record<string,unknown>)||{})["api_key"]||"")} onChange={(e)=>nested("sms","api_key",e.target.value)} />
-        <Input placeholder="Sender ID / Template ID" value={String(((draft.sms as Record<string,unknown>)||{})["sender"]||"")} onChange={(e)=>nested("sms","sender",e.target.value)} />
-        <Button variant="outline" type="button" onClick={()=>toast.info("Save keys, then use live provider test endpoint.")}>Send Test SMS</Button>
-      </div>
-      <div className={card + " grid gap-3 md:grid-cols-2"}>
-        <h3 className="font-heading text-xl md:col-span-2">WhatsApp Provider</h3>
-        <Input placeholder="Provider" value={String(((draft.whatsapp as Record<string,unknown>)||{})["provider"]||"")} onChange={(e)=>nested("whatsapp","provider",e.target.value)} />
-        <Input placeholder="Access Token" type="password" value={String(((draft.whatsapp as Record<string,unknown>)||{})["token"]||"")} onChange={(e)=>nested("whatsapp","token",e.target.value)} />
-        <Input placeholder="Phone Number ID" value={String(((draft.whatsapp as Record<string,unknown>)||{})["phone_number_id"]||"")} onChange={(e)=>nested("whatsapp","phone_number_id",e.target.value)} />
-        <Input placeholder="OTP Template Name" value={String(((draft.whatsapp as Record<string,unknown>)||{})["template"]||"")} onChange={(e)=>nested("whatsapp","template",e.target.value)} />
-        <Button variant="outline" type="button" onClick={()=>toast.info("Save keys, then use live provider test endpoint.")}>Send Test WhatsApp</Button>
-      </div>
-      <div className={card + " flex flex-wrap gap-5"}>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(draft.welcome_email)} onChange={(e)=>set("welcome_email",e.target.checked)} /> Send Welcome Email</label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(draft.welcome_whatsapp)} onChange={(e)=>set("welcome_whatsapp",e.target.checked)} /> Send WhatsApp / Exam Alert</label>
-      </div>
-      <Button onClick={()=>save.mutate(draft)}>Save Auth & Messaging Keys</Button>
+
+      {helpOpen && <div className="fixed inset-0 z-[100]">
+        <button type="button" aria-label="Close auth setup guide" className="absolute inset-0 bg-slate-950/50" onClick={()=>setHelpOpen(false)}/>
+        <aside role="dialog" aria-modal="true" aria-labelledby="auth-guide-title" className="absolute right-0 top-0 h-full w-full max-w-lg overflow-y-auto border-l border-slate-200 bg-white p-6 shadow-2xl">
+          <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-widest text-sky-700">Setup guide</p><h3 id="auth-guide-title" className="mt-1 font-heading text-2xl">How to Get Google Client ID & OTP Keys</h3></div><Button type="button" variant="outline" size="icon" aria-label="Close guide" onClick={()=>setHelpOpen(false)}><X className="size-4"/></Button></div>
+          <ol className="mt-6 space-y-5 text-sm leading-relaxed text-slate-700">
+            <li><strong>Google OAuth:</strong> Open Google Cloud Console → APIs & Services → Credentials → Create Credentials → OAuth client ID (Web application). Add <code className="rounded bg-slate-100 px-1">https://kapaglobal.in</code> under Authorized JavaScript origins, then copy the Client ID here. Configure the OAuth consent screen and publish/allow the intended users.</li>
+            <li><strong>MSG91:</strong> Create an approved Flow template and copy its Auth Key and template ID. Confirm the sender and DLT registration match the approved template.</li>
+            <li><strong>Fast2SMS:</strong> Create an account API key and configure the provider’s OTP route for your verified 10-digit recipient numbers.</li>
+            <li><strong>Twilio:</strong> Copy the Account SID, Auth Token, and verified SMS/WhatsApp sender. WhatsApp senders must be enabled for the Twilio account.</li>
+            <li><strong>Meta WhatsApp Cloud:</strong> Copy a permanent access token and Phone Number ID from the WhatsApp app settings, then enter the approved OTP template name.</li>
+            <li><strong>Email:</strong> For Gmail SMTP, use an App Password (not your account password). For Resend, create an API key and verify the sender domain before enabling Email OTP.</li>
+          </ol>
+          <p className="mt-6 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">Secrets are stored on the backend and are never returned by public site settings. Google’s ID-token flow verifies credentials against the configured Client ID; the client secret is retained server-side and is not sent to browsers.</p>
+        </aside>
+      </div>}
     </div>
   );
 }

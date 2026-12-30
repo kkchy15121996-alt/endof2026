@@ -44,9 +44,15 @@ def _send_smtp_with_fallback(
     host: str,
     user: str,
     password: str,
+    preferred_port: int | None = None,
 ) -> int:
     failures: list[str] = []
-    for port in SMTP_PORTS:
+    ports = (
+        (preferred_port, *(port for port in SMTP_PORTS if port != preferred_port))
+        if preferred_port and 1 <= preferred_port <= 65535
+        else SMTP_PORTS
+    )
+    for port in ports:
         try:
             _send_smtp_port(message, host, user, password, port)
             return port
@@ -72,12 +78,13 @@ async def send_email(
     idempotency_key: str | None = None,
     text: str | None = None,
     smtp_config: dict | None = None,
+    force_smtp: bool = False,
 ) -> str:
     """Send one email via Brevo's API or SMTP and return a provider/transport id."""
     _assert_safe_email(subject, html)
 
     api_key = os.getenv("BREVO_API_KEY", "").strip()
-    if api_key:
+    if api_key and not force_smtp:
         payload: dict = {
             "sender": {
                 "name": EMAIL_FROM_NAME,
@@ -124,7 +131,10 @@ async def send_email(
         raise HTTPException(503, "SMTP email settings are incomplete")
 
     sender_email = (
-        os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER") or "citcbhiwadi@gmail.com"
+        os.getenv("EMAIL_FROM")
+        or str(config.get("from_email") or "")
+        or os.getenv("SMTP_USER")
+        or "citcbhiwadi@gmail.com"
     )
     safe_name = "".join(
         char for char in (from_name or EMAIL_FROM_NAME) if char not in "<>\r\n"
@@ -139,10 +149,15 @@ async def send_email(
     message.add_alternative(html, subtype="html")
 
     try:
+        configured_port = os.getenv("SMTP_PORT") or config.get("port")
+        preferred_port = int(configured_port) if str(configured_port or "").isdigit() else None
         port = await asyncio.to_thread(
-            _send_smtp_with_fallback, message, host, user, password
+            _send_smtp_with_fallback, message, host, user, password, preferred_port
         )
     except RuntimeError as exc:
         logger.error("SMTP email delivery failed host=%s attempts=%s", host, exc)
-        raise HTTPException(502, "SMTP delivery failed on ports 2525, 587, and 465") from exc
+        detail = "SMTP delivery failed on ports 2525, 587, and 465"
+        if preferred_port and preferred_port not in SMTP_PORTS:
+            detail += f" and configured port {preferred_port}"
+        raise HTTPException(502, detail) from exc
     return f"smtp:{port}"

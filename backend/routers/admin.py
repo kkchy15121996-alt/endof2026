@@ -208,15 +208,28 @@ async def update_site_config(body: SiteSettings):
 @router.get("/auth-config")
 async def get_auth_config():
     from auth_providers import get_auth_config as load
-    return await load(db)
+    config = await load(db)
+    return {
+        "email_password": bool(config.get("email_password", True)),
+        "welcome_email": bool(config.get("welcome_email", True)),
+        "welcome_whatsapp": bool(config.get("welcome_whatsapp", False)),
+    }
 
 
 @router.post("/auth-config")
 async def update_auth_config(body: dict):
+    allowed = {"email_password", "welcome_email", "welcome_whatsapp"}
+    if set(body) - allowed or any(not isinstance(value, bool) for value in body.values()):
+        raise HTTPException(422, "auth preferences must contain only boolean email_password, welcome_email, or welcome_whatsapp values")
     from auth_providers import save_auth_config
     await save_auth_config(db, body)
     from auth_providers import get_auth_config as load
-    return await load(db)
+    config = await load(db)
+    return {
+        "email_password": bool(config.get("email_password", True)),
+        "welcome_email": bool(config.get("welcome_email", True)),
+        "welcome_whatsapp": bool(config.get("welcome_whatsapp", False)),
+    }
 
 
 # --- Media upload (images, video, audio, pdf) ---

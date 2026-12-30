@@ -263,3 +263,85 @@ async def test_live_email_otp_uses_shared_delivery_helper(monkeypatch) -> None:
     assert "verification OTP" in sent[0]["subject"]
     assert sent[0]["smtp_config"]["user"] == "smtp-login@example.com"
     assert otp_collection.saved is not None
+
+
+@pytest.mark.asyncio
+async def test_fast2sms_otp_uses_otp_route_and_normalized_mobile(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    class Response:
+        status_code = 200
+        is_error = False
+
+        def json(self):
+            return {"return": True}
+
+    class Client:
+        def __init__(self, timeout):
+            assert timeout.connect == 5.0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, headers, json):
+            calls.append({"url": url, "headers": headers, "json": json})
+            return Response()
+
+    monkeypatch.setattr(auth_providers.httpx, "AsyncClient", Client)
+    result = await auth_providers.send_otp(
+        SimpleNamespace(auth_otps=EmptyOtpCollection()),
+        "sms",
+        "+91 98765 43210",
+        {"mode": "live", "sms": {"provider": "fast2sms", "api_key": "fast2sms-key"}},
+    )
+
+    assert result["mode"] == "live"
+    assert calls[0]["url"] == "https://www.fast2sms.com/dev/bulkV2"
+    assert calls[0]["headers"]["authorization"] == "fast2sms-key"
+    assert calls[0]["json"]["route"] == "otp"
+    assert calls[0]["json"]["numbers"] == "9876543210"
+
+
+@pytest.mark.asyncio
+async def test_resend_email_otp_uses_server_key_and_configured_sender(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    class Response:
+        status_code = 200
+        is_error = False
+
+    class Client:
+        def __init__(self, timeout):
+            assert timeout == 15
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, headers, json):
+            calls.append({"url": url, "headers": headers, "json": json})
+            return Response()
+
+    monkeypatch.setattr(auth_providers.httpx, "AsyncClient", Client)
+    result = await auth_providers.send_otp(
+        SimpleNamespace(auth_otps=EmptyOtpCollection()),
+        "email",
+        "student@example.com",
+        {
+            "mode": "live",
+            "email_provider": "Resend API",
+            "resend_api_key": "resend-key",
+            "smtp": {"from_email": "verified@example.com", "from_name": "KapaGlobal"},
+        },
+    )
+
+    assert result["mode"] == "live"
+    assert calls[0]["url"] == "https://api.resend.com/emails"
+    assert calls[0]["headers"]["Authorization"] == "Bearer resend-key"
+    assert calls[0]["json"]["from"] == "KapaGlobal <verified@example.com>"
+    assert calls[0]["json"]["to"] == ["student@example.com"]
