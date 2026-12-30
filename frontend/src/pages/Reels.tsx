@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bookmark, BrainCircuit, CheckCircle2, ChevronDown, ChevronUp, Heart, MessageCircle, Music2, Send, Volume2, VolumeX, X } from "lucide-react";
+import { Bookmark, CheckCircle2, FileCheck2, ChevronDown, ChevronUp, Heart, MessageCircle, Music2, Send, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
@@ -15,8 +15,6 @@ interface Reel {
   custom_cta_url?: string; likes_count: number; comments: { user_name: string; text: string; teacher_reply?: string; teacher_reply_badge?: string }[];
   shares_count: number; status: string; quiz_questions?: unknown[]; quiz_verification_status?: string; linked_cbt_test_id?: string;
 }
-
-const categories = ["All", "Current Affairs", "Exam Alerts", "Quick Tricks", "Polity"];
 
 function youtubeId(raw: string) {
   try {
@@ -51,7 +49,7 @@ export default function Reels() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const creatorFilter = searchParams.get("creator")?.toLowerCase() ?? "";
-  const [category, setCategory] = useState("All");
+  const category = "All";
   // Paint a playable slide immediately; the API may be cold-starting or offline.
   const [reels, setReels] = useState<Reel[]>(FALLBACK_REELS);
   const [active, setActive] = useState(0);
@@ -93,7 +91,7 @@ export default function Reels() {
         .then((data) => { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive((index) => Math.min(index, Math.max(0, merged.length - 1))); })
         .catch(() => undefined);
     };
-    const timer = window.setInterval(refreshApprovedReels, 15_000);
+    const timer = window.setInterval(refreshApprovedReels, 10_000);
     window.addEventListener("focus", refreshApprovedReels);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refreshApprovedReels); };
   }, [category, creatorFilter]);
@@ -203,29 +201,22 @@ export default function Reels() {
           return <section key={reel.id} id={reel.id} className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black md:h-[88vh]" onDoubleClick={(event) => burstLike(reel, index, event)}>
             <div className="relative h-full w-full bg-black">
               {reel.media_type === "youtube_short" && id ? (isActive
-                ? <iframe ref={(element) => { iframeRefs.current[index] = element; }} onLoad={() => { const frame = iframeRefs.current[index]; if (muted) youtubeCommand(frame,"mute"); else { youtubeCommand(frame,"unMute"); youtubeCommand(frame,"setVolume",[100]); } if (playing) youtubeCommand(frame,"playVideo"); else youtubeCommand(frame,"pauseVideo"); }} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=${muted?1:0}&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0" />
+                ? <iframe key={`${id}-${muted ? "muted" : "audible"}-${active}`} ref={(element) => { iframeRefs.current[index] = element; }} onLoad={() => { const frame = iframeRefs.current[index]; if (muted) youtubeCommand(frame,"mute"); else { youtubeCommand(frame,"unMute"); youtubeCommand(frame,"setVolume",[100]); } if (playing) youtubeCommand(frame,"playVideo"); else youtubeCommand(frame,"pauseVideo"); }} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=${muted?1:0}&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0 opacity-100 visible" />
                 : <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />)
                 : reel.media_type === "mp4_url" ? <video ref={(element)=>{videoRefs.current[index]=element;}} src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive&&playing} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} onLoadedData={(event)=>{if(isActive&&!muted){event.currentTarget.volume=1;void event.currentTarget.play().catch(()=>undefined)}}} onEnded={(event) => track(reel, "watch_complete", { watch_duration_sec: event.currentTarget.duration, video_duration_sec: event.currentTarget.duration, progress_pct: 100 })} className="absolute inset-0 h-full w-full object-cover" />
                 : <img src={reel.thumbnail_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-black/80" />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
               <button type="button" data-media-toggle aria-label={playing?"Pause reel":"Play reel"} onClick={()=>togglePlayback(reel,index)} className="absolute inset-x-[25%] bottom-[28%] top-[28%] z-10 cursor-pointer bg-transparent" />
               <AnimatePresence>{isActive&&mediaFeedback&&<motion.div initial={{opacity:0,scale:.7}} animate={{opacity:1,scale:1}} exit={{opacity:0,scale:.85}} className="pointer-events-none absolute left-1/2 top-1/2 z-30 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white shadow-xl backdrop-blur-sm">{mediaFeedback==="muted"?<VolumeX className="size-8"/>:mediaFeedback==="unmuted"?<Volume2 className="size-8"/>:mediaFeedback==="pause"?<span className="text-2xl font-black">Ⅱ</span>:<span className="text-2xl font-black">▶</span>}</motion.div>}</AnimatePresence>
 
-              <div className="absolute left-1/2 top-4 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-xl reels-no-scrollbar md:top-5">
-                {categories.map((item) => <button type="button" key={item} onClick={() => setCategory(item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item)} className={`shrink-0 rounded-full px-3 py-2 text-[11px] font-semibold transition-colors ${category === (item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item) ? "bg-white text-black" : "text-white/90 hover:bg-white/10"}`}>{item}</button>)}<span className="mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-500/15 px-2.5 py-2 text-[10px] font-bold text-emerald-100"><span className="size-1.5 animate-pulse rounded-full bg-emerald-300"/>Live • Synced</span>
-              </div>
-
-              <div className="absolute bottom-6 right-3 z-20 flex flex-col items-center gap-4">
-                <motion.button whileTap={{ scale: 0.78 }} onClick={() => void like(reel, index)} aria-label={liked ? "Unlike reel" : "Like reel"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg">
-                  <motion.span animate={liked ? { scale: [1, 1.35, 1] } : { scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 16 }}><Heart className={`h-7 w-7 drop-shadow ${liked ? "fill-rose-500 text-rose-500" : "fill-transparent text-white"}`} strokeWidth={2.3}/></motion.span><span className="text-[11px] font-semibold tabular-nums">{reel.likes_count}</span>
-                </motion.button>
-                <button onClick={() => setCommentOpen(true)} aria-label="Ask teacher" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><MessageCircle className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.comments.length}</span></button>
-                <button onClick={() => void share(reel)} aria-label="Share reel" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Send className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.shares_count}</span></button>
-                <button onClick={() => void quiz(reel)} aria-label="Start reel quiz" className="flex flex-col items-center gap-1 drop-shadow-lg"><span className="grid size-9 place-items-center rounded-full border border-white/70 bg-black/25"><BrainCircuit className="h-5 w-5 drop-shadow"/></span><span className="text-[10px] font-bold">{reel.quiz_questions?.length ?? 5}-Q Quiz</span><span className="rounded-full bg-black/50 px-1.5 py-0.5 text-[8px] font-bold">{reel.quiz_verification_status === "partner_verified" || reel.quiz_verification_status === "admin_verified" ? "Teacher Verified ✓" : "AI Practice Quiz"}</span></button>
-                <button onClick={() => void save(reel)} aria-label={saved ? "Unsave reel" : "Save reel"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Bookmark className={`h-7 w-7 drop-shadow ${saved ? "fill-white" : ""}`} strokeWidth={2.3}/><span className="text-[10px] font-semibold">Save</span></button>
-                <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute video" : "Mute video"} className="flex min-w-10 cursor-pointer flex-col items-center gap-1 drop-shadow-lg">{muted ? <VolumeX className="h-7 w-7 drop-shadow" strokeWidth={2.3}/> : <Volume2 className="h-7 w-7 drop-shadow" strokeWidth={2.3}/>}<span className="text-[10px] font-semibold">{muted ? "Unmute" : "Mute"}</span></button>
-              </div>
-
+              <div className="absolute bottom-5 right-3 z-20 flex w-12 flex-col items-center gap-3.5 text-center">
+  <motion.button type="button" whileTap={{ scale: 0.78 }} onClick={() => void like(reel, index)} aria-label={liked ? "Unlike reel" : "Like reel"} className="flex w-12 shrink-0 flex-col items-center leading-none drop-shadow-lg"><motion.span animate={liked ? { scale: [1, 1.35, 1] } : { scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 16 }}><Heart className={`h-6 w-6 drop-shadow ${liked ? "fill-rose-500 text-rose-500" : "fill-transparent text-white"}`} strokeWidth={2.3}/></motion.span><span className="mt-1 text-[10px] font-medium leading-none text-white/95 tabular-nums">{reel.likes_count}</span></motion.button>
+  <button type="button" onClick={() => setCommentOpen(true)} aria-label="Ask teacher" className="flex w-12 shrink-0 flex-col items-center leading-none drop-shadow-lg"><MessageCircle className="h-6 w-6 text-white drop-shadow" strokeWidth={2.3}/><span className="mt-1 text-[10px] font-medium leading-none text-white/95 tabular-nums">{reel.comments?.length ?? 0}</span></button>
+  <button type="button" onClick={() => void share(reel)} aria-label="Share reel" className="flex w-12 shrink-0 flex-col items-center leading-none drop-shadow-lg"><Send className="h-6 w-6 text-white drop-shadow" strokeWidth={2.3}/><span className="mt-1 text-[10px] font-medium leading-none text-white/95">Share</span></button>
+  <button type="button" onClick={() => void quiz(reel)} aria-label="Start reel quiz" className="flex w-12 shrink-0 flex-col items-center leading-none drop-shadow-lg"><FileCheck2 className="h-6 w-6 text-white drop-shadow" strokeWidth={2.2}/><span className="mt-1 text-[10px] font-medium leading-none text-white/95">Quiz</span></button>
+  <button type="button" onClick={() => void save(reel)} aria-label={saved ? "Unsave reel" : "Save reel"} className="flex w-12 shrink-0 flex-col items-center leading-none drop-shadow-lg"><Bookmark className={`h-6 w-6 text-white drop-shadow ${saved ? "fill-white" : ""}`} strokeWidth={2.3}/><span className="mt-1 text-[10px] font-medium leading-none text-white/95">Save</span></button>
+  <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute video" : "Mute video"} className="flex w-12 shrink-0 cursor-pointer flex-col items-center leading-none drop-shadow-lg">{muted ? <VolumeX className="h-6 w-6 text-white drop-shadow" strokeWidth={2.3}/> : <Volume2 className="h-6 w-6 text-white drop-shadow" strokeWidth={2.3}/>}<span className="mt-1 text-[10px] font-medium leading-none text-white/95">{muted ? "Unmute" : "Mute"}</span></button>
+</div>
               <div className="absolute bottom-5 left-4 right-16 z-20 flex flex-col gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <Link to={`/teacher/${creatorSlug(reel)}`} className="flex min-w-0 items-center gap-2" aria-label={`Open ${reel.teacher_name} Creator Hub`}>

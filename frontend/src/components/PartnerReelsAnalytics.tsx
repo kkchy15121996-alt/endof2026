@@ -16,7 +16,7 @@ type Analytics = {
 
 export default function PartnerReelsAnalytics() {
   const [period, setPeriod] = useState("28d");
-  const query = useQuery({ queryKey: ["partner-reel-analytics", period], queryFn: () => apiGet<Analytics>(`/partner/analytics?period=${period}`) });
+  const query = useQuery({ queryKey: ["partner-reel-analytics", period], queryFn: () => apiGet<Analytics>(`/partner/analytics?period=${period}`), refetchInterval: 10_000 });
   const data = query.data;
   const card = (label: string, value: string, note: string) => <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-2 text-2xl font-black text-slate-900">{value}</p><p className="mt-1 text-xs text-slate-500">{note}</p></article>;
   return <section className="space-y-5 rounded-3xl border bg-slate-50 p-4 md:p-6">

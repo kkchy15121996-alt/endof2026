@@ -179,7 +179,8 @@ app = FastAPI(lifespan=lifespan)
 @app.middleware("http")
 async def disable_dynamic_api_get_caching(request: Request, call_next):
     response = await call_next(request)
-    if request.method == "GET" and request.url.path.startswith("/api/"):
+    is_live_import = request.method == "POST" and request.url.path.endswith("/reels/import-youtube")
+    if (request.method == "GET" and request.url.path.startswith("/api/")) or is_live_import:
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
@@ -2626,6 +2627,248 @@ async def partner_create_creator_article(body: dict, user: dict = Depends(_requi
     return jsonable_encoder(article)
 
 
+def _creator_folder_seed_questions(slug: str, teacher_id: str, teacher_name: str) -> list[dict]:
+    from models.content import Question, TestSeries
+
+    definitions = [
+        ("Which principle requires public officials to act within the law?", "कौन-सा सिद्धांत लोक अधिकारियों को कानून के दायरे में कार्य करने के लिए बाध्य करता है?", "Federalism", "Rule of law", "Monarchy", "Colonial rule", "B"),
+        ("The Preamble describes India as a:", "प्रस्तावना भारत को किस रूप में वर्णित करती है?", "Sovereign Socialist Secular Democratic Republic", "Hereditary kingdom", "Military state", "Unitary monarchy", "A"),
+        ("Fundamental Rights are primarily contained in which part?", "मौलिक अधिकार मुख्यतः किस भाग में दिए गए हैं?", "Part I", "Part II", "Part III", "Part IV", "C"),
+        ("Which institution interprets the Constitution in disputes?", "विवादों में संविधान की व्याख्या कौन-सी संस्था करती है?", "Election Commission", "Supreme Court", "Finance Commission", "Union Cabinet", "B"),
+        ("The words 'Justice, Liberty, Equality and Fraternity' appear in the:", "‘न्याय, स्वतंत्रता, समानता और बंधुता’ शब्द कहाँ हैं?", "Preamble", "Ninth Schedule", "Union List", "Finance Bill", "A"),
+    ]
+    qdocs = []
+    for index, (en, hi, a, b, c, d, answer) in enumerate(definitions, 1):
+        options_en = [{"key": key, "text": value} for key, value in zip("ABCD", (a, b, c, d))]
+        options_hi = options_en
+        question = Question(
+            id=f"creator-seed-{slug}-q{index}", kind="ai", subject="Polity", topic="Constitution Basics",
+            question_text=en, question_en=en, question_hi=hi, options=options_en,
+            options_en=options_en, options_hi=options_hi, answer_key=answer,
+            explanation="Review the constitutional text and the distinction between the listed institutions or principles.",
+            heavy_explanation="Review the constitutional text and the distinction between the listed institutions or principles.",
+            created_by=teacher_id or "kapaglobal", exam="Creator Hub Practice",
+        )
+        qdocs.append(question)
+    return [item.model_dump() for item in qdocs]
+
+
+async def _ensure_creator_folder_seed(slug: str, teacher_id: str, teacher_name: str) -> None:
+    test_id = f"creator-seed-test-{slug}"
+    seed_test_exists = bool(await db.tests.find_one({"id": test_id}, {"_id": 1}))
+    now = datetime.now(timezone.utc)
+    subjects = ["Polity", "Quantitative Aptitude", "Reasoning", "Current Affairs"]
+    existing_folders = await db.exam_folders.find({"creator_slug": slug}, {"_id": 0}).to_list(1000)
+    if not existing_folders:
+        folders = []
+        for index, subject in enumerate(subjects):
+            folder_id = f"creator-seed-{slug}-{index + 1}"
+            folders.append({"id": folder_id, "creator_slug": slug, "teacher_id": teacher_id, "name": subject, "title": subject,
+                "subject": subject, "node_type": "subject", "resource_type": "folder", "parent_id": "", "icon_url": "", "photo_url": "",
+                "price_type": "free", "price_inr": 0, "order": index, "is_active": True, "created_at": now, "updated_at": now})
+        for folder in folders:
+            await db.exam_folders.update_one({"id": folder["id"]}, {"$setOnInsert": folder}, upsert=True)
+        existing_folders = folders
+    if seed_test_exists:
+        return
+    qdocs = _creator_folder_seed_questions(slug, teacher_id, teacher_name)
+    for question in qdocs:
+        await db.questions.update_one({"id": question["id"]}, {"$setOnInsert": question}, upsert=True)
+    test = {"id": test_id, "title": "Constitution Basics · Quick CBT", "description": "A short bilingual practice set to get started.",
+        "subject": "Polity", "subjects": ["Polity"], "kind": "sectional", "exam_category": "General Practice", "difficulty": "easy",
+        "duration_mins": 5, "marks_per_q": 2.0, "negative": 0.5, "question_ids": [q["id"] for q in qdocs],
+        "creator_slug": slug, "teacher_id": teacher_id, "creator_name": teacher_name, "node_id": next((f["id"] for f in existing_folders if str(f.get("subject", f.get("name", ""))).lower() == "polity"), existing_folders[0]["id"]),
+        "content_provenance": "original_practice", "cbt_enabled": True, "enforce_fullscreen": True, "allow_early_submit": True, "created_at": now}
+    await db.tests.update_one({"id": test_id}, {"$setOnInsert": test}, upsert=True)
+
+
+async def _creator_folder_owner(user: dict) -> tuple[str, str, str]:
+    teacher_id = str(user.get("partner_id", ""))
+    teacher = await db.partner_teachers.find_one({"id": teacher_id}) or {}
+    name = str(teacher.get("teacher_name") or user.get("name") or "Creator")
+    slug = _creator_slug(name, str(teacher.get("channel_url", "")))
+    return teacher_id, slug, name
+
+
+async def _list_creator_folders(slug: str, teacher_id: str) -> list[dict]:
+    query = {"creator_slug": slug}
+    if teacher_id:
+        query = {"$or": [{"creator_slug": slug}, {"teacher_id": teacher_id}]}
+    return await db.exam_folders.find(query, {"_id": 0}).sort([("order", 1), ("created_at", 1)]).to_list(1000)
+
+
+async def _save_creator_folder(body: dict, slug: str, teacher_id: str, teacher_name: str, folder_id: str | None = None) -> dict:
+    title = str(body.get("name", body.get("title", ""))).strip()
+    if not title:
+        raise HTTPException(422, "Folder or resource name is required")
+    parent_id = str(body.get("parent_id", "") or "")
+    if parent_id:
+        parent = await db.exam_folders.find_one({"id": parent_id, "creator_slug": slug})
+        if not parent:
+            raise HTTPException(422, "Parent folder does not belong to this creator")
+    node_type = str(body.get("node_type", "folder"))
+    if node_type not in {"folder", "subfolder", "subject", "resource", "test"}:
+        raise HTTPException(422, "Unsupported creator folder node type")
+    now = datetime.now(timezone.utc)
+    doc = {"id": folder_id or str(uuid.uuid4()), "creator_slug": slug, "teacher_id": teacher_id, "name": title[:160], "title": title[:160],
+        "subject": str(body.get("subject", "") or title)[:100], "node_type": node_type, "resource_type": str(body.get("resource_type", "folder"))[:30],
+        "parent_id": parent_id, "icon_url": str(body.get("icon_url", ""))[:2000], "photo_url": str(body.get("photo_url", ""))[:2000],
+        "asset_url": str(body.get("asset_url", body.get("url", "")))[:3000], "price_type": "paid" if body.get("price_type") == "paid" else "free",
+        "price_inr": max(0, min(1000000, float(body.get("price_inr", 0) or 0))), "order": int(body.get("order", 0) or 0), "is_active": bool(body.get("is_active", True)),
+        "created_by": str(body.get("created_by", teacher_id)), "created_at": now, "updated_at": now}
+    if doc["resource_type"] == "cbt_test" or node_type == "test":
+        from models.content import Question, TestSeries
+        question_rows = body.get("questions") if isinstance(body.get("questions"), list) else []
+        qdocs = []
+        if question_rows:
+            for item in question_rows[:100]:
+                if not isinstance(item, dict):
+                    continue
+                options = item.get("options_en") or item.get("options") or []
+                if len(options) != 4:
+                    continue
+                answer = str(item.get("answer_key", "A")).upper()
+                qdocs.append(Question(kind="ai", subject=doc["subject"], topic=str(item.get("topic", "Practice")),
+                    question_text=str(item.get("question_en", item.get("question_text", title))), question_en=str(item.get("question_en", item.get("question_text", title))),
+                    question_hi=str(item.get("question_hi", item.get("question_en", title))), options=options, options_en=options,
+                    options_hi=item.get("options_hi") or options, answer_key=answer, explanation=str(item.get("explanation_en", item.get("explanation", "Review the key concept and eliminate distractors."))),
+                    heavy_explanation=str(item.get("explanation_en", item.get("explanation", "Review the key concept and eliminate distractors."))), created_by=teacher_id))
+        else:
+            qdocs = [Question(**{**row, "id": str(uuid.uuid4())}) for row in _creator_folder_seed_questions(slug, teacher_id, teacher_name)]
+        if not qdocs:
+            raise HTTPException(422, "Add at least one valid four-option question")
+        await db.questions.insert_many([question.model_dump() for question in qdocs])
+        test = TestSeries(title=title, description=str(body.get("description", f"{len(qdocs)}-question creator practice test")), subject=doc["subject"],
+            subjects=[doc["subject"]], kind="sectional", exam_category=str(body.get("exam_category", "General Practice")), difficulty=str(body.get("difficulty", "medium")),
+            duration_mins=max(1, min(180, int(body.get("duration_mins", 10) or 10))), marks_per_q=float(body.get("marks_per_q", 2) or 2), negative=float(body.get("negative", 0.5) or 0),
+            question_ids=[question.id for question in qdocs], creator_slug=slug, teacher_id=teacher_id, creator_name=teacher_name, node_id=doc["id"],
+            content_provenance="original_practice", cbt_enabled=True, enforce_fullscreen=True)
+        test_record = test.model_dump()
+        test_record.update({"creator_slug": slug, "teacher_id": teacher_id, "creator_name": teacher_name, "node_id": doc["id"]})
+        await db.tests.insert_one(test_record)
+        doc["test_id"] = test.id
+        doc["resource_type"] = "cbt_test"
+    if folder_id:
+        old = await db.exam_folders.find_one({"id": folder_id, "creator_slug": slug})
+        if not old:
+            raise HTTPException(404, "creator folder not found")
+        doc["created_at"] = old.get("created_at", now)
+        await db.exam_folders.update_one({"id": folder_id, "creator_slug": slug}, {"$set": doc})
+    else:
+        await db.exam_folders.insert_one(doc)
+    doc.pop("_id", None)
+    return jsonable_encoder(doc)
+
+
+@app.get("/api/partner/folders")
+async def partner_list_creator_folders(user: dict = Depends(_require_partner)):
+    teacher_id, slug, name = await _creator_folder_owner(user)
+    await _ensure_creator_folder_seed(slug, teacher_id, name)
+    return {"folders": await _list_creator_folders(slug, teacher_id)}
+
+
+@app.post("/api/partner/folders")
+async def partner_create_creator_folder(body: dict, user: dict = Depends(_require_partner)):
+    teacher_id, slug, name = await _creator_folder_owner(user)
+    return await _save_creator_folder(body, slug, teacher_id, name)
+
+
+@app.put("/api/partner/folders/{folder_id}")
+async def partner_update_creator_folder(folder_id: str, body: dict, user: dict = Depends(_require_partner)):
+    teacher_id, slug, name = await _creator_folder_owner(user)
+    if not await db.exam_folders.find_one({"id": folder_id, "creator_slug": slug, "teacher_id": teacher_id}):
+        raise HTTPException(404, "creator folder not found")
+    return await _save_creator_folder(body, slug, teacher_id, name, folder_id)
+
+
+@app.put("/api/partner/folders")
+async def partner_update_creator_folder_body(body: dict, user: dict = Depends(_require_partner)):
+    folder_id = str(body.get("id", ""))
+    if not folder_id:
+        raise HTTPException(422, "folder id is required")
+    return await partner_update_creator_folder(folder_id, body, user)
+
+
+@app.delete("/api/partner/folders/{folder_id}")
+async def partner_delete_creator_folder(folder_id: str, user: dict = Depends(_require_partner)):
+    teacher_id, slug, _ = await _creator_folder_owner(user)
+    folders = await _list_creator_folders(slug, teacher_id)
+    deleting = {folder_id}
+    for _ in range(20):
+        children = {str(row["id"]) for row in folders if str(row.get("parent_id", "")) in deleting}
+        if children <= deleting:
+            break
+        deleting.update(children)
+    result = await db.exam_folders.delete_many({"creator_slug": slug, "id": {"$in": list(deleting)}})
+    if not result.deleted_count:
+        raise HTTPException(404, "creator folder not found")
+    return {"deleted_count": result.deleted_count}
+
+
+@app.delete("/api/partner/folders")
+async def partner_delete_creator_folder_body(id: str, user: dict = Depends(_require_partner)):
+    return await partner_delete_creator_folder(id, user)
+
+
+@app.get("/api/admin/creator-folders")
+async def admin_list_creator_folders(creator_slug: str = "kapaglobal-desk", admin: dict = Depends(_require_exam_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", creator_slug.lower())
+    if not slug:
+        raise HTTPException(422, "creator_slug is required")
+    partner = next((item for item in await db.partner_teachers.find({}, {"_id": 0}).to_list(2000) if _creator_slug(str(item.get("teacher_name", "")), str(item.get("channel_url", ""))) == slug), {})
+    teacher_id = str(partner.get("id", "")); name = str(partner.get("teacher_name", "KapaGlobal Desk" if slug == "kapaglobal-desk" else "Creator"))
+    await _ensure_creator_folder_seed(slug, teacher_id, name)
+    return {"folders": await _list_creator_folders(slug, teacher_id)}
+
+
+@app.post("/api/admin/creator-folders")
+async def admin_create_creator_folder(body: dict, admin: dict = Depends(_require_exam_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", str(body.get("creator_slug", "kapaglobal-desk")).lower())
+    if not slug:
+        raise HTTPException(422, "creator_slug is required")
+    partner = next((item for item in await db.partner_teachers.find({}, {"_id": 0}).to_list(2000) if _creator_slug(str(item.get("teacher_name", "")), str(item.get("channel_url", ""))) == slug), {})
+    teacher_id = str(partner.get("id", "")); name = str(partner.get("teacher_name", "KapaGlobal Desk" if slug == "kapaglobal-desk" else "Creator"))
+    return await _save_creator_folder(body, slug, teacher_id, name)
+
+
+@app.put("/api/admin/creator-folders/{folder_id}")
+async def admin_update_creator_folder(folder_id: str, body: dict, admin: dict = Depends(_require_exam_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", str(body.get("creator_slug", "kapaglobal-desk")).lower())
+    old = await db.exam_folders.find_one({"id": folder_id, "creator_slug": slug})
+    if not old:
+        raise HTTPException(404, "creator folder not found")
+    return await _save_creator_folder(body, slug, str(old.get("teacher_id", "")), str(old.get("teacher_name", "Creator")), folder_id)
+
+
+@app.put("/api/admin/creator-folders")
+async def admin_update_creator_folder_body(body: dict, admin: dict = Depends(_require_exam_admin)):
+    folder_id = str(body.get("id", ""))
+    if not folder_id:
+        raise HTTPException(422, "folder id is required")
+    return await admin_update_creator_folder(folder_id, body, admin)
+
+
+@app.delete("/api/admin/creator-folders/{folder_id}")
+async def admin_delete_creator_folder(folder_id: str, creator_slug: str = "kapaglobal-desk", admin: dict = Depends(_require_exam_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", creator_slug.lower())
+    folders = await _list_creator_folders(slug, "")
+    deleting = {folder_id}
+    for _ in range(20):
+        children = {str(row["id"]) for row in folders if str(row.get("parent_id", "")) in deleting}
+        if children <= deleting:
+            break
+        deleting.update(children)
+    result = await db.exam_folders.delete_many({"creator_slug": slug, "id": {"$in": list(deleting)}})
+    if not result.deleted_count:
+        raise HTTPException(404, "creator folder not found")
+    return {"deleted_count": result.deleted_count}
+
+
+@app.delete("/api/admin/creator-folders")
+async def admin_delete_creator_folder_body(id: str, creator_slug: str = "kapaglobal-desk", admin: dict = Depends(_require_exam_admin)):
+    return await admin_delete_creator_folder(id, creator_slug, admin)
+
+
 @app.get("/api/creators/{slug}/storefront")
 async def creator_storefront(slug: str, request: Request, user: dict | None = Depends(_current_user_optional)):
     slug = re.sub(r"[^a-z0-9-]", "", slug.lower())
@@ -2638,9 +2881,11 @@ async def creator_storefront(slug: str, request: Request, user: dict | None = De
     if scope: query = {"$and": [query, scope]}
     all_reels = await db.exam_reels.find(query, {"_id": 0}).sort("created_at", -1).to_list(2000)
     reels = [item for item in all_reels if str(item.get("teacher_slug", "")).lower() == slug or (partner_id and str(item.get("teacher_id", "")) == partner_id) or _creator_slug(str(item.get("teacher_name", "Creator")), str(item.get("teacher_channel_url", ""))) == slug]
-    if not partner and not reels: raise HTTPException(404, "creator not found")
-    name = str(partner.get("teacher_name") or (reels[0].get("teacher_name") if reels else "Creator"))
+    if not partner and not reels and slug != "kapaglobal-desk" and not await db.exam_folders.find_one({"creator_slug": slug}, {"_id": 1}):
+        raise HTTPException(404, "creator not found")
+    name = str(partner.get("teacher_name") or (reels[0].get("teacher_name") if reels else ("KapaGlobal Desk" if slug == "kapaglobal-desk" else "Creator")))
     channel = str(partner.get("channel_url") or (reels[0].get("teacher_channel_url", "") if reels else ""))
+    await _ensure_creator_folder_seed(slug, partner_id, name)
     linked_test_ids = list({str(item.get("linked_cbt_test_id")) for item in reels if item.get("linked_cbt_test_id")})
     test_query_parts = [{"creator_slug": slug}]
     if partner_id: test_query_parts.extend([{"teacher_id": partner_id}, {"creator_id": partner_id}])
@@ -2648,7 +2893,7 @@ async def creator_storefront(slug: str, request: Request, user: dict | None = De
     tests = await db.tests.find({"$or": test_query_parts}, {"_id": 0}).sort("created_at", -1).to_list(500)
     folders_query: list[dict] = [{"creator_slug": slug}]
     if partner_id: folders_query.extend([{"teacher_id": partner_id}, {"created_by": partner_id}, {"owner_id": partner_id}])
-    folders = await db.exam_folders.find({"$or": folders_query}, {"_id": 0}).sort("order", 1).to_list(300)
+    folders = await db.exam_folders.find({"$or": folders_query}, {"_id": 0}).sort([("order", 1), ("created_at", 1)]).to_list(1000)
     articles = await db.creator_articles.find({"creator_slug": slug, "published": True}, {"_id": 0}).sort("created_at", -1).to_list(300)
     playlists = partner.get("youtube_playlists", []) or []
     if not playlists and channel: playlists = [{"title": "Video Classes & YouTube Channel", "url": channel}]
@@ -2659,7 +2904,7 @@ async def creator_storefront(slug: str, request: Request, user: dict | None = De
         subject = str(folder.get("subject") or folder.get("name") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["folders"].append(folder)
     for test in tests:
         subject = str(test.get("subject") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["tests"].append(test)
-    return jsonable_encoder({"creator": {"slug": slug, "id": partner_id, "name": name, "brand_name": partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "banner_url": partner.get("banner_url", ""), "avatar_url": partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": channel, "followers": followers, "following": following}, "subjects": list(subjects.values()), "tests": tests, "reels": reels, "articles": articles, "playlists": playlists})
+    return jsonable_encoder({"creator": {"slug": slug, "id": partner_id, "name": name, "brand_name": partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "banner_url": partner.get("banner_url", ""), "avatar_url": partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": channel, "followers": followers, "following": following}, "subjects": list(subjects.values()), "folders": folders, "tests": tests, "reels": reels, "articles": articles, "playlists": playlists})
 
 
 @app.put("/api/creators/{slug}/follow")
