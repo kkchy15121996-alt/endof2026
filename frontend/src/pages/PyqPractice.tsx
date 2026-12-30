@@ -30,7 +30,13 @@ export default function PyqPractice() {
 
   const question = useQuery({
     queryKey: ["pyq-next", subject, topic, year, difficulty, lang],
-    queryFn: () => apiGet<QuestionPublic>(withLang(`/questions/next?${params.toString()}`, lang)),
+    queryFn: async () => {
+      const nextQuestion = await apiGet<QuestionPublic>(withLang(`/questions/next?${params.toString()}`, lang));
+      const topicMatches = [nextQuestion.topic, nextQuestion.topic_tag, nextQuestion.chapter]
+        .some((value) => value?.trim().toLocaleLowerCase() === topic.toLocaleLowerCase());
+      if (topic && !topicMatches) throw new Error("The question service returned a result outside the selected topic.");
+      return nextQuestion;
+    },
   });
 
   const attempt = useMutation({
@@ -99,7 +105,7 @@ export default function PyqPractice() {
 
           {question.isError && (
             <div className="py-8 text-center" data-testid="pyq-error">
-              <p className="font-heading text-xl">No question matched that filter.</p>
+              <p className="font-heading text-xl">{topic ? `No question matched “${topic}”.` : "No question matched that filter."}</p>
               <p className="mt-1 text-sm text-slate-500">Loosen the year or subject and try again.</p>
               <button
                 data-testid="pyq-error-reset"
