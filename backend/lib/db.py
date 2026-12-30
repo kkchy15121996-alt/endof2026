@@ -46,6 +46,10 @@ INDEXES: dict[str, list[IndexModel]] = {
                    IndexModel([("exam_group", ASCENDING), ("name", ASCENDING)], name="exam_group_name")],
     "password_resets": [IndexModel([("token_hash", ASCENDING)], name="token_hash", unique=True),
                         IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_recent")],
+    "admin_recovery_attempts": [
+        IndexModel([("key", ASCENDING), ("created_at", DESCENDING)], name="key_recent"),
+        IndexModel([("created_at", ASCENDING)], name="attempt_ttl", expireAfterSeconds=3600),
+    ],
     "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
                IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_recent"),
                IndexModel([("payment.status", ASCENDING)], name="pay_status")],

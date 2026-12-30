@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check, Loader2, LockKeyhole, Mail, MessageCircle, Smartphone, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
-import { apiAuthPost, apiGet, ApiError, ApiTimeoutError, type AuthRequestState } from "@/lib/api";
+import { apiAuthPost, apiGet, ApiError, ApiTimeoutError, type AuthRequestState, wakeBackend } from "@/lib/api";
 import { beginSession } from "@/lib/session";
 import type { AuthResponse } from "@/lib/types";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
@@ -30,6 +30,7 @@ type PublicSettings = {
 type Mode = "login" | "signup";
 type Method = "phone" | "email" | "password";
 type OtpChannel = "sms" | "whatsapp" | "email";
+const SUPER_ADMIN_EMAIL = "kkchy15121996@gmail.com";
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiTimeoutError || error instanceof TypeError || (error instanceof Error && error.message === "Failed to fetch")) {
@@ -61,6 +62,10 @@ export default function Login() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [adminRecoveryOpen, setAdminRecoveryOpen] = useState(false);
+  const [adminRecoveryPin, setAdminRecoveryPin] = useState("");
+  const [adminNewPassword, setAdminNewPassword] = useState("");
+  const [adminNewPasswordConfirm, setAdminNewPasswordConfirm] = useState("");
   const [otp, setOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
@@ -70,6 +75,8 @@ export default function Login() {
   const googleButtonRef = useRef<HTMLDivElement | null>(null);
   const [googleError, setGoogleError] = useState("");
   const [authConnectionState, setAuthConnectionState] = useState<AuthRequestState>(null);
+  const isSuperAdminEmail = email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+  const showAdminRecovery = adminRecoveryOpen && mode === "login" && method === "password" && isSuperAdminEmail;
   const settingsGoogleClientId = settings?.auth_integrations?.google_client_id?.trim() || "";
   const environmentGoogleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "";
   const googleClientId = settingsGoogleClientId || environmentGoogleClientId;
@@ -87,6 +94,7 @@ export default function Login() {
     }
   }, [settings?.auth_stage?.default_auth_tab, methodTouched]);
   useEffect(() => { if (resendSeconds <= 0) return; const timer = window.setInterval(() => setResendSeconds(value => Math.max(0, value - 1)), 1000); return () => window.clearInterval(timer); }, [resendSeconds]);
+  useEffect(() => { void wakeBackend(); }, []);
 
   const finish = (session: AuthResponse, message: string) => {
     const isAdmin = session.user.role === "admin" || session.user.is_admin;
@@ -99,9 +107,25 @@ export default function Login() {
   const sendOtp = useMutation({ mutationFn: () => authPost<{ ok: boolean; mode: string; dev_otp?: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { const otpPreview = data.dev_otp || data.testing_otp || ""; setOtpSent(true); setTestingOtp(otpPreview); setOtp(""); setResendSeconds(45); toast.success(otpPreview ? `Testing OTP: ${otpPreview}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
   const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => authPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
   const google = useMutation({ mutationFn: (credential: string) => authPost<AuthResponse>("/auth/google", { credential }), onSuccess: session => finish(session, "Signed in with Google"), onError: error => toast.error(errorMessage(error)) });
-  const login = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/login", { email: email.trim(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
+  const login = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/login", { email: email.trim().toLowerCase(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
   const signup = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
   const demo = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/demo-login", {}), onSuccess: session => finish(session, "Demo student session ready"), onError: error => toast.error(errorMessage(error)) });
+  const adminQuickReset = useMutation({
+    mutationFn: () => authPost<{ ok: boolean }>("/auth/admin-quick-reset", {
+      email: SUPER_ADMIN_EMAIL,
+      new_password: adminNewPassword,
+      recovery_pin: adminRecoveryPin,
+    }),
+    onSuccess: () => {
+      setPassword(adminNewPassword);
+      setAdminRecoveryPin("");
+      setAdminNewPassword("");
+      setAdminNewPasswordConfirm("");
+      setAdminRecoveryOpen(false);
+      toast.success("Super Admin password updated. Sign in with your new password.");
+    },
+    onError: error => toast.error(errorMessage(error)),
+  });
 
   useEffect(() => {
     const clientId = googleClientId;
@@ -166,11 +190,17 @@ export default function Login() {
   const inputClass = "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:ring-4 focus:ring-sky-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-sky-900/40";
   const labelClass = "mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400";
   const sendTargetOtp = () => { if (!target.trim()) return toast.error(method === "email" ? "Enter your email address" : "Enter your mobile number"); if (method === "phone" && target.replace(/\D/g, "").length < 10) return toast.error("Enter a valid 10-digit mobile number"); if (mode === "signup" && !name.trim()) return toast.error("Enter your name to create your account"); sendOtp.mutate(); };
+  const submitAdminRecovery = () => {
+    if (adminNewPassword.length < 8) return toast.error("New password must be at least 8 characters");
+    if (adminNewPassword !== adminNewPasswordConfirm) return toast.error("New passwords do not match");
+    if (!adminRecoveryPin.trim()) return toast.error("Enter the Super Admin recovery PIN");
+    adminQuickReset.mutate();
+  };
   const leftIcons = [Check, LockKeyhole] as const;
   const rightIcons = [MessageCircle, Smartphone] as const;
   const brandName = settings?.brand_name || "KapaGlobal";
   const loginTitle = (stage.login_title || DEFAULT_AUTH_STAGE.login_title).replace("{brand_name}", brandName);
-  return <div className="relative flex h-[100dvh] min-h-[100dvh] items-center justify-center overflow-hidden p-4 text-slate-900 dark:text-white" style={background}>
+  return <div className={`relative flex ${showAdminRecovery ? "min-h-[100dvh] items-start overflow-y-auto py-4" : "h-[100dvh] min-h-[100dvh] items-center overflow-hidden"} justify-center p-4 text-slate-900 dark:text-white`} style={background}>
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true"><div className="absolute left-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-sky-300/20 blur-3xl dark:bg-sky-500/10"/><div className="absolute right-[calc(50%-34rem)] top-1/2 size-[30rem] -translate-y-1/2 rounded-full bg-indigo-300/20 blur-3xl dark:bg-indigo-500/10"/></div>
     {stage.style === "exam_stats" && <div className="absolute left-1/2 top-4 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/70 bg-white/55 px-3 py-1.5 text-[10px] font-semibold text-slate-600 shadow-sm backdrop-blur-xl sm:top-6 sm:text-xs"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500"/>Live exam prep · Daily tests · Progress insights</div>}
     <div className="relative z-10 mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-6 overflow-hidden px-0 lg:grid-cols-[minmax(0,1fr)_400px_minmax(0,1fr)] lg:px-8">
@@ -228,7 +258,7 @@ export default function Login() {
 
       {method==="email"&&<div className="space-y-2.5">{mode==="signup"&&<label className="block"><span className={labelClass}>Your name</span><input data-testid="signup-name-input" autoComplete="name" className={inputClass} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></label>}<label className="block"><span className={labelClass}>Email address</span><div className="relative"><Mail className="absolute left-3 top-3 size-4 text-slate-400"/><input data-testid="email-otp-target" className={`${inputClass} pl-9`} type="email" autoComplete="email" value={target} onChange={event=>setTarget(event.target.value)} placeholder="you@example.com"/></div></label>{otpSent?<OtpEntry otp={otp} setOtp={setOtp} inputRef={otpInput} resendSeconds={resendSeconds} onResend={sendTargetOtp} onVerify={()=>verifyOtp.mutate({code:otp})} verifying={verifyOtp.isPending}/>:<button type="button" onClick={sendTargetOtp} disabled={sendOtp.isPending} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 text-sm font-bold text-white disabled:opacity-60 dark:bg-white dark:text-slate-900"><Mail className="size-4"/>{sendOtp.isPending?"Sending…":"Send Email OTP →"}</button>}</div>}
 
-      {method==="password"&&(mode==="login"?<div className="space-y-2.5"><label className="block"><span className={labelClass}>Email address</span><input id="login-email" data-testid="login-email-input" type="email" autoComplete="email" className={inputClass} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label><label className="block"><span className={labelClass}>Password</span><input id="login-password" data-testid="login-password-input" type="password" autoComplete="current-password" className={inputClass} value={password} onChange={event=>setPassword(event.target.value)} placeholder="Your password" onKeyDown={event=>{if(event.key==="Enter")login.mutate()}}/></label><div className="flex justify-end"><Link to="/reset-password" data-testid="forgot-password-link" className="text-xs font-semibold text-sky-700 hover:underline">Forgot?</Link></div><button type="button" data-testid="login-submit-button" disabled={login.isPending||!email||!password} onClick={()=>login.mutate()} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-60">{login.isPending?"Signing in…":"Login →"}<ArrowRight className="size-4"/></button></div>:<div className="space-y-2.5"><label className="block"><span className={labelClass}>Your name</span><input data-testid="signup-name-input" autoComplete="name" className={inputClass} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></label><label className="block"><span className={labelClass}>Email address</span><input id="signup-email" data-testid="signup-email-input" type="email" autoComplete="email" className={inputClass} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label><label className="block"><span className={labelClass}>Password <span className="normal-case tracking-normal">(8+ characters)</span></span><input id="signup-password" data-testid="signup-password-input" type="password" autoComplete="new-password" className={inputClass} value={password} onChange={event=>setPassword(event.target.value)} placeholder="Create a password"/></label><button type="button" data-testid="signup-submit-button" disabled={signup.isPending||!name||!email||password.length<8} onClick={()=>signup.mutate()} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60">{signup.isPending?"Creating account…":"Create account →"}<ArrowRight className="size-4"/></button></div>)}
+      {method==="password"&&(mode==="login"?<div className="space-y-2.5"><label className="block"><span className={labelClass}>Email address</span><input id="login-email" data-testid="login-email-input" type="email" autoComplete="email" className={inputClass} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label><label className="block"><span className={labelClass}>Password</span><input id="login-password" data-testid="login-password-input" type="password" autoComplete="current-password" className={inputClass} value={password} onChange={event=>setPassword(event.target.value)} placeholder="Your password" onKeyDown={event=>{if(event.key==="Enter")login.mutate()}}/></label><div className="space-y-1"><div className="flex justify-end"><Link to="/reset-password" data-testid="forgot-password-link" className="text-xs font-semibold text-sky-700 hover:underline">Forgot?</Link></div>{isSuperAdminEmail&&<button type="button" aria-expanded={adminRecoveryOpen} aria-controls="admin-recovery-form" data-testid="admin-recovery-toggle" onClick={()=>setAdminRecoveryOpen(open=>!open)} className="text-right text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-300">Super Admin Recovery / Set New Admin Password</button>}</div>{adminRecoveryOpen&&isSuperAdminEmail&&<div id="admin-recovery-form" className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 dark:border-indigo-900 dark:bg-indigo-950/30"><p className="text-[10px] leading-relaxed text-slate-600 dark:text-slate-300">Enter the recovery PIN configured securely on the backend. It must be a separate 16+ character secret.</p><label className="block"><span className={labelClass}>Recovery PIN</span><input data-testid="admin-recovery-pin" type="password" autoComplete="one-time-code" className={inputClass} value={adminRecoveryPin} onChange={event=>setAdminRecoveryPin(event.target.value)} /></label><label className="block"><span className={labelClass}>New password</span><input data-testid="admin-new-password" type="password" autoComplete="new-password" className={inputClass} value={adminNewPassword} onChange={event=>setAdminNewPassword(event.target.value)} /></label><label className="block"><span className={labelClass}>Confirm new password</span><input data-testid="admin-new-password-confirm" type="password" autoComplete="new-password" className={inputClass} value={adminNewPasswordConfirm} onChange={event=>setAdminNewPasswordConfirm(event.target.value)} /></label><button type="button" data-testid="admin-recovery-submit" disabled={adminQuickReset.isPending} onClick={submitAdminRecovery} className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-indigo-700 text-xs font-bold text-white disabled:opacity-60">{adminQuickReset.isPending?<Loader2 className="size-4 animate-spin"/>:null}{adminQuickReset.isPending?"Resetting password…":"Set New Admin Password"}</button></div>}<button type="button" data-testid="login-submit-button" disabled={login.isPending||!email||!password} onClick={()=>login.mutate()} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-60">{login.isPending?"Signing in…":"Login →"}<ArrowRight className="size-4"/></button></div>:<div className="space-y-2.5"><label className="block"><span className={labelClass}>Your name</span><input data-testid="signup-name-input" autoComplete="name" className={inputClass} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></label><label className="block"><span className={labelClass}>Email address</span><input id="signup-email" data-testid="signup-email-input" type="email" autoComplete="email" className={inputClass} value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/></label><label className="block"><span className={labelClass}>Password <span className="normal-case tracking-normal">(8+ characters)</span></span><input id="signup-password" data-testid="signup-password-input" type="password" autoComplete="new-password" className={inputClass} value={password} onChange={event=>setPassword(event.target.value)} placeholder="Create a password"/></label><button type="button" data-testid="signup-submit-button" disabled={signup.isPending||!name||!email||password.length<8} onClick={()=>signup.mutate()} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60">{signup.isPending?"Creating account…":"Create account →"}<ArrowRight className="size-4"/></button></div>)}
 
       {testingOtp&&otpSent&&<p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">Testing OTP preview: {testingOtp}</p>}
       <p className="mt-3 text-center text-[10px] leading-relaxed text-slate-400">By continuing, you agree to our terms and privacy policy.</p>

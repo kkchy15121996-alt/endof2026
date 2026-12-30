@@ -24,7 +24,32 @@ class MemoryUsers:
 
     async def update_one(self, query, update, **_kwargs):
         if self.document and all(self.document.get(key) == value for key, value in query.items()):
-            self.document.update(update["$set"])
+            self.document.update(update.get("$set", {}))
+            for key in update.get("$unset", {}):
+                self.document.pop(key, None)
+
+
+class MemoryRecoveryAttempts:
+    def __init__(self):
+        self.records = []
+
+    async def insert_one(self, record):
+        self.records.append(record)
+
+    async def count_documents(self, query):
+        cutoff = query["created_at"]["$gt"]
+        return sum(
+            record["key"] == query["key"] and record["created_at"] > cutoff
+            for record in self.records
+        )
+
+
+class MemorySessions:
+    def __init__(self):
+        self.deleted_user_ids = []
+
+    async def delete_many(self, query):
+        self.deleted_user_ids.append(query["user_id"])
 
 
 def _request() -> Request:
@@ -194,6 +219,113 @@ async def test_password_login_accepts_legacy_hashed_password_field(monkeypatch) 
 
     assert result.user.email == "student@example.com"
     assert result.token == "test-session-token"
+
+
+@pytest.mark.asyncio
+async def test_super_admin_login_accepts_legacy_hash_even_if_current_hash_is_malformed(monkeypatch) -> None:
+    monkeypatch.delenv("ADMIN_DEFAULT_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    users = MemoryUsers({
+        "id": "admin-id",
+        "name": "Old Admin",
+        "email": SUPER_ADMIN_EMAIL,
+        "password_hash": "malformed-old-hash",
+        "hashed_password": hash_password("correct legacy password"),
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc),
+    })
+    _patch_auth_dependencies(monkeypatch, users)
+
+    async def seed_admin():
+        return None
+
+    monkeypatch.setattr(auth_routes, "seed_admin", seed_admin)
+    result = await auth_routes.login(
+        UserLogin(email=f" {SUPER_ADMIN_EMAIL.upper()} ", password="correct legacy password"),
+        _request(),
+        Response(),
+    )
+
+    assert result.user.email == SUPER_ADMIN_EMAIL
+    assert result.user.name == "Super Admin"
+    assert result.user.role == "admin"
+    assert users.document["email_verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_super_admin_quick_reset_sets_new_hash_and_clears_existing_sessions(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_RECOVERY_PIN", "dedicated-admin-recovery-pin-123")
+    users = MemoryUsers({
+        "id": "admin-id",
+        "name": "Old Admin",
+        "email": SUPER_ADMIN_EMAIL,
+        "password_hash": "malformed-old-hash",
+        "hashed_password": "legacy-hash",
+        "role": "student",
+        "is_active": False,
+    })
+    attempts = MemoryRecoveryAttempts()
+    sessions = MemorySessions()
+    _patch_auth_dependencies(monkeypatch, users)
+    auth_routes.db.admin_recovery_attempts = attempts
+    auth_routes.db.sessions = sessions
+
+    async def seed_admin():
+        return None
+
+    monkeypatch.setattr(auth_routes, "seed_admin", seed_admin)
+    result = await auth_routes.reset_admin_password(
+        auth_routes.AdminQuickResetIn(
+            email=f" {SUPER_ADMIN_EMAIL.upper()} ",
+            new_password="new-secure-admin-password",
+            recovery_pin="dedicated-admin-recovery-pin-123",
+        ),
+        _request(),
+    )
+
+    assert result == {"ok": True}
+    assert users.document["name"] == "Super Admin"
+    assert users.document["role"] == "admin"
+    assert users.document["is_admin"] is True
+    assert users.document["is_active"] is True
+    assert users.document["email_verified"] is True
+    assert "hashed_password" not in users.document
+    assert auth_routes.verify_password("new-secure-admin-password", users.document["password_hash"])
+    assert sessions.deleted_user_ids == ["admin-id"]
+
+
+@pytest.mark.asyncio
+async def test_admin_quick_reset_fails_closed_without_recovery_pin(monkeypatch) -> None:
+    monkeypatch.delenv("ADMIN_RECOVERY_PIN", raising=False)
+    _patch_auth_dependencies(monkeypatch, MemoryUsers())
+
+    with pytest.raises(HTTPException) as error:
+        await auth_routes.reset_admin_password(
+            auth_routes.AdminQuickResetIn(
+                email=SUPER_ADMIN_EMAIL,
+                new_password="new-secure-admin-password",
+                recovery_pin="some-recovery-pin-value",
+            ),
+            _request(),
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail == "Super Admin password recovery is not configured"
+
+
+@pytest.mark.asyncio
+async def test_admin_recovery_limits_attempts_per_client(monkeypatch) -> None:
+    _patch_auth_dependencies(monkeypatch, MemoryUsers())
+    attempts = MemoryRecoveryAttempts()
+    auth_routes.db.admin_recovery_attempts = attempts
+    now = datetime.now(timezone.utc)
+
+    for _ in range(5):
+        await auth_routes._check_admin_recovery_rate_limit(_request(), now)
+    with pytest.raises(HTTPException) as error:
+        await auth_routes._check_admin_recovery_rate_limit(_request(), now)
+
+    assert error.value.status_code == 429
 
 
 @pytest.mark.asyncio

@@ -33,7 +33,7 @@ from lib.db import db
 from lib.tenant import tenant_id_for_host
 from emailer import send_email
 from models.auth import AuthResponse, ForgotPassword, PasswordChange, ResetPassword, UserCreate, UserLogin, UserOut
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 from auth_providers import get_auth_config, send_otp, verify_otp
 
 router = APIRouter(prefix="/auth")
@@ -55,6 +55,12 @@ class VerifyOtpIn(BaseModel):
 
 class GoogleAuthIn(BaseModel):
     credential: str = ""
+
+
+class AdminQuickResetIn(BaseModel):
+    email: EmailStr
+    new_password: str = Field(min_length=8, max_length=128)
+    recovery_pin: str = Field(min_length=1, max_length=256)
 
 
 DEMO_STUDENT_EMAIL = "demo@kapaglobal.in"
@@ -337,8 +343,16 @@ async def login(input: UserLogin, request: Request, response: Response):
     if email == SUPER_ADMIN_EMAIL:
         await seed_admin()
     doc = await db.users.find_one({"email": email})
-    stored_hash = (doc.get("password_hash") or doc.get("hashed_password", "")) if doc else ""
-    password_matches = verify_password(input.password, stored_hash)
+    stored_hashes = (
+        (doc.get("password_hash"), doc.get("hashed_password"))
+        if doc
+        else ()
+    )
+    password_matches = any(
+        verify_password(input.password, stored_hash)
+        for stored_hash in stored_hashes
+        if isinstance(stored_hash, str) and stored_hash
+    )
     if email == SUPER_ADMIN_EMAIL:
         admin_password = os.getenv("ADMIN_DEFAULT_PASSWORD") or os.getenv("ADMIN_PASSWORD", "")
         environment_password_matches = bool(admin_password) and secrets.compare_digest(input.password, admin_password)
@@ -350,6 +364,8 @@ async def login(input: UserLogin, request: Request, response: Response):
             )
             doc["password_hash"] = password_hash
             password_matches = True
+        if not doc:
+            raise HTTPException(status_code=503, detail="Super Admin account could not be initialized")
     if not doc or not password_matches:
         detail = (
             "Incorrect password. Click Forgot? or use Email OTP to login."
@@ -360,9 +376,14 @@ async def login(input: UserLogin, request: Request, response: Response):
     if doc.get("is_active", True) is not True:
         raise HTTPException(status_code=403, detail="This account is inactive")
     if email == SUPER_ADMIN_EMAIL:
-        if doc.get("is_verified") is not True or doc.get("email_verified") is not True:
-            raise HTTPException(status_code=403, detail="Super Admin email verification is required")
-        admin_fields = {"role": "admin", "is_admin": True, "is_active": True}
+        admin_fields = {
+            "name": "Super Admin",
+            "role": "admin",
+            "is_admin": True,
+            "is_active": True,
+            "is_verified": True,
+            "email_verified": True,
+        }
         await db.users.update_one({"id": doc["id"]}, {"$set": admin_fields})
         doc.update(admin_fields)
     await _touch_auth_activity(doc)
@@ -464,6 +485,59 @@ async def forgot_password(input: ForgotPassword):
         await send_email(to=[user["email"]], subject=f"Reset your {brand} password", html=html, from_name=brand)
     except Exception as exc:  # never leak send failures (or account existence) to the caller
         logger.warning("password reset email failed: %s", exc)
+    return {"ok": True}
+
+
+async def _check_admin_recovery_rate_limit(request: Request, now: datetime) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+    await db.admin_recovery_attempts.insert_one({"key": rate_key, "created_at": now})
+    recent_attempts = await db.admin_recovery_attempts.count_documents({
+        "key": rate_key,
+        "created_at": {"$gt": now - timedelta(minutes=15)},
+    })
+    if recent_attempts > 5:
+        raise HTTPException(status_code=429, detail="Too many recovery attempts. Try again later.")
+
+
+@router.post("/reset-admin-password")
+@router.post("/admin-quick-reset")
+async def reset_admin_password(input: AdminQuickResetIn, request: Request):
+    email = input.email.strip().lower()
+    if email != SUPER_ADMIN_EMAIL:
+        raise HTTPException(status_code=403, detail="Admin password recovery is only available for Super Admin")
+
+    expected_pin = os.getenv("ADMIN_RECOVERY_PIN", "").strip()
+    if len(expected_pin) < 16:
+        raise HTTPException(status_code=503, detail="Super Admin password recovery is not configured")
+    bootstrap_password = os.getenv("ADMIN_DEFAULT_PASSWORD") or os.getenv("ADMIN_PASSWORD", "")
+    if bootstrap_password and secrets.compare_digest(expected_pin, bootstrap_password):
+        raise HTTPException(status_code=503, detail="Admin recovery PIN must differ from the bootstrap password")
+
+    now = datetime.now(timezone.utc)
+    await _check_admin_recovery_rate_limit(request, now)
+    if not secrets.compare_digest(input.recovery_pin.strip(), expected_pin):
+        raise HTTPException(status_code=401, detail="Invalid admin recovery credentials")
+
+    await seed_admin()
+    admin = await db.users.find_one({"email": SUPER_ADMIN_EMAIL})
+    if not admin:
+        raise HTTPException(status_code=503, detail="Super Admin account could not be initialized")
+    fields = {
+        "name": "Super Admin",
+        "email": SUPER_ADMIN_EMAIL,
+        "password_hash": hash_password(input.new_password),
+        "role": "admin",
+        "is_admin": True,
+        "is_active": True,
+        "is_verified": True,
+        "email_verified": True,
+    }
+    await db.users.update_one(
+        {"id": admin["id"]},
+        {"$set": fields, "$unset": {"hashed_password": ""}},
+    )
+    await db.sessions.delete_many({"user_id": admin["id"]})
     return {"ok": True}
 
 
