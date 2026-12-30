@@ -1,6 +1,7 @@
 import { Navigate } from "react-router-dom";
 import { useMe } from "@/hooks/useMe";
 import { PageLoader } from "@/components/AppShell";
+import { canAccessAdmin } from "@/lib/persistedUser";
 
 // Gates signed-in pages. On the static CDN build (no backend) the /auth/me call fails,
 // so we treat a hard network error the same as signed-out — never a blank page.
@@ -13,9 +14,9 @@ export default function RequireAuth({ children, redirectTo = "/login" }: { child
 
 export function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { data: me, isLoading, isError } = useMe();
-  if (isLoading) return <PageLoader label="Checking your permissions" />;
-  if (isError || !me) return <Navigate to="/login" replace />;
-  if (me.role !== "admin" && me.role !== "manager" && !me.is_admin) {
+  if (isLoading && !me) return <PageLoader label="Checking your permissions" />;
+  if (!me || (isError && !canAccessAdmin(me))) return <Navigate to="/login" replace />;
+  if (!canAccessAdmin(me)) {
     return <Navigate to="/" replace />;
   }
 

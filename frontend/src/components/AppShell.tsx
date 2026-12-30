@@ -3,12 +3,13 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, Flame, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, Sun,
+  ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, Flame, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, ShieldCheck, Sun,
   MessageCircle, Newspaper, PenLine, Phone, Settings, Smartphone, Target, Zap, ClipboardList, Bot, Megaphone,
   Package, ShoppingBag, Sparkles, SquarePlay, Coins,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
+import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { usePublicSiteSettings, useSite } from "@/hooks/useSite";
 import { useAlertFeed } from "@/hooks/useAccess";
@@ -380,7 +381,7 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     { label: "AI Mentor", to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
     { label: "Study Material", to: "/study-material", Icon: BookOpen, iconStyle: "bg-teal-50 text-teal-600" },
   ];
-  const isAdmin = me?.role === "admin" || me?.role === "manager" || me?.is_admin;
+  const isAdmin = canAccessAdmin(me);
   const tileClass = "flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-slate-200/80 bg-white p-3 text-left text-xs font-bold text-slate-700 shadow-[0_4px_14px_-10px_rgba(15,23,42,.45)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md";
   return (
     <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
@@ -415,7 +416,7 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
           ))}
         </div>
       </div>}
-      {isAdmin && <NavLink to="/admin" onClick={onNavigate} data-testid="mobile-nav-admin" className="col-span-2 flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-slate-700"><Settings className="size-4 text-slate-500" />Admin</NavLink>}
+      {isAdmin && <NavLink to="/admin" onClick={onNavigate} data-testid="mobile-nav-admin" aria-label="Open Admin Panel" className="col-span-2 flex items-center gap-3 rounded-2xl border border-indigo-300 bg-gradient-to-r from-indigo-700 to-violet-700 p-3 text-sm font-black text-white shadow-lg shadow-indigo-900/15"><ShieldCheck className="size-5" />Admin Panel<ArrowUpRight className="ml-auto size-4"/></NavLink>}
     </nav>
   );
 }
@@ -467,8 +468,10 @@ function UserArea() {
       </div>
     );
   }
+  const hasAdminPanel = isControlPanelUser(me);
   return (
     <div className="flex items-center gap-2">
+      {hasAdminPanel && <Link to="/admin" data-testid="header-admin-panel" aria-label="Open Admin Panel" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-800 bg-gradient-to-r from-indigo-700 to-violet-700 px-2 py-2 text-[10px] font-black text-white shadow-md shadow-indigo-900/20 transition hover:-translate-y-0.5 hover:shadow-lg sm:gap-1.5 sm:px-3 sm:text-[11px]"><ShieldCheck className="size-4"/><span>Admin Panel</span></Link>}
       <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3">🪙 <span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"}</span><span className="hidden sm:inline">Coins</span></Link>
       <AlertBell />
       <DropdownMenu>
@@ -480,7 +483,8 @@ function UserArea() {
           </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
-          <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
+          <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{hasAdminPanel ? "Super Admin" : me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
+          {hasAdminPanel && <DropdownMenuItem className="my-1 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-violet-50 p-0 text-indigo-950 focus:bg-indigo-100 focus:text-indigo-950" render={<Link to="/admin" data-testid="menu-admin-control-panel" className="flex w-full items-center gap-3 px-3 py-3 font-black"><span className="grid size-9 place-items-center rounded-lg bg-indigo-700 text-white shadow-sm"><ShieldCheck className="size-5"/></span><span className="min-w-0 flex-1"><span className="block">Super Admin Control Panel</span><span className="mt-0.5 block text-[10px] font-semibold text-indigo-700">Manage the KapaGlobal platform</span></span><ArrowUpRight className="size-4"/></Link>} />}
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link to="/dashboard" data-testid="menu-workspace"><LayoutDashboard className="size-4" /> My Workspace (Dashboard &amp; Analytics)</Link>} />
           <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change Password</DropdownMenuItem>

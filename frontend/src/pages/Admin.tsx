@@ -34,6 +34,7 @@ import { DEFAULT_TEST_UI_CONFIG } from "@/lib/testUi";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
 import { DEFAULT_AUTH_INTEGRATIONS, type AdminAuthIntegrationsSettings, type AuthIntegrationsSettings } from "@/lib/authIntegrations";
 import AdminCoins from "@/components/AdminCoins";
+import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1726,10 +1727,10 @@ export default function Admin() {
   const [activeSection, setActiveSection] = useState(() => new URLSearchParams(window.location.search).get("tab") || (new URLSearchParams(window.location.search).has("user") ? "customers" : "overview"));
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({ dashboard: true });
   useEffect(() => { const folder = ({ overview: "dashboard", tests: "exams", questions: "exams", mains: "exams", materials: "exams", pdf: "builder", "nta-engine": "nta", ca: "news", desks: "news", desk_posts: "news", "eligibility-rules": "news", "official-alerts": "news", reels: "reels", "reel-quiz-diagnostics": "reel-diagnostics", "partner-teachers": "partners", courses: "marketplace", store: "marketplace", orders: "marketplace", payments: "marketplace", shipping: "marketplace", "offers-coins": "offers-coins", "saas-tenants": "saas" } as Record<string, string>)[activeSection]; if (folder) setOpenFolders((current) => ({ ...current, [folder]: true })); }, [activeSection]);
-  const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: me?.role === "admin" || me?.role === "manager" });
+  const { data: adminAccess } = useQuery({ queryKey: ["admin", "access"], queryFn: () => apiGet<{ role: string; permissions: Record<string, Record<string, boolean>> }>("/admin/access"), enabled: canAccessAdmin(me) });
   if (isLoading) return <PageLoader label="Checking admin access" />;
   if (!me) return <Navigate to="/login" replace />;
-  if (me.role !== "admin" && me.role !== "manager") {
+  if (!canAccessAdmin(me)) {
     return <div className={card + " text-center"} data-testid="admin-forbidden"><p className="font-heading text-xl">Admin access only.</p><p className="mt-1 text-sm text-slate-500">This account is not an admin.</p></div>;
   }
   const folders: { id: string; title: string; items: [string, string, string][] }[] = [
@@ -1746,7 +1747,7 @@ export default function Admin() {
     { id: "saas", title: "SaaS Clients & White-Label DNS", items: [["saas-tenants", "Client Approvals & Domains", "saas"]] },
     { id: "branding", title: "Branding, UI Studio & Users", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"], ["media", "Media Library", "media"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["business", "Business & Revenue Analytics", "analytics"], ["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["gst", "GST & Invoice Settings", "gst"], ["account", "Admin Password", "account"]] },
   ];
-  const canView = (module: string) => module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys));
+  const canView = (module: string) => isControlPanelUser(me) || (module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys)));
   return (
     <div className="space-y-6" data-testid="admin-page">
       <div>
