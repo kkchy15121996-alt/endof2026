@@ -621,8 +621,9 @@ export function SiteFooter() {
 }
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
   return (
-    <div className="min-h-svh bg-[#F8FAFC] text-slate-900">
+    <div className={`min-h-svh text-slate-900 ${pathname.startsWith("/teacher/") ? "bg-transparent" : "bg-[#F8FAFC]"}`}>
       <SiteHeader />
       <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-8">{children}</main>
       <SiteFooter />

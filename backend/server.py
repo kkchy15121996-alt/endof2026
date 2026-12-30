@@ -2030,19 +2030,76 @@ async def _youtube_import(source: str, category: str, exam_tags: list[str], teac
     return {"imported_count": created, "skipped_duplicates": skipped, "channel_id": channel_id, "message": f"Synced {created} videos successfully!", "imported": created, "skipped": skipped, "total": len(videos[:15]), "mode": "single" if video_id else "channel_or_playlist"}
 
 
+def _youtube_meta_tags(markup: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for tag in re.findall(r"<meta\b[^>]*>", markup, re.I):
+        key_match = re.search(r"(?:property|name)=[\"']([^\"']+)[\"']", tag, re.I)
+        value_match = re.search(r"content=[\"']([^\"']*)[\"']", tag, re.I)
+        if key_match and value_match:
+            result[key_match.group(1).lower()] = html.unescape(value_match.group(1))
+    return result
+
+
+async def _sync_creator_metadata(source: str, name: str = "", brand: str = "", current_channel: str = "") -> dict[str, str]:
+    source = source.strip()
+    if not source:
+        raise HTTPException(422, "Paste a YouTube channel URL, @handle, channel ID, or video URL")
+    video_id = _youtube_id(source)
+    channel_url = current_channel
+    if video_id:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=12, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            response = await client.get("https://www.youtube.com/oembed", params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"})
+        if response.status_code != 200:
+            raise HTTPException(400, "Could not read public YouTube video metadata")
+        channel_url = str(response.json().get("author_url") or channel_url)
+    elif source.startswith("UC"):
+        channel_url = f"https://www.youtube.com/channel/{source}"
+    elif source.startswith(("@", "youtube.com/@", "www.youtube.com/@")):
+        value = source if source.startswith("@") else source.split("youtube.com/", 1)[-1]
+        channel_url = f"https://www.youtube.com/{value}"
+    elif source.startswith("http"):
+        channel_url = source
+    else:
+        channel_url = f"https://www.youtube.com/{source.lstrip('/')}"
+    async with httpx.AsyncClient(follow_redirects=True, timeout=15, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"}) as client:
+        page = await client.get(channel_url)
+    if page.status_code != 200:
+        raise HTTPException(400, f"YouTube channel page returned HTTP {page.status_code}")
+    markup = page.text
+    tags = _youtube_meta_tags(markup)
+    channel_id_match = re.search(r'"(?:channelId|externalId)"\s*:\s*"(UC[A-Za-z0-9_-]{22})"', markup)
+    channel_id = channel_id_match.group(1) if channel_id_match else ""
+    avatar = tags.get("og:image", "")
+    avatar_match = re.search(r'"avatar"\s*:\s*\{\s*"thumbnails"\s*:\s*\[\s*\{\s*"url"\s*:\s*"([^\"]+)', markup)
+    if avatar_match: avatar = avatar_match.group(1).replace("\\u0026", "&")
+    banner = tags.get("channel.banner", "")
+    banner_match = re.search(r'"banner"\s*:\s*\{.*?"thumbnails"\s*:\s*\[\s*\{\s*"url"\s*:\s*"([^\"]+)', markup, re.S)
+    if banner_match: banner = banner_match.group(1).replace("\\u0026", "&")
+    channel_name = tags.get("og:title") or tags.get("title") or name or "YouTube Creator"
+    bio = tags.get("og:description") or tags.get("description") or ""
+    if channel_id and "/channel/" not in channel_url:
+        # Keep the public handle URL when present; the resolved ID is returned separately.
+        pass
+    return {"channel_url": channel_url, "channel_id": channel_id, "name": channel_name[:160], "brand_name": brand or channel_name[:160], "avatar_url": avatar, "banner_url": banner, "bio": bio[:1200], "featured_video_url": f"https://www.youtube.com/watch?v={video_id}" if video_id else ""}
+
+
 async def _seed_reels():
-    if await db.exam_reels.count_documents({}) > 0:
-        return
     now = datetime.now(timezone.utc)
     samples = [
         {"id":"reel-pib-1","title":"PIB: New SSC exam alert","summary":"SSC has released a fresh schedule update. Check the official notice before planning your next mock.","category":"Exam Alerts","exam_tags":["SSC"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4","thumbnail_url":"https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=600","source_name":"PIB India","source_url":"https://pib.gov.in","teacher_name":"KapaGlobal Desk","teacher_brand":"KapaGlobal Exam News","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@PIBIndia","audio_url":"","audio_title":"","custom_cta_label":"Open Official Notice","custom_cta_url":"https://pib.gov.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
         {"id":"reel-polity-1","title":"Article 14 in 45 seconds","summary":"Equality before law and equal protection explained with the exact exam trap.","category":"Polity & Economy","exam_tags":["SSC","UPSC"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4","thumbnail_url":"https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=600","source_name":"Constitution of India","source_url":"https://legislative.gov.in","teacher_name":"Sharma Sir","teacher_brand":"GS by Sharma Sir","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@UPSCOfficial","audio_url":"","audio_title":"","custom_cta_label":"Open Constitution Source","custom_cta_url":"https://legislative.gov.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
-        {"id":"reel-trick-1","title":"Number Series: 3-second elimination","summary":"Spot the second-level difference before you calculate. A 10-second SSC shortcut.","category":"Maths/Reasoning Tricks","exam_tags":["SSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4","thumbnail_url":"https://images.unsplash.com/photo-1509228468518-180dd4864904?w=600","source_name":"SSC","source_url":"https://ssc.gov.in","teacher_name":"Ravi Sir","teacher_brand":"Reasoning Rush","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@SSCOfficial","audio_url":"","audio_title":"","custom_cta_label":"Open SSC Official","custom_cta_url":"https://ssc.gov.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-trick-1","title":"Number Series: 3-second elimination","summary":"Spot the second-level difference before you calculate. A 10-second SSC shortcut.","category":"Maths/Reasoning Tricks","exam_tags":["SSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4","thumbnail_url":"https://images.unsplash.com/photo-1509228468518-180dd4864904?w=600","source_name":"SSC","source_url":"https://ssc.gov.in","teacher_name":"Ravi Sir","teacher_brand":"Reasoning Rush","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@SSCOfficial","audio_url":"","audio_title":"","custom_cta_label":"Open SSC Official","custom_cta_url":"https://ssc.gov.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
         {"id":"reel-current-1","title":"Today’s current affair: one-minute recap","summary":"A crisp exam-linked recap with the exact why-it-matters angle.","category":"Current Affairs","exam_tags":["UPSC","SSC","Banking"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4","thumbnail_url":"https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=600","source_name":"The Hindu","source_url":"https://thehindu.com","teacher_name":"Neha Ma'am","teacher_brand":"Current Affairs by Neha","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@PIBIndia","audio_url":"","audio_title":"","custom_cta_label":"Read Full Article","custom_cta_url":"https://thehindu.com","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
         {"id":"reel-motiv-1","title":"Rank pressure: reset in 60 seconds","summary":"Your next attempt is not a verdict. It is a data point. Reset, revise, return.","category":"Motivational","exam_tags":["SSC","UPSC","Railways","Banking"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4","thumbnail_url":"https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600","source_name":"KapaGlobal Mentor","source_url":"https://kapaglobal.in","teacher_name":"KapaGlobal Mentor","teacher_brand":"Exam Mindset","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@PIBIndia","audio_url":"","audio_title":"","custom_cta_label":"Open Mentor Dashboard","custom_cta_url":"https://kapaglobal.in/dashboard","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
-        {"id":"reel-nta-1","title":"NTA exam update: official notice check","summary":"Before you plan your date, open the exact official notice and verify the schedule.","category":"Exam Alerts","exam_tags":["NTA","CUET","JEE Main","NEET"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4","thumbnail_url":"https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=600","source_name":"NTA","source_url":"https://www.nta.ac.in","teacher_name":"KapaGlobal Desk","teacher_brand":"NTA Exam Updates","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@NTAOfficial","audio_url":"","audio_title":"","custom_cta_label":"Open NTA Official","custom_cta_url":"https://www.nta.ac.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
+        {"id":"reel-nta-1","title":"NTA exam update: official notice check","summary":"Before you plan your date, open the exact official notice and verify the schedule.","category":"Exam Alerts","exam_tags":["NTA","CUET","JEE Main","NEET"],"media_type":"mp4_url","video_url":"https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4","thumbnail_url":"https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=600","source_name":"NTA","source_url":"https://www.nta.ac.in","teacher_name":"KapaGlobal Desk","teacher_brand":"NTA Exam Updates","teacher_logo_url":"","teacher_channel_url":"https://www.youtube.com/@NTAOfficial","audio_url":"","audio_title":"","custom_cta_label":"Open NTA Official","custom_cta_url":"https://www.nta.ac.in","likes_count":0,"liked_by":[],"comments":[],"shares_count":0,"status":"approved","created_at":now},
     ]
-    await db.exam_reels.insert_many(samples)
+    for sample in samples:
+        sample["thumbnail_url"] = ""
+        existing = await db.exam_reels.find_one({"id": sample["id"]}, {"_id": 1})
+        if existing:
+            await db.exam_reels.update_one({"id": sample["id"]}, {"$set": {"media_type": "mp4_url", "video_url": sample["video_url"], "thumbnail_url": ""}})
+        else:
+            await db.exam_reels.insert_one(sample)
 
 
 @app.get("/api/reels")
@@ -2608,6 +2665,83 @@ async def partner_my_reels(user: dict = Depends(_require_partner)):
     return {"reels": reels}
 
 
+CREATOR_PROFILE_FIELDS = {"name", "brand_name", "bio", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_id", "featured_video_title", "glass_opacity", "ambient_motion_enabled", "handle", "youtube_playlists"}
+
+
+def _creator_profile_values(body: dict) -> dict:
+    updates = {key: body[key] for key in CREATOR_PROFILE_FIELDS if key in body}
+    for key in ("name", "brand_name", "bio", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_title", "handle"):
+        if key in updates: updates[key] = str(updates[key] or "").strip()[:4000]
+    if "glass_opacity" in updates: updates["glass_opacity"] = max(0.55, min(0.95, float(updates["glass_opacity"])))
+    if "ambient_motion_enabled" in updates: updates["ambient_motion_enabled"] = bool(updates["ambient_motion_enabled"])
+    video_id = _youtube_id(str(updates.get("featured_video_url", "")))
+    if video_id: updates["featured_video_id"] = video_id
+    return updates
+
+
+@app.get("/api/partner/profile")
+async def partner_creator_profile(user: dict = Depends(_require_partner)):
+    teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}, {"_id": 0}) or {}
+    slug = _creator_slug(str(teacher.get("teacher_name") or user.get("name") or "Creator"), str(teacher.get("channel_url", "")))
+    saved = await db.creator_profiles.find_one({"creator_slug": slug}, {"_id": 0}) or {}
+    return jsonable_encoder({"creator_slug": slug, "name": teacher.get("teacher_name") or user.get("name", "Creator"), "brand_name": teacher.get("brand_name", ""), "channel_url": teacher.get("channel_url", ""), "avatar_url": teacher.get("logo_url", ""), "bio": teacher.get("bio", ""), "glass_opacity": 0.78, "ambient_motion_enabled": True, **saved})
+
+
+@app.put("/api/partner/profile")
+async def partner_update_creator_profile(body: dict, user: dict = Depends(_require_partner)):
+    teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
+    slug = _creator_slug(str(teacher.get("teacher_name") or user.get("name") or "Creator"), str(teacher.get("channel_url", "")))
+    updates = _creator_profile_values(body)
+    partner_updates = {}
+    for field in ("name", "brand_name", "channel_url", "avatar_url", "bio"):
+        if field in updates:
+            partner_updates[{"name": "teacher_name", "avatar_url": "logo_url"}.get(field, field)] = updates[field]
+    if partner_updates: await db.partner_teachers.update_one({"id": user.get("partner_id")}, {"$set": partner_updates})
+    await db.creator_profiles.update_one({"creator_slug": slug}, {"$set": {"creator_slug": slug, **updates, "updated_at": datetime.now(timezone.utc)}}, upsert=True)
+    return {"creator_slug": slug, **updates}
+
+
+@app.post("/api/partner/channel/sync")
+async def partner_sync_creator_channel(body: dict, request: Request, user: dict = Depends(_require_partner)):
+    teacher = await db.partner_teachers.find_one({"id": user.get("partner_id")}) or {}
+    metadata = await _sync_creator_metadata(str(body.get("source", "")), str(teacher.get("teacher_name") or user.get("name", "")), str(teacher.get("brand_name", "")), str(teacher.get("channel_url", "")))
+    slug = _creator_slug(metadata["name"], metadata["channel_url"])
+    profile = {**metadata, "name": metadata["name"], "handle": metadata["channel_url"].rstrip("/").split("/")[-1], "creator_slug": slug}
+    await db.partner_teachers.update_one({"id": user.get("partner_id")}, {"$set": {"teacher_name": metadata["name"], "brand_name": metadata["brand_name"], "channel_url": metadata["channel_url"], "logo_url": metadata["avatar_url"], "bio": metadata["bio"]}})
+    await db.creator_profiles.update_one({"creator_slug": slug}, {"$set": {**profile, "updated_at": datetime.now(timezone.utc)}}, upsert=True)
+    import_result = await _youtube_import(str(body.get("source", "")), str(body.get("category", "Current Affairs")), [str(x) for x in body.get("exam_tags", ["SSC", "UPSC"])], metadata["name"], metadata["brand_name"], metadata["channel_url"], metadata["bio"], "approved", str(user.get("partner_id", "")), await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host")))
+    return {"profile": profile, "sync": import_result}
+
+
+@app.get("/api/admin/creator-profile")
+async def admin_get_creator_profile(creator_slug: str = "kapaglobal-desk", admin: dict = Depends(_require_super_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", creator_slug.lower())
+    return jsonable_encoder(await db.creator_profiles.find_one({"creator_slug": slug}, {"_id": 0}) or {"creator_slug": slug, "name": "KapaGlobal Desk", "brand_name": "KapaGlobal", "glass_opacity": 0.78, "ambient_motion_enabled": True})
+
+
+@app.put("/api/admin/creator-profile")
+async def admin_save_creator_profile(body: dict, admin: dict = Depends(_require_super_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", str(body.get("creator_slug", "kapaglobal-desk")).lower())
+    if not slug: raise HTTPException(422, "creator_slug is required")
+    updates = _creator_profile_values(body)
+    await db.creator_profiles.update_one({"creator_slug": slug}, {"$set": {"creator_slug": slug, **updates, "updated_at": datetime.now(timezone.utc)}}, upsert=True)
+    return {"creator_slug": slug, **updates}
+
+
+@app.post("/api/admin/creator-channel/sync")
+async def admin_sync_creator_channel(body: dict, request: Request, admin: dict = Depends(_require_super_admin)):
+    slug = re.sub(r"[^a-z0-9-]", "", str(body.get("creator_slug", "kapaglobal-desk")).lower())
+    current = await db.creator_profiles.find_one({"creator_slug": slug}) or {}
+    metadata = await _sync_creator_metadata(str(body.get("source", "")), str(current.get("name", "KapaGlobal Desk")), str(current.get("brand_name", "KapaGlobal")), str(current.get("channel_url", "")))
+    profile = {"creator_slug": slug, **metadata, "handle": metadata["channel_url"].rstrip("/").split("/")[-1]}
+    await db.creator_profiles.update_one({"creator_slug": slug}, {"$set": {**profile, "updated_at": datetime.now(timezone.utc)}}, upsert=True)
+    partner = await db.partner_teachers.find_one({"$or": [{"slug": slug}, {"channel_url": current.get("channel_url", "__none__")}]})
+    teacher_id = str(partner.get("id", "")) if partner else ""
+    if partner: await db.partner_teachers.update_one({"id": teacher_id}, {"$set": {"teacher_name": metadata["name"], "brand_name": metadata["brand_name"], "channel_url": metadata["channel_url"], "logo_url": metadata["avatar_url"], "bio": metadata["bio"]}})
+    sync = await _youtube_import(str(body.get("source", "")), str(body.get("category", "Current Affairs")), [str(x) for x in body.get("exam_tags", ["SSC", "UPSC"])], metadata["name"], metadata["brand_name"], metadata["channel_url"], metadata["bio"], "approved", teacher_id, await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host")))
+    return {"profile": profile, "sync": sync}
+
+
 @app.get("/api/partner/articles")
 async def partner_creator_articles(user: dict = Depends(_require_partner)):
     return {"articles": await db.creator_articles.find({"teacher_id": str(user.get("partner_id", ""))}, {"_id": 0}).sort("created_at", -1).to_list(200)}
@@ -2904,7 +3038,11 @@ async def creator_storefront(slug: str, request: Request, user: dict | None = De
         subject = str(folder.get("subject") or folder.get("name") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["folders"].append(folder)
     for test in tests:
         subject = str(test.get("subject") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["tests"].append(test)
-    return jsonable_encoder({"creator": {"slug": slug, "id": partner_id, "name": name, "brand_name": partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "banner_url": partner.get("banner_url", ""), "avatar_url": partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": channel, "followers": followers, "following": following}, "subjects": list(subjects.values()), "folders": folders, "tests": tests, "reels": reels, "articles": articles, "playlists": playlists})
+    profile = await db.creator_profiles.find_one({"creator_slug": slug}, {"_id": 0}) or {}
+    featured_url = str(profile.get("featured_video_url") or (reels[0].get("video_url", "") if reels else ""))
+    featured_id = str(profile.get("featured_video_id") or _youtube_id(featured_url))
+    creator = {"slug": slug, "id": partner_id, "name": profile.get("name") or name, "brand_name": profile.get("brand_name") or partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": profile.get("bio") or partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "banner_url": profile.get("banner_url") or partner.get("banner_url", ""), "avatar_url": profile.get("avatar_url") or partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": profile.get("channel_url") or channel, "followers": followers, "following": following, "handle": profile.get("handle") or (channel.rstrip("/").split("/")[-1] if channel else slug), "featured_video_url": featured_url, "featured_video_id": featured_id, "featured_video_title": profile.get("featured_video_title") or (reels[0].get("title", "Featured lesson") if reels else "Featured lesson"), "glass_opacity": float(profile.get("glass_opacity", 0.78)), "ambient_motion_enabled": bool(profile.get("ambient_motion_enabled", True)), "views": int(reels[0].get("views_count", 0) if reels else 0), "synced_at": profile.get("updated_at") or (reels[0].get("created_at") if reels else None)}
+    return jsonable_encoder({"creator": creator, "subjects": list(subjects.values()), "folders": folders, "tests": tests, "reels": reels, "articles": articles, "playlists": playlists})
 
 
 @app.put("/api/creators/{slug}/follow")

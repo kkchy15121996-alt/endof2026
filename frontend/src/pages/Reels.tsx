@@ -38,10 +38,12 @@ function youtubeCommand(frame: HTMLIFrameElement | null | undefined, func: strin
 }
 
 const FALLBACK_REELS: Reel[] = [
-  { id: "fallback-pib", title: "PIB Exam Alert: official notice check", summary: "Open the exact official notice before planning your next mock or application.", category: "Exam Alerts", exam_tags: ["SSC", "UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4", thumbnail_url: "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=700", source_name: "PIB India", source_url: "https://pib.gov.in", teacher_name: "KapaGlobal Desk", teacher_brand: "KapaGlobal Exam News", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@PIBIndia", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
-  { id: "fallback-upsc", title: "UPSC CSE: official syllabus map", summary: "Use the official syllabus as the first source of truth for every chapter.", category: "Current Affairs", exam_tags: ["UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", thumbnail_url: "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=700", source_name: "UPSC", source_url: "https://upsc.gov.in", teacher_name: "Sharma Sir", teacher_brand: "GS by Sharma Sir", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@UPSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
-  { id: "fallback-nta", title: "NTA: official exam schedule check", summary: "Verify every date on the exact NTA notice before you lock your study plan.", category: "Exam Alerts", exam_tags: ["NTA", "CUET"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4", thumbnail_url: "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=700", source_name: "NTA", source_url: "https://www.nta.ac.in", teacher_name: "KapaGlobal Desk", teacher_brand: "NTA Exam Updates", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@NTAOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
-  { id: "fallback-ssc", title: "SSC: 3-second reasoning elimination", summary: "Eliminate the two weakest options first, then verify the remaining pair.", category: "Quick Tricks", exam_tags: ["SSC", "Railways"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", thumbnail_url: "https://images.unsplash.com/photo-1509228468518-180dd4864904?w=700", source_name: "SSC", source_url: "https://ssc.gov.in", teacher_name: "Ravi Sir", teacher_brand: "Reasoning Rush", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@SSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-pib", title: "PIB Exam Alert: official notice check", summary: "Open the exact official notice before planning your next mock or application.", category: "Exam Alerts", exam_tags: ["SSC", "UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4", thumbnail_url: "", source_name: "PIB India", source_url: "https://pib.gov.in", teacher_name: "KapaGlobal Desk", teacher_brand: "KapaGlobal Exam News", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@PIBIndia", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-upsc", title: "UPSC CSE: official syllabus map", summary: "Use the official syllabus as the first source of truth for every chapter.", category: "Current Affairs", exam_tags: ["UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", thumbnail_url: "", source_name: "UPSC", source_url: "https://upsc.gov.in", teacher_name: "Sharma Sir", teacher_brand: "GS by Sharma Sir", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@UPSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-nta", title: "NTA: official exam schedule check", summary: "Verify every date on the exact NTA notice before you lock your study plan.", category: "Exam Alerts", exam_tags: ["NTA", "CUET"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4", thumbnail_url: "", source_name: "NTA", source_url: "https://www.nta.ac.in", teacher_name: "KapaGlobal Desk", teacher_brand: "NTA Exam Updates", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@NTAOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-ssc", title: "SSC: 3-second reasoning elimination", summary: "Eliminate the two weakest options first, then verify the remaining pair.", category: "Quick Tricks", exam_tags: ["SSC", "Railways"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", thumbnail_url: "", source_name: "SSC", source_url: "https://ssc.gov.in", teacher_name: "Ravi Sir", teacher_brand: "Reasoning Rush", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@SSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-neha", title: "Current affairs: one-minute revision", summary: "A fast revision break with the next update in your daily study routine.", category: "Current Affairs", exam_tags: ["UPSC", "SSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4", thumbnail_url: "", source_name: "KapaGlobal", source_url: "https://kapaglobal.in", teacher_name: "Neha Ma'am", teacher_brand: "Current Affairs by Neha", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@PIBIndia", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-mentor", title: "Reset your mock-test strategy", summary: "Review one mistake, fix one concept, and go into the next attempt with a plan.", category: "Quick Tricks", exam_tags: ["SSC", "UPSC", "Railways"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", thumbnail_url: "", source_name: "KapaGlobal Mentor", source_url: "https://kapaglobal.in", teacher_name: "KapaGlobal Mentor", teacher_brand: "Exam Mindset", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@PIBIndia", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
 ];
 
 export default function Reels() {
@@ -73,6 +75,7 @@ export default function Reels() {
   const [followed, setFollowed] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("kapaglobal-followed-teachers") || "[]"); } catch { return []; }
   });
+  const reelSignature = reels.map(reel => reel.id).join("|");
 
   useEffect(() => {
     let live = true;
@@ -84,6 +87,19 @@ export default function Reels() {
       .catch(() => { if (live) setReels(FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))); });
     return () => { live = false; };
   }, [category, creatorFilter]);
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.filter(entry => entry.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];
+      if (!visible || visible.intersectionRatio < 0.65) return;
+      const index = Number((visible.target as HTMLElement).dataset.reelIndex);
+      if (Number.isInteger(index)) { setActive(index); setPlaying(true); }
+    }, { root, threshold: [0.65, 0.75, 0.9] });
+    root.querySelectorAll<HTMLElement>("[data-reel-index]").forEach(slide=>observer.observe(slide));
+    return () => observer.disconnect();
+  }, [reelSignature, creatorFilter]);
 
   useEffect(() => {
     const refreshApprovedReels = () => {
@@ -122,10 +138,9 @@ export default function Reels() {
   useEffect(() => {
     localStorage.setItem("kapaglobal-reels-muted", String(muted));
     const frame = iframeRefs.current[active];
-    const video = videoRefs.current[active];
     if (muted) youtubeCommand(frame, "mute");
     else { youtubeCommand(frame, "unMute"); youtubeCommand(frame, "setVolume", [100]); youtubeCommand(frame, "playVideo"); }
-    if (video) { video.muted = muted; if (!muted) { video.volume = 1; void video.play().catch(() => undefined); } else if (playing) void video.play().catch(() => undefined); }
+    videoRefs.current.forEach((item, index) => { if (!item) return; item.muted = muted; item.volume = muted ? item.volume : 1; if (index === active && playing) void item.play().catch(() => undefined); else item.pause(); });
     if (frame && !playing) youtubeCommand(frame, "pauseVideo");
     else if (frame && playing) youtubeCommand(frame, "playVideo");
   }, [active, muted, playing, reels.length]);
@@ -198,15 +213,16 @@ export default function Reels() {
           const isActive = index === active;
           const liked = likedIds.includes(reel.id);
           const saved = savedIds.includes(reel.id);
-          return <section key={reel.id} id={reel.id} className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black md:h-[88vh]" onDoubleClick={(event) => burstLike(reel, index, event)}>
+          return <section key={reel.id} id={reel.id} data-reel-index={index} className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black md:h-[88vh]" onDoubleClick={(event) => burstLike(reel, index, event)}>
             <div className="relative h-full w-full bg-black">
               {reel.media_type === "youtube_short" && id ? (isActive
                 ? <iframe key={`${id}-${muted ? "muted" : "audible"}-${active}`} ref={(element) => { iframeRefs.current[index] = element; }} onLoad={() => { const frame = iframeRefs.current[index]; if (muted) youtubeCommand(frame,"mute"); else { youtubeCommand(frame,"unMute"); youtubeCommand(frame,"setVolume",[100]); } if (playing) youtubeCommand(frame,"playVideo"); else youtubeCommand(frame,"pauseVideo"); }} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=${muted?1:0}&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0 opacity-100 visible" />
                 : <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />)
                 : reel.media_type === "mp4_url" ? <video ref={(element)=>{videoRefs.current[index]=element;}} src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive&&playing} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} onLoadedData={(event)=>{if(isActive&&!muted){event.currentTarget.volume=1;void event.currentTarget.play().catch(()=>undefined)}}} onEnded={(event) => track(reel, "watch_complete", { watch_duration_sec: event.currentTarget.duration, video_duration_sec: event.currentTarget.duration, progress_pct: 100 })} className="absolute inset-0 h-full w-full object-cover" />
-                : <img src={reel.thumbnail_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+                : <div className="absolute inset-0 bg-gradient-to-br from-indigo-950 via-slate-900 to-cyan-950" />}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
               <button type="button" data-media-toggle aria-label={playing?"Pause reel":"Play reel"} onClick={()=>togglePlayback(reel,index)} className="absolute inset-x-[25%] bottom-[28%] top-[28%] z-10 cursor-pointer bg-transparent" />
+              {isActive&&muted&&<button type="button" onClick={toggleMute} className="absolute left-4 top-5 z-20 rounded-full border border-white/20 bg-black/45 px-3 py-2 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md">Tap for Sound 🔊</button>}
               <AnimatePresence>{isActive&&mediaFeedback&&<motion.div initial={{opacity:0,scale:.7}} animate={{opacity:1,scale:1}} exit={{opacity:0,scale:.85}} className="pointer-events-none absolute left-1/2 top-1/2 z-30 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white shadow-xl backdrop-blur-sm">{mediaFeedback==="muted"?<VolumeX className="size-8"/>:mediaFeedback==="unmuted"?<Volume2 className="size-8"/>:mediaFeedback==="pause"?<span className="text-2xl font-black">Ⅱ</span>:<span className="text-2xl font-black">▶</span>}</motion.div>}</AnimatePresence>
 
               <div className="absolute bottom-5 right-3 z-20 flex w-12 flex-col items-center gap-3.5 text-center">
