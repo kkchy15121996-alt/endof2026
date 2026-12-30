@@ -92,6 +92,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "webhook_events": [IndexModel([("event_id", ASCENDING)], name="event", unique=True)],
     "rzp_plans": [IndexModel([("course_id", ASCENDING), ("amount", ASCENDING)], name="course_amount", unique=True)],
     "otps": [IndexModel([("user_id", ASCENDING)], name="user", unique=True)],
+    "otp_codes": [IndexModel([("key", ASCENDING)], name="key", unique=True)],
     "notif_categories": [IndexModel([("name", ASCENDING)], name="name", unique=True)],
     "sync_logs": [IndexModel([("at", DESCENDING)], name="at")],
     "admin_logs": [IndexModel([("at", DESCENDING)], name="at")],

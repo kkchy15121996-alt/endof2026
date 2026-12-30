@@ -5,8 +5,10 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
 from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
+from pymongo.errors import PyMongoError
 import os
 from pathlib import Path
 from pydantic import BaseModel, Field
@@ -175,6 +177,17 @@ async def lifespan(app: FastAPI):
 
 # Create the main app without a prefix
 app = FastAPI(lifespan=lifespan)
+
+
+async def database_error_handler(_request: Request, exc: PyMongoError) -> JSONResponse:
+    logger.error("Database operation failed (%s)", type(exc).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database temporarily unavailable. Please try again shortly."},
+    )
+
+
+app.add_exception_handler(PyMongoError, database_error_handler)
 
 
 class UnhandledErrorResponseMiddleware:

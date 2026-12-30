@@ -133,6 +133,29 @@ def otp_digest(target: str, channel: str, otp: str, salt: str) -> str:
     return hashlib.sha256(f"{channel}:{target}:{otp}:{salt}".encode()).hexdigest()
 
 
+def _otp_collection(database):
+    collection = getattr(database, "otp_codes", None)
+    return collection if collection is not None else database.auth_otps
+
+
+def _legacy_otp_collection(database, primary):
+    legacy = getattr(database, "auth_otps", None)
+    return legacy if legacy is not None and legacy is not primary else None
+
+
+def _as_utc_datetime(value) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 async def send_otp(db, channel: str, target: str, config: dict):
     channel = channel.lower()
     target = target.strip()
@@ -142,20 +165,31 @@ async def send_otp(db, channel: str, target: str, config: dict):
         raise HTTPException(422, "target is required")
 
     key = f"{channel}:{target}"
-    rec = await db.auth_otps.find_one({"key": key}) or {}
+    collection = _otp_collection(db)
+    rec = await collection.find_one({"key": key})
+    if not rec:
+        legacy = _legacy_otp_collection(db, collection)
+        rec = await legacy.find_one({"key": key}) if legacy is not None else None
+    rec = rec or {}
     now = datetime.now(timezone.utc)
-    sends = rec.get("sends", [])
-    sends = [value for value in sends if datetime.fromisoformat(value) > now - timedelta(hours=1)]
+    sends = [
+        sent_at
+        for value in rec.get("sends", [])
+        if (sent_at := _as_utc_datetime(value)) is not None
+        and sent_at > now - timedelta(hours=1)
+    ]
     if len(sends) >= 10:
         raise HTTPException(429, "Too many OTP requests — try again later")
-    if rec.get("expires_at") and datetime.fromisoformat(rec["expires_at"]) > now:
-        if rec.get("last_sent") and datetime.fromisoformat(rec["last_sent"]) > now - timedelta(seconds=60):
+    expires_at = _as_utc_datetime(rec.get("expires_at"))
+    last_sent = _as_utc_datetime(rec.get("last_sent"))
+    if expires_at and expires_at > now:
+        if last_sent and last_sent > now - timedelta(seconds=60):
             raise HTTPException(429, "Please wait before requesting another OTP")
 
     otp = f"{secrets.randbelow(1_000_000):06d}"
     salt = secrets.token_hex(12)
     expires = now + timedelta(minutes=OTP_TTL_MINUTES)
-    await db.auth_otps.update_one(
+    await collection.update_one(
         {"key": key},
         {"$set": {
             "key": key,
@@ -172,7 +206,7 @@ async def send_otp(db, channel: str, target: str, config: dict):
     )
 
     if config.get("mode", "testing") == "testing":
-        return {"ok": True, "mode": "testing", "testing_otp": otp, "expires_in": OTP_TTL_MINUTES * 60}
+        return {"ok": True, "mode": "sandbox", "testing_otp": otp, "expires_in": OTP_TTL_MINUTES * 60}
 
     # Live delivery uses explicit provider configuration; never claim success when a provider call fails.
     if channel == "email":
@@ -304,15 +338,35 @@ async def send_otp(db, channel: str, target: str, config: dict):
 
 async def verify_otp(db, channel: str, target: str, code: str):
     key = f"{channel.lower()}:{target.strip()}"
-    rec = await db.auth_otps.find_one({"key": key})
+    collection = _otp_collection(db)
+    rec = await collection.find_one({"key": key})
+    if not rec:
+        legacy = _legacy_otp_collection(db, collection)
+        if legacy is not None:
+            rec = await legacy.find_one({"key": key})
+            if rec:
+                collection = legacy
     if not rec:
         raise HTTPException(400, "Invalid or expired OTP")
-    if datetime.fromisoformat(rec["expires_at"]) < datetime.now(timezone.utc):
+    expires_at = _as_utc_datetime(rec.get("expires_at"))
+    if expires_at is None or expires_at < datetime.now(timezone.utc):
         raise HTTPException(400, "Invalid or expired OTP")
-    if rec.get("attempts", 0) >= 5:
+    try:
+        attempts = int(rec.get("attempts", 0))
+    except (TypeError, ValueError, OverflowError):
+        attempts = 5
+    if attempts >= 5:
         raise HTTPException(429, "Too many OTP attempts")
-    if not secrets.compare_digest(rec["digest"], otp_digest(target.strip(), channel.lower(), code.strip(), rec["salt"])):
-        await db.auth_otps.update_one({"key": key}, {"$inc": {"attempts": 1}})
+    digest = rec.get("digest")
+    salt = rec.get("salt")
+    if (
+        not isinstance(digest, str)
+        or not isinstance(salt, str)
+        or not secrets.compare_digest(
+            digest, otp_digest(target.strip(), channel.lower(), code.strip(), salt)
+        )
+    ):
+        await collection.update_one({"key": key}, {"$inc": {"attempts": 1}})
         raise HTTPException(400, "Invalid OTP")
-    await db.auth_otps.delete_one({"key": key})
+    await collection.delete_one({"key": key})
     return True

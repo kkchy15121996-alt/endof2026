@@ -256,6 +256,7 @@ async def seed_admin() -> None:
             )
         admin = await db.users.find_one({"email": SUPER_ADMIN_EMAIL})
         fields = {
+            "name": "Super Admin",
             "role": "admin",
             "is_admin": True,
             "is_active": True,
@@ -297,13 +298,17 @@ async def seed_admin() -> None:
                 "is_verified": True,
                 "email_verified": True,
             }
+            if email == SUPER_ADMIN_EMAIL:
+                fields["name"] = "Super Admin"
             if password_changed:
                 fields["password_hash"] = hash_password(password)
                 await db.sessions.delete_many({"user_id": user["id"]})
             await db.users.update_one({"id": user["id"]}, {"$set": fields})
         else:
             await db.users.insert_one({
-                "id": str(uuid.uuid4()), "name": "Admin", "email": email,
+                "id": str(uuid.uuid4()),
+                "name": "Super Admin" if email == SUPER_ADMIN_EMAIL else "Admin",
+                "email": email,
                 "password_hash": hash_password(password), "created_at": utcnow(),
                 "role": "admin", "is_admin": True, "is_verified": True,
                 "is_active": True, "email_verified": True,

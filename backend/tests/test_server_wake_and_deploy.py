@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import FastAPI
+from pymongo.errors import PyMongoError
 
 import server
 
@@ -57,6 +58,30 @@ async def test_cors_headers_are_present_on_unhandled_500_responses() -> None:
     assert response.headers["access-control-allow-origin"] == "https://preview-123.vercel.app"
     assert response.headers["access-control-allow-credentials"] == "true"
     assert response.json() == {"detail": "Internal server error"}
+
+
+@pytest.mark.asyncio
+async def test_database_errors_return_retryable_json_with_cors() -> None:
+    app = FastAPI()
+    app.add_exception_handler(PyMongoError, server.database_error_handler)
+    server.install_api_cors_middleware(app)
+
+    @app.get("/database-failure")
+    async def database_failure():
+        raise PyMongoError("connection details must not be exposed")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/database-failure",
+            headers={"Origin": "https://kapaglobal.in"},
+        )
+
+    assert response.status_code == 503
+    assert response.headers["access-control-allow-origin"] == "https://kapaglobal.in"
+    assert response.json() == {
+        "detail": "Database temporarily unavailable. Please try again shortly."
+    }
 
 
 @pytest.mark.asyncio

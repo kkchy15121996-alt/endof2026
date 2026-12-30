@@ -246,7 +246,7 @@ async def test_live_email_otp_uses_shared_delivery_helper(monkeypatch) -> None:
         return "smtp:2525"
 
     monkeypatch.setattr(auth_providers, "send_email", send_mail)
-    db = SimpleNamespace(auth_otps=otp_collection)
+    db = SimpleNamespace(otp_codes=otp_collection, auth_otps=EmptyOtpCollection())
 
     result = await auth_providers.send_otp(
         db,
@@ -263,6 +263,41 @@ async def test_live_email_otp_uses_shared_delivery_helper(monkeypatch) -> None:
     assert "verification OTP" in sent[0]["subject"]
     assert sent[0]["smtp_config"]["user"] == "smtp-login@example.com"
     assert otp_collection.saved is not None
+
+
+@pytest.mark.asyncio
+async def test_sandbox_otp_uses_otp_codes_and_stores_only_a_digest(monkeypatch) -> None:
+    class OtpCollection(EmptyOtpCollection):
+        async def find_one(self, *_args, **_kwargs):
+            return self.saved
+
+        async def delete_one(self, _query):
+            self.saved = None
+
+    collection = OtpCollection()
+    monkeypatch.setattr(auth_providers.secrets, "randbelow", lambda _limit: 1234)
+    monkeypatch.setattr(auth_providers.secrets, "token_hex", lambda _size: "fixed-salt")
+
+    result = await auth_providers.send_otp(
+        SimpleNamespace(otp_codes=collection, auth_otps=EmptyOtpCollection()),
+        "email",
+        "student@example.com",
+        {"mode": "testing"},
+    )
+
+    assert result["mode"] == "sandbox"
+    assert result["testing_otp"] == "001234"
+    assert collection.saved["digest"] == auth_providers.otp_digest(
+        "student@example.com", "email", "001234", "fixed-salt"
+    )
+    assert "otp" not in collection.saved
+    assert await auth_providers.verify_otp(
+        SimpleNamespace(otp_codes=collection, auth_otps=EmptyOtpCollection()),
+        "email",
+        "student@example.com",
+        "001234",
+    )
+    assert collection.saved is None
 
 
 @pytest.mark.asyncio

@@ -121,7 +121,9 @@ async def test_sandbox_otp_exposes_dev_code_for_students_when_provider_keys_are_
     )
 
     assert result["ok"] is True
+    assert result["mode"] == "sandbox"
     assert result["dev_otp"] == "123456"
+    assert result["message"] == "Sandbox OTP generated"
 
 
 @pytest.mark.asyncio

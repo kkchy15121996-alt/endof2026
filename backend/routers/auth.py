@@ -132,8 +132,10 @@ async def send_auth_otp(body: SendOtpIn):
     if not enabled.get(channel, False) and config.get("mode") != "testing":
         raise HTTPException(403, f"{body.channel} OTP is disabled")
     result = await send_otp(db, channel, target, config)
-    if result.get("mode") == "testing" and result.get("testing_otp"):
+    if result.get("mode") in {"testing", "sandbox"} and result.get("testing_otp"):
         result["dev_otp"] = result["testing_otp"]
+        result["mode"] = "sandbox"
+        result["message"] = "Sandbox OTP generated"
     return result
 
 

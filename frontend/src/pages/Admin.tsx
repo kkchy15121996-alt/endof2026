@@ -1612,7 +1612,7 @@ function AuthKeysStudio() {
         </div>
         <div className={card + " space-y-4"}>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h3 className="font-heading text-xl">Live & Production Auth Keys</h3><p className="mt-1 text-xs text-slate-500">Keys are stored server-side. Public site settings expose only the Google Client ID and non-secret toggles.</p></div>
+            <div><h3 className="font-heading text-xl">Google OAuth &amp; OTP Live Keys</h3><p className="mt-1 text-xs text-slate-500">Keys are stored server-side. Public site settings expose only the Google Client ID and non-secret toggles.</p></div>
             <Button type="button" variant="outline" onClick={()=>setHelpOpen(true)}>How to Get Google Client ID & OTP Keys (?)</Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -1666,7 +1666,7 @@ function AuthKeysStudio() {
             <label className="block text-xs font-bold">Verified Sender Email<Input value={integration.smtp_from_email} onChange={event=>setIntegration("smtp_from_email",event.target.value)} placeholder="onboarding@yourdomain.com"/></label>
           </div>}
         </div>
-        <Button disabled={saveIntegrations.isPending} onClick={()=>saveIntegrations.mutate(integration)}>{saveIntegrations.isPending?"Saving…":"Save Auth Integration Keys"}</Button>
+        <Button disabled={saveIntegrations.isPending} onClick={()=>saveIntegrations.mutate(integration)}>{saveIntegrations.isPending?"Saving…":"Save Auth Keys Live"}</Button>
       </>}
       {!isSuperAdmin && <div className={card}><h3 className="font-heading text-lg">Super Admin only</h3><p className="mt-1 text-sm text-slate-500">Live auth integration keys can only be edited by the verified Super Admin account.</p></div>}
 

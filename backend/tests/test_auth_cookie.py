@@ -195,6 +195,7 @@ async def test_seed_admin_creates_unverified_super_admin_placeholder_without_pas
     await auth.seed_admin()
 
     assert document["email"] == auth.SUPER_ADMIN_EMAIL
+    assert document["name"] == "Super Admin"
     assert document["role"] == "admin"
     assert document["is_admin"] is True
     assert document["is_active"] is True
