@@ -340,3 +340,12 @@ html.night-dim .text-slate-800 {
     transform: none !important;
   }
 }
+/* Native-style reel rails keep the stage immersive without visible browser bars. */
+.reels-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.reels-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

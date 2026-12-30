@@ -1,80 +1,207 @@
 import { useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
-import { Heart, MessageCircle, Bookmark, Share2, Volume2, VolumeX, BrainCircuit } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { Bookmark, BrainCircuit, CheckCircle2, ChevronDown, ChevronUp, Heart, MessageCircle, Music2, Send, Volume2, VolumeX, X } from "lucide-react";
+import { toast } from "sonner";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { useNavigate } from "react-router-dom";
-import { usePublicSiteSettings } from "@/hooks/useSite";
 
-interface Reel { id:string; title:string; summary:string; category:string; exam_tags:string[]; media_type:"youtube_short"|"mp4_url"|"animated_poster"; video_url:string; thumbnail_url:string; source_name:string; source_url:string; teacher_name:string; teacher_brand:string; teacher_logo_url:string; teacher_channel_url:string; audio_url?:string; audio_title?:string; custom_cta_label?:string; custom_cta_url?:string; likes_count:number; comments:{user_name:string;text:string;teacher_reply?:string;teacher_reply_badge?:string}[]; shares_count:number; status:string }
-function youtubeId(raw:string){try{const normalized=/^https?:\/\//i.test(raw)?raw:`https://${raw}`;const url=new URL(normalized);const host=url.hostname.toLowerCase().replace(/^www\./,"");if(host!=="youtu.be"&&!host.endsWith("youtube.com"))return "";const pieces=url.pathname.split("/").filter(Boolean);const id=host==="youtu.be"?pieces[0]:url.searchParams.get("v")||(host.endsWith("youtube.com")&&["shorts","embed","live","v"].includes(pieces[0])?pieces[1]:"");return /^[A-Za-z0-9_-]{11}$/.test(id||"")?id||"":"";}catch{return ""}}
+interface Reel {
+  id: string; title: string; summary: string; category: string; exam_tags: string[];
+  media_type: "youtube_short" | "mp4_url" | "animated_poster"; video_url: string; thumbnail_url: string;
+  source_name: string; source_url: string; teacher_name: string; teacher_brand: string; teacher_logo_url: string;
+  teacher_channel_url: string; audio_url?: string; audio_title?: string; custom_cta_label?: string;
+  custom_cta_url?: string; likes_count: number; comments: { user_name: string; text: string; teacher_reply?: string; teacher_reply_badge?: string }[];
+  shares_count: number; status: string;
+}
+
+const categories = ["All", "Current Affairs", "Exam Alerts", "Quick Tricks", "Polity"];
+
+function youtubeId(raw: string) {
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    if (host !== "youtu.be" && !host.endsWith("youtube.com")) return "";
+    const parts = url.pathname.split("/").filter(Boolean);
+    const id = host === "youtu.be" ? parts[0] : url.searchParams.get("v") || (["shorts", "embed", "live", "v"].includes(parts[0]) ? parts[1] : "");
+    return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? id || "" : "";
+  } catch { return ""; }
+}
+
 const FALLBACK_REELS: Reel[] = [
-  {id:"fallback-pib",title:"PIB Exam Alert: official notice check",summary:"Open the exact official notice before planning your next mock or application.",category:"Exam Alerts",exam_tags:["SSC","UPSC"],media_type:"mp4_url",video_url:"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",thumbnail_url:"https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=700",source_name:"PIB India",source_url:"https://pib.gov.in",teacher_name:"KapaGlobal Desk",teacher_brand:"KapaGlobal Exam News",teacher_logo_url:"",teacher_channel_url:"https://www.youtube.com/@PIBIndia",audio_url:"",audio_title:"",custom_cta_label:"Open Official Notice",custom_cta_url:"https://pib.gov.in",likes_count:0,comments:[],shares_count:0,status:"approved"},
-  {id:"fallback-upsc",title:"UPSC CSE: official syllabus map",summary:"Use the official syllabus as the first source of truth for every chapter.",category:"Current Affairs",exam_tags:["UPSC"],media_type:"mp4_url",video_url:"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",thumbnail_url:"https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=700",source_name:"UPSC",source_url:"https://upsc.gov.in",teacher_name:"Sharma Sir",teacher_brand:"GS by Sharma Sir",teacher_logo_url:"",teacher_channel_url:"https://www.youtube.com/@UPSCOfficial",audio_url:"",audio_title:"",custom_cta_label:"Open Official Syllabus",custom_cta_url:"https://upsc.gov.in",likes_count:0,comments:[],shares_count:0,status:"approved"},
-  {id:"fallback-nta",title:"NTA: official exam schedule check",summary:"Verify every date on the exact NTA notice before you lock your study plan.",category:"Exam Alerts",exam_tags:["NTA","CUET","JEE Main","NEET"],media_type:"mp4_url",video_url:"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",thumbnail_url:"https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=700",source_name:"NTA",source_url:"https://www.nta.ac.in",teacher_name:"KapaGlobal Desk",teacher_brand:"NTA Exam Updates",teacher_logo_url:"",teacher_channel_url:"https://www.youtube.com/@NTAOfficial",audio_url:"",audio_title:"",custom_cta_label:"Open NTA Official",custom_cta_url:"https://www.nta.ac.in",likes_count:0,comments:[],shares_count:0,status:"approved"},
-  {id:"fallback-ssc",title:"SSC: 3-second reasoning elimination",summary:"Eliminate the two weakest options first, then verify the remaining pair.",category:"Maths/Reasoning Tricks",exam_tags:["SSC","Railways"],media_type:"mp4_url",video_url:"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",thumbnail_url:"https://images.unsplash.com/photo-1509228468518-180dd4864904?w=700",source_name:"SSC",source_url:"https://ssc.gov.in",teacher_name:"Ravi Sir",teacher_brand:"Reasoning Rush",teacher_logo_url:"",teacher_channel_url:"https://www.youtube.com/@SSCOfficial",audio_url:"",audio_title:"",custom_cta_label:"Open SSC Official",custom_cta_url:"https://ssc.gov.in",likes_count:0,comments:[],shares_count:0,status:"approved"},
-  {id:"fallback-ibps",title:"IBPS: banking awareness 60-second recap",summary:"Link the banking term to the exact exam-use case, not just a definition.",category:"Polity & Economy",exam_tags:["Banking","IBPS"],media_type:"mp4_url",video_url:"https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",thumbnail_url:"https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=700",source_name:"IBPS",source_url:"https://www.ibps.in",teacher_name:"Neha Ma'am",teacher_brand:"Banking by Neha",teacher_logo_url:"",teacher_channel_url:"https://www.youtube.com/@IBPSOfficial",audio_url:"",audio_title:"",custom_cta_label:"Open IBPS Official",custom_cta_url:"https://www.ibps.in",likes_count:0,comments:[],shares_count:0,status:"approved"},
-  {id:"fallback-rrb",title:"RRB NTPC: official update & prep angle",summary:"Open the official RRB notice, then map the update to your remaining mock plan.",category:"Exam Alerts",exam_tags:["Railways","RRB NTPC"],media_type:"mp4_url",video_url:"https://storage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",thumbnail_url:"https://images.unsplash.com/photo-1474487548417-781cb71495f3?w=700",source_name:"RRB",source_url:"https://www.rrbcdg.gov.in",teacher_name:"KapaGlobal Desk",teacher_brand:"Railway Exam Updates",teacher_logo_url:"",teacher_channel_url:"https://www.youtube.com/@RRBOfficial",audio_url:"",audio_title:"",custom_cta_label:"Open RRB Official",custom_cta_url:"https://www.rrbcdg.gov.in",likes_count:0,comments:[],shares_count:0,status:"approved"},
+  { id: "fallback-pib", title: "PIB Exam Alert: official notice check", summary: "Open the exact official notice before planning your next mock or application.", category: "Exam Alerts", exam_tags: ["SSC", "UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4", thumbnail_url: "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=700", source_name: "PIB India", source_url: "https://pib.gov.in", teacher_name: "KapaGlobal Desk", teacher_brand: "KapaGlobal Exam News", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@PIBIndia", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-upsc", title: "UPSC CSE: official syllabus map", summary: "Use the official syllabus as the first source of truth for every chapter.", category: "Current Affairs", exam_tags: ["UPSC"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4", thumbnail_url: "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=700", source_name: "UPSC", source_url: "https://upsc.gov.in", teacher_name: "Sharma Sir", teacher_brand: "GS by Sharma Sir", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@UPSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-nta", title: "NTA: official exam schedule check", summary: "Verify every date on the exact NTA notice before you lock your study plan.", category: "Exam Alerts", exam_tags: ["NTA", "CUET"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4", thumbnail_url: "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?w=700", source_name: "NTA", source_url: "https://www.nta.ac.in", teacher_name: "KapaGlobal Desk", teacher_brand: "NTA Exam Updates", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@NTAOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
+  { id: "fallback-ssc", title: "SSC: 3-second reasoning elimination", summary: "Eliminate the two weakest options first, then verify the remaining pair.", category: "Quick Tricks", exam_tags: ["SSC", "Railways"], media_type: "mp4_url", video_url: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4", thumbnail_url: "https://images.unsplash.com/photo-1509228468518-180dd4864904?w=700", source_name: "SSC", source_url: "https://ssc.gov.in", teacher_name: "Ravi Sir", teacher_brand: "Reasoning Rush", teacher_logo_url: "", teacher_channel_url: "https://www.youtube.com/@SSCOfficial", likes_count: 0, comments: [], shares_count: 0, status: "approved" },
 ];
-export default function Reels(){
-  const {data:me}=useMe();
-  const {data:publicSettings}=usePublicSiteSettings();
-  const navigate=useNavigate();
-  const [category,setCategory]=useState("All");
-  const [reels,setReels]=useState<Reel[]>([]);
-  const [active,setActive]=useState(0);
-  const [muted,setMuted]=useState(true);
-  const [heartBurst,setHeartBurst]=useState(false);
-  const [commentOpen,setCommentOpen]=useState(false);
-  const [comment,setComment]=useState("");
-  const scrollRef=useRef<HTMLDivElement|null>(null);
-  const audioRef=useRef<HTMLAudioElement|null>(null);
-  const videoRefs=useRef<(HTMLVideoElement|null)[]>([]);
-  const iframeRefs=useRef<(HTMLIFrameElement|null)[]>([]);
-  const [followed,setFollowed]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem("kapaglobal-followed-teachers")||"[]")}catch{return []}});
-  useEffect(()=>{if(!me)return;void apiGet<{followed_teachers:string[]}>("/user/followed-teachers").then((d)=>setFollowed(d.followed_teachers)).catch(()=>undefined)},[me]);
-  const follow=async()=>{if(!current)return;const next=followed.includes(current.teacher_name)?followed.filter((x)=>x!==current.teacher_name):[...followed,current.teacher_name];setFollowed(next);localStorage.setItem("kapaglobal-followed-teachers",JSON.stringify(next));if(me)await apiPut("/user/followed-teachers",{followed_teachers:next}).catch(()=>undefined);}
-  useEffect(()=>{setActive(0);void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}`).then((data)=>setReels(data.length?data:FALLBACK_REELS.filter((r)=>category==="All"||r.category===category))).catch(()=>setReels(FALLBACK_REELS.filter((r)=>category==="All"||r.category===category)));},[category]);
-  const current=reels[active];
-  const studio=publicSettings?.ui_studio;
-  const audioUrl=current?.audio_url||studio?.default_ambient_music_url||"";
-  useEffect(()=>{const audio=audioRef.current;if(!audio)return;audio.muted=muted;if(!muted&&audioUrl)void audio.play().catch(()=>undefined);else audio.pause();},[muted,audioUrl,current?.id]);
-  useEffect(()=>{const frame=iframeRefs.current[active];if(frame)frame.contentWindow?.postMessage(JSON.stringify({event:"command",func:muted?"mute":"unMute",args:[]}),"https://www.youtube.com");},[active,muted,reels.length]);
-  const goTo=(index:number)=>{const node=scrollRef.current;if(!node)return;const bounded=Math.max(0,Math.min(reels.length-1,index));node.scrollTo({top:bounded*node.clientHeight,behavior:"smooth"});};
-  const next=()=>goTo(active+1);
-  const prev=()=>goTo(active-1);
-  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="ArrowDown"){e.preventDefault();next();}if(e.key==="ArrowUp"){e.preventDefault();prev();}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);});
-  const like=async()=>{if(!me)return;await apiPost(`/reels/${current.id}/like`,{});setReels((r)=>r.map((x,i)=>i===active?{...x,likes_count:x.likes_count+1}:x));};
-  const share=async()=>{await apiPost(`/reels/${current.id}/share`,{});const url=`${location.origin}/reels#${current.id}`;if(navigator.share)await navigator.share({title:current.title,text:current.summary,url});else await navigator.clipboard.writeText(url);}
-  const sendComment=async()=>{if(!comment.trim()||!current)return;await apiPost(`/reels/${current.id}/comment`,{text:comment});setComment("");setCommentOpen(false);}
-  const quiz=async()=>{if(!current)return;try{const data=await apiPost<{test_id:string}>(`/reels/${current.id}/quiz`,{});navigate(`/test-series/${data.test_id}`);}catch{navigate("/test-series");}}
-  const categories=["All","Current Affairs","Exam Alerts","Quick Tricks","Polity"];
-  return <div className="fixed inset-0 z-[80] overflow-hidden text-white" style={{background:studio?.reels_stage_bg||"#020617"}}>
-    <audio ref={audioRef} src={audioUrl} loop preload="none"/>
-    <div className="absolute left-1/2 top-4 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 gap-2 overflow-x-auto">{categories.map((c)=><button key={c} onClick={()=>setCategory(c==="Quick Tricks"?"Maths/Reasoning Tricks":c)} className={`rounded-full border border-white/25 px-3 py-1 text-xs font-bold shadow-lg backdrop-blur-md ${category===c?"bg-indigo-600 text-white":"bg-slate-950/85 text-white"}`}>{c}</button>)}</div>
-    <div ref={scrollRef} className="h-full snap-y snap-mandatory overflow-y-auto" onScroll={(event)=>{const node=event.currentTarget;setActive(Math.max(0,Math.min(reels.length-1,Math.round(node.scrollTop/Math.max(1,node.clientHeight)))));}}>
-      {reels.map((reel,index)=><section key={reel.id} id={reel.id} className="relative h-screen snap-start">
-        <motion.div onDoubleClick={()=>{setHeartBurst(true);window.setTimeout(()=>setHeartBurst(false),650);void like();}} animate={studio?.animation_intensity==="Dynamic Glow"?{boxShadow:["0 0 24px rgba(79,70,229,.25)","0 0 54px rgba(79,70,229,.55)","0 0 24px rgba(79,70,229,.25)"]}:{}} transition={{duration:3,repeat:Infinity}} className="relative mx-auto h-full max-w-[430px] bg-black">
-          {reel.media_type==="youtube_short" && youtubeId(reel.video_url) ? (index===active ? <iframe ref={(el)=>{iframeRefs.current[index]=el}} onLoad={(e)=>e.currentTarget.contentWindow?.postMessage(JSON.stringify({event:"command",func:muted?"mute":"unMute",args:[]}),"https://www.youtube.com")} className="absolute inset-0 h-full w-full border-0" src={`https://www.youtube.com/embed/${youtubeId(reel.video_url)}?autoplay=1&mute=1&loop=1&playlist=${youtubeId(reel.video_url)}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title}/> : <img src={reel.thumbnail_url||`https://i.ytimg.com/vi/${youtubeId(reel.video_url)}/hqdefault.jpg`} alt="" className="h-full w-full object-cover" loading="lazy"/>) : reel.media_type==="mp4_url" ? <video ref={(el)=>{videoRefs.current[index]=el}} className="h-full w-full object-cover" src={reel.video_url} autoPlay={index===active} muted={muted} loop playsInline/> : <div className="relative h-full"><img src={reel.thumbnail_url} alt="" className="h-full w-full object-cover"/><a href={reel.teacher_channel_url} target="_blank" rel="noreferrer" className="absolute inset-x-10 top-1/2 rounded-full bg-indigo-600 px-5 py-3 text-center text-sm font-bold">Open Official Channel / Video ↗</a></div>}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-black/30"/>
-          <AnimatePresence>{heartBurst&&index===active&&<motion.div initial={{scale:.2,opacity:0}} animate={{scale:1.25,opacity:1}} exit={{scale:1.8,opacity:0}} className="absolute inset-0 grid place-items-center"><Heart className="size-24 fill-rose-500 text-rose-500"/></motion.div>}</AnimatePresence>
-          <div className="absolute bottom-6 left-4 right-20">
-            <div className="flex items-center gap-2"><div className="flex size-10 items-center justify-center rounded-full bg-indigo-600 font-black">{reel.teacher_logo_url?<img src={reel.teacher_logo_url} alt="" className="size-full rounded-full object-cover"/>:(reel.teacher_name||"T").slice(0,1)}</div><div><b>{reel.teacher_name}</b><p className="text-xs text-sky-200">{reel.teacher_brand}</p></div><button onClick={()=>void follow()} className="ml-2 rounded-full border border-white/25 bg-slate-950/85 px-3 py-1 text-xs font-bold">{followed.includes(reel.teacher_name)?"Following":"Follow"}</button><a href={reel.teacher_channel_url} target="_blank" rel="noreferrer" className="rounded-full border border-white/25 bg-slate-950/85 px-3 py-1 text-xs font-bold">Visit YouTube Channel ↗</a></div>
-            <p className="mt-2 line-clamp-2 text-base font-black leading-snug">{reel.title}{reel.summary ? ` · ${reel.summary}` : ""}</p>
-            <a href={reel.source_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex rounded-full border border-white/25 bg-slate-950/85 px-3 py-1 text-xs">Source Credit: {reel.source_name} • Read Full News ↗</a>
-            {reel.custom_cta_url&&<a href={reel.custom_cta_url} target="_blank" rel="noreferrer" className="ml-2 mt-3 inline-flex rounded-full border border-white/25 bg-indigo-600 px-3 py-1 text-xs font-bold">{reel.custom_cta_label||"Open Link"} ↗</a>}
-          </div>
-          <div className="absolute bottom-24 right-4 flex flex-col gap-5 text-center">
-            <button onClick={()=>void like()}><Heart className="mx-auto size-7 fill-rose-500 text-rose-500"/><span className="text-xs">{reel.likes_count}</span></button>
-            <button onClick={()=>setCommentOpen(true)}><MessageCircle className="mx-auto size-7"/><span className="text-xs">{reel.comments.length}</span></button>
-            <button onClick={()=>void share()}><Share2 className="mx-auto size-7"/><span className="text-xs">{reel.shares_count}</span></button>
-            <button onClick={()=>void quiz()}><BrainCircuit className="mx-auto size-7"/><span className="text-[10px]">5-Q Quiz</span></button>
-            <button onClick={()=>{void apiPost("/revision/mistakes",{question_ids:[reel.id]});}}><Bookmark className="mx-auto size-7"/></button>
-            <button aria-label={muted?"Unmute video":"Mute video"} onClick={()=>setMuted((v)=>!v)} className="rounded-full border border-white/25 bg-slate-950/85 px-2 py-2">{muted?<VolumeX className="mx-auto size-7"/>:<Volume2 className="mx-auto size-7"/>}<span className="text-[9px]">{muted?"Unmute":"Mute"}</span></button>
-          </div>
-        </motion.div>
-      </section>)}
+
+export default function Reels() {
+  const { data: me } = useMe();
+  const navigate = useNavigate();
+  const [category, setCategory] = useState("All");
+  const [reels, setReels] = useState<Reel[]>([]);
+  const [active, setActive] = useState(0);
+  const [muted, setMuted] = useState(true);
+  const [likedIds, setLikedIds] = useState<string[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [heartBurst, setHeartBurst] = useState(false);
+  const [commentOpen, setCommentOpen] = useState(false);
+  const [comment, setComment] = useState("");
+  const [expandedHeadline, setExpandedHeadline] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const iframeRefs = useRef<(HTMLIFrameElement | null)[]>([]);
+  const [followed, setFollowed] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("kapaglobal-followed-teachers") || "[]"); } catch { return []; }
+  });
+
+  useEffect(() => {
+    let live = true;
+    setActive(0);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}`)
+      .then((data) => { if (live) setReels(data.length ? data : FALLBACK_REELS.filter((reel) => category === "All" || reel.category === category)); })
+      .catch(() => { if (live) setReels(FALLBACK_REELS.filter((reel) => category === "All" || reel.category === category)); });
+    return () => { live = false; };
+  }, [category]);
+
+  const current = reels[active];
+  const goTo = (index: number) => {
+    const node = scrollRef.current;
+    if (!node || reels.length === 0) return;
+    const target = Math.max(0, Math.min(reels.length - 1, index));
+    node.scrollTo({ top: target * node.clientHeight, behavior: "smooth" });
+  };
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (commentOpen || (event.target instanceof HTMLElement && ["INPUT", "TEXTAREA"].includes(event.target.tagName))) return;
+      if (event.key === "ArrowDown") { event.preventDefault(); goTo(active + 1); }
+      if (event.key === "ArrowUp") { event.preventDefault(); goTo(active - 1); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [active, reels.length, commentOpen]);
+
+  useEffect(() => {
+    const frame = iframeRefs.current[active];
+    frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func: muted ? "mute" : "unMute", args: [] }), "https://www.youtube.com");
+  }, [active, muted, reels.length]);
+
+  const follow = async (reel: Reel) => {
+    const next = followed.includes(reel.teacher_name) ? followed.filter((name) => name !== reel.teacher_name) : [...followed, reel.teacher_name];
+    setFollowed(next);
+    localStorage.setItem("kapaglobal-followed-teachers", JSON.stringify(next));
+    if (me) await apiPut("/user/followed-teachers", { followed_teachers: next }).catch(() => undefined);
+  };
+  const like = async (reel: Reel, index: number) => {
+    if (!me) { toast.message("Sign in to like reels"); return; }
+    const wasLiked = likedIds.includes(reel.id);
+    setLikedIds((ids) => wasLiked ? ids.filter((id) => id !== reel.id) : [...ids, reel.id]);
+    setReels((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, likes_count: Math.max(0, item.likes_count + (wasLiked ? -1 : 1)) } : item));
+    await apiPost(`/reels/${reel.id}/like`, {}).catch(() => toast.error("Could not update like"));
+  };
+  const share = async (reel: Reel) => {
+    const url = `${location.origin}/reels#${reel.id}`;
+    await apiPost(`/reels/${reel.id}/share`, {}).catch(() => undefined);
+    try {
+      if (navigator.share) { await navigator.share({ title: reel.title, text: reel.summary, url }); toast.success("Reel shared"); }
+      else { await navigator.clipboard.writeText(url); toast.success("Link copied — share this reel on WhatsApp"); }
+    } catch {
+      await navigator.clipboard.writeText(url).catch(() => undefined);
+      toast.success("Reel link copied");
+    }
+    setReels((items) => items.map((item) => item.id === reel.id ? { ...item, shares_count: item.shares_count + 1 } : item));
+  };
+  const sendComment = async () => {
+    if (!comment.trim() || !current) return;
+    try {
+      await apiPost(`/reels/${current.id}/comment`, { text: comment.trim() });
+      setReels((items) => items.map((item) => item.id === current.id ? { ...item, comments: [...item.comments, { user_name: me?.name || "Student", text: comment.trim() }] } : item));
+      setComment("");
+      toast.success("Doubt sent to the teacher");
+    } catch { toast.error("Could not send your question"); }
+  };
+  const quiz = async (reel: Reel) => {
+    try { const result = await apiPost<{ test_id: string }>(`/reels/${reel.id}/quiz`, {}); navigate(`/test-series/${result.test_id}`); }
+    catch { navigate("/test-series"); }
+  };
+  const save = async (reel: Reel) => {
+    const wasSaved = savedIds.includes(reel.id);
+    setSavedIds((ids) => wasSaved ? ids.filter((id) => id !== reel.id) : [...ids, reel.id]);
+    if (!wasSaved) await apiPost("/revision/mistakes", { question_ids: [reel.id] }).catch(() => undefined);
+    toast.success(wasSaved ? "Removed from saved reels" : "Saved for revision");
+  };
+  const burstLike = (reel: Reel, index: number, event: React.MouseEvent) => {
+    if ((event.target as HTMLElement).closest("button, a")) return;
+    setHeartBurst(true);
+    window.setTimeout(() => setHeartBurst(false), 700);
+    void like(reel, index);
+  };
+
+  return <main className="fixed inset-0 z-[80] h-[100dvh] overflow-hidden bg-black text-white">
+    <div className="relative flex h-full items-center justify-center">
+      <div ref={scrollRef} className="reels-no-scrollbar h-[100dvh] w-full snap-y snap-mandatory overflow-y-scroll overscroll-y-contain scroll-smooth bg-black md:h-[88vh] md:w-[410px] md:rounded-3xl md:border md:border-slate-800 md:shadow-2xl">
+        {reels.map((reel, index) => {
+          const id = youtubeId(reel.video_url);
+          const isActive = index === active;
+          const liked = likedIds.includes(reel.id);
+          const saved = savedIds.includes(reel.id);
+          return <section key={reel.id} id={reel.id} className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black md:h-[88vh]" onDoubleClick={(event) => burstLike(reel, index, event)}>
+            <div className="relative h-full w-full bg-black">
+              {reel.media_type === "youtube_short" && id ? (isActive
+                ? <iframe ref={(element) => { iframeRefs.current[index] = element; }} onLoad={(event) => event.currentTarget.contentWindow?.postMessage(JSON.stringify({ event: "command", func: muted ? "mute" : "unMute", args: [] }), "https://www.youtube.com")} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=1&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0" />
+                : <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />)
+                : reel.media_type === "mp4_url" ? <video src={reel.video_url} poster={reel.thumbnail_url} autoPlay={isActive} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} className="absolute inset-0 h-full w-full object-cover" />
+                : <img src={reel.thumbnail_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-black/80" />
+
+              <div className="absolute left-1/2 top-4 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-xl reels-no-scrollbar md:top-5">
+                {categories.map((item) => <button key={item} onClick={() => setCategory(item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item)} className={`shrink-0 rounded-full px-3 py-2 text-[11px] font-semibold transition-colors ${category === (item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item) ? "bg-white text-black" : "text-white/90 hover:bg-white/10"}`}>{item}</button>)}
+              </div>
+
+              <div className="absolute bottom-6 right-3 z-20 flex flex-col items-center gap-4">
+                <motion.button whileTap={{ scale: 0.78 }} onClick={() => void like(reel, index)} aria-label={liked ? "Unlike reel" : "Like reel"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg">
+                  <motion.span animate={liked ? { scale: [1, 1.35, 1] } : { scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 16 }}><Heart className={`h-7 w-7 drop-shadow ${liked ? "fill-rose-500 text-rose-500" : "fill-transparent text-white"}`} strokeWidth={2.3}/></motion.span><span className="text-[11px] font-semibold tabular-nums">{reel.likes_count}</span>
+                </motion.button>
+                <button onClick={() => setCommentOpen(true)} aria-label="Ask teacher" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><MessageCircle className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.comments.length}</span></button>
+                <button onClick={() => void share(reel)} aria-label="Share reel" className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Send className="h-7 w-7 drop-shadow" strokeWidth={2.3}/><span className="text-[11px] font-semibold tabular-nums">{reel.shares_count}</span></button>
+                <button onClick={() => void quiz(reel)} aria-label="Start five question quiz" className="flex flex-col items-center gap-1 drop-shadow-lg"><span className="grid size-9 place-items-center rounded-full border border-white/70 bg-black/25"><BrainCircuit className="h-5 w-5 drop-shadow"/></span><span className="text-[10px] font-bold">5-Q Quiz</span></button>
+                <button onClick={() => void save(reel)} aria-label={saved ? "Unsave reel" : "Save reel"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg"><Bookmark className={`h-7 w-7 drop-shadow ${saved ? "fill-white" : ""}`} strokeWidth={2.3}/><span className="text-[10px] font-semibold">Save</span></button>
+                <button onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute video" : "Mute video"} className="flex min-w-10 flex-col items-center gap-1 drop-shadow-lg">{muted ? <VolumeX className="h-7 w-7 drop-shadow" strokeWidth={2.3}/> : <Volume2 className="h-7 w-7 drop-shadow" strokeWidth={2.3}/>}<span className="text-[10px] font-semibold">{muted ? "Unmute" : "Mute"}</span></button>
+              </div>
+
+              <div className="absolute bottom-5 left-4 right-16 z-20 flex flex-col gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-white/15 text-xs font-bold ring-1 ring-white/60">{reel.teacher_logo_url ? <img src={reel.teacher_logo_url} alt="" className="h-full w-full object-cover"/> : (reel.teacher_name || "T").slice(0, 1)}</div>
+                  <span className="min-w-0 truncate text-sm font-semibold text-white">{reel.teacher_name}</span>
+                  <button onClick={() => void follow(reel)} className="shrink-0 rounded-full border border-white/75 px-3 py-1 text-[11px] font-semibold">{followed.includes(reel.teacher_name) ? "Following" : "Follow"}</button>
+                  <a href={reel.teacher_channel_url} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-white/80">Channel ↗</a>
+                </div>
+                <button onClick={() => setExpandedHeadline((idValue) => idValue === reel.id ? null : reel.id)} className={`${expandedHeadline === reel.id ? "" : "line-clamp-2"} text-left text-sm leading-snug text-white/95`}>{reel.title}{expandedHeadline === reel.id && reel.summary ? ` — ${reel.summary}` : ""}</button>
+                <div className="flex min-w-0 items-center gap-2">
+                  <a href={reel.source_url || reel.video_url} target="_blank" rel="noreferrer" className="inline-flex max-w-[62%] shrink-0 items-center gap-1 truncate rounded-full border border-white/15 bg-black/35 px-2.5 py-1.5 text-[10px] text-white/95 backdrop-blur-md">Source: {reel.source_name || reel.teacher_name} ↗</a>
+                  <div className="min-w-0 flex-1 overflow-hidden rounded-full border border-white/10 bg-black/35 px-2.5 py-1.5 backdrop-blur-md"><motion.div animate={{ x: ["0%", "-22%", "0%"] }} transition={{ duration: 8, ease: "linear", repeat: Infinity }} className="flex w-max items-center gap-1 text-[10px] text-white/85"><Music2 className="size-3 shrink-0"/><span>{reel.audio_title || reel.teacher_brand || "Original audio"}</span></motion.div></div>
+                </div>
+              </div>
+
+              <AnimatePresence>{heartBurst && isActive && <motion.div initial={{ scale: 0.25, opacity: 0 }} animate={{ scale: [0.25, 1.2, 1], opacity: [0, 1, 1] }} exit={{ scale: 1.5, opacity: 0 }} transition={{ type: "spring", stiffness: 260, damping: 14 }} className="pointer-events-none absolute inset-0 z-30 grid place-items-center"><Heart className="h-24 w-24 fill-rose-500 text-rose-500 drop-shadow-2xl"/></motion.div>}</AnimatePresence>
+            </div>
+          </section>;
+        })}
+      </div>
+
+      <div className="pointer-events-none absolute left-[calc(50%+225px)] top-1/2 z-30 hidden -translate-y-1/2 flex-col gap-3 md:flex">
+        <button disabled={active <= 0} onClick={() => goTo(active - 1)} aria-label="Previous reel" className="pointer-events-auto grid size-11 place-items-center rounded-full border border-white/15 bg-black/65 text-white shadow-xl backdrop-blur-md disabled:opacity-35"><ChevronUp className="size-5"/></button>
+        <button disabled={active >= reels.length - 1} onClick={() => goTo(active + 1)} aria-label="Next reel" className="pointer-events-auto grid size-11 place-items-center rounded-full border border-white/15 bg-black/65 text-white shadow-xl backdrop-blur-md disabled:opacity-35"><ChevronDown className="size-5"/></button>
+      </div>
     </div>
-    <AnimatePresence>{commentOpen&&current&&<motion.div initial={{x:"100%"}} animate={{x:0}} exit={{x:"100%"}} transition={{type:"spring",damping:28}} className="fixed inset-y-0 right-0 z-30 w-full max-w-sm bg-white p-5 text-slate-900"><button onClick={()=>setCommentOpen(false)} className="text-sm font-bold">Close</button><h2 className="mt-4 font-heading text-xl">Ask Teacher / Doubt Comment</h2>{current.comments.map((c,i)=><div key={i} className="mt-3 border-b pb-2"><b>{c.user_name}</b><p className="text-sm">{c.text}</p>{c.teacher_reply&&<p className="mt-1 rounded-lg bg-emerald-50 p-2 text-sm"><b className="text-emerald-700">{c.teacher_reply_badge||"Teacher Reply"}:</b> {c.teacher_reply}</p>}</div>)}<div className="mt-4 flex gap-2"><input value={comment} onChange={(e)=>setComment(e.target.value)} placeholder="Ask your exam doubt..." className="h-10 flex-1 border px-3"/><button onClick={()=>void sendComment()} className="bg-indigo-600 px-3 text-white">Send</button></div></motion.div>}</AnimatePresence>
-  </div>
+
+    <AnimatePresence>{commentOpen && current && <>
+      <motion.button aria-label="Close comments" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setCommentOpen(false)} className="fixed inset-0 z-40 bg-black/55" />
+      <motion.section initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={{ type: "spring", damping: 30, stiffness: 280 }} className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[76dvh] w-full max-w-[410px] flex-col rounded-t-3xl bg-white p-5 text-slate-950 shadow-2xl md:bottom-[6vh] md:rounded-3xl">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 md:hidden"/><div className="flex items-center justify-between"><div><h2 className="font-heading text-lg font-bold">Ask the teacher</h2><p className="text-xs text-slate-500">Questions and replies for this reel</p></div><button onClick={() => setCommentOpen(false)} aria-label="Close" className="grid size-9 place-items-center rounded-full bg-slate-100"><X className="size-4"/></button></div>
+        <div className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto">{current.comments.length === 0 && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No doubts yet. Ask the first question.</p>}{current.comments.map((item, index) => <article key={`${item.user_name}-${index}`} className="rounded-2xl bg-slate-50 p-3"><b className="text-xs">{item.user_name}</b><p className="mt-1 text-sm">{item.text}</p>{item.teacher_reply && <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50 p-3"><span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800"><CheckCircle2 className="size-3.5"/>Verified Teacher Reply</span><p className="mt-1 text-sm text-emerald-950">{item.teacher_reply}</p></div>}</article>)}</div>
+        <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3"><input value={comment} onChange={(event) => setComment(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void sendComment(); }} placeholder="Ask your exam doubt…" className="h-11 min-w-0 flex-1 rounded-full bg-slate-100 px-4 text-sm outline-none focus:ring-2 focus:ring-indigo-500"/><button onClick={() => void sendComment()} className="rounded-full bg-indigo-600 px-5 text-sm font-bold text-white">Send</button></div>
+      </motion.section>
+    </>}</AnimatePresence>
+  </main>;
 }
