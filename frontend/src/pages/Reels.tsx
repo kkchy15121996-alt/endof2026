@@ -52,7 +52,8 @@ export default function Reels() {
   const [searchParams] = useSearchParams();
   const creatorFilter = searchParams.get("creator")?.toLowerCase() ?? "";
   const [category, setCategory] = useState("All");
-  const [reels, setReels] = useState<Reel[]>([]);
+  // Paint a playable slide immediately; the API may be cold-starting or offline.
+  const [reels, setReels] = useState<Reel[]>(FALLBACK_REELS);
   const [active, setActive] = useState(0);
   const [muted, setMuted] = useState(() => localStorage.getItem("kapaglobal-reels-muted") !== "false");
   const [playing, setPlaying] = useState(true);
@@ -81,7 +82,7 @@ export default function Reels() {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     const query = `/reels?category=${encodeURIComponent(category)}${creatorFilter ? `&creator=${encodeURIComponent(creatorFilter)}` : ""}`;
     void apiGet<Reel[]>(query)
-      .then((data) => { if (live) setReels(data.length ? data : FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))); })
+      .then((data) => { if (live) { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive(0); } })
       .catch(() => { if (live) setReels(FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))); });
     return () => { live = false; };
   }, [category, creatorFilter]);
@@ -89,10 +90,10 @@ export default function Reels() {
   useEffect(() => {
     const refreshApprovedReels = () => {
       void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}${creatorFilter ? `&creator=${encodeURIComponent(creatorFilter)}` : ""}`)
-        .then((data) => setReels(data.length ? data : FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))))
+        .then((data) => { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive((index) => Math.min(index, Math.max(0, merged.length - 1))); })
         .catch(() => undefined);
     };
-    const timer = window.setInterval(refreshApprovedReels, 20_000);
+    const timer = window.setInterval(refreshApprovedReels, 15_000);
     window.addEventListener("focus", refreshApprovedReels);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refreshApprovedReels); };
   }, [category, creatorFilter]);
@@ -192,7 +193,7 @@ export default function Reels() {
   };
 
   return <main className="fixed inset-0 z-[80] h-[100dvh] overflow-hidden bg-black text-white">
-    <div className="relative flex h-full items-center justify-center">
+      <div className="relative flex h-full items-center justify-center">
       <div ref={scrollRef} className="reels-no-scrollbar h-[100dvh] w-full snap-y snap-mandatory overflow-y-scroll overscroll-y-contain scroll-smooth bg-black md:h-[88vh] md:w-[410px] md:rounded-3xl md:border md:border-slate-800 md:shadow-2xl">
         {reels.map((reel, index) => {
           const id = youtubeId(reel.video_url);
@@ -211,7 +212,7 @@ export default function Reels() {
               <AnimatePresence>{isActive&&mediaFeedback&&<motion.div initial={{opacity:0,scale:.7}} animate={{opacity:1,scale:1}} exit={{opacity:0,scale:.85}} className="pointer-events-none absolute left-1/2 top-1/2 z-30 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white shadow-xl backdrop-blur-sm">{mediaFeedback==="muted"?<VolumeX className="size-8"/>:mediaFeedback==="unmuted"?<Volume2 className="size-8"/>:mediaFeedback==="pause"?<span className="text-2xl font-black">Ⅱ</span>:<span className="text-2xl font-black">▶</span>}</motion.div>}</AnimatePresence>
 
               <div className="absolute left-1/2 top-4 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto whitespace-nowrap rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-xl reels-no-scrollbar md:top-5">
-                {categories.map((item) => <button key={item} onClick={() => setCategory(item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item)} className={`shrink-0 rounded-full px-3 py-2 text-[11px] font-semibold transition-colors ${category === (item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item) ? "bg-white text-black" : "text-white/90 hover:bg-white/10"}`}>{item}</button>)}
+                {categories.map((item) => <button type="button" key={item} onClick={() => setCategory(item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item)} className={`shrink-0 rounded-full px-3 py-2 text-[11px] font-semibold transition-colors ${category === (item === "Quick Tricks" ? "Maths/Reasoning Tricks" : item) ? "bg-white text-black" : "text-white/90 hover:bg-white/10"}`}>{item}</button>)}<span className="mr-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-500/15 px-2.5 py-2 text-[10px] font-bold text-emerald-100"><span className="size-1.5 animate-pulse rounded-full bg-emerald-300"/>Live • Synced</span>
               </div>
 
               <div className="absolute bottom-6 right-3 z-20 flex flex-col items-center gap-4">

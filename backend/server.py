@@ -175,6 +175,16 @@ async def lifespan(app: FastAPI):
 # Create the main app without a prefix
 app = FastAPI(lifespan=lifespan)
 
+
+@app.middleware("http")
+async def disable_dynamic_api_get_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.method == "GET" and request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 # --- LOCAL_UPLOAD_FIX_START ---
 import uuid as _uuid, shutil as _shutil
 from pathlib import Path as _Path

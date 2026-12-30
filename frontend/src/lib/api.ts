@@ -59,10 +59,12 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
 async function request<T>(method: string, path: string, body?: JsonBody): Promise<T> {
   const headers = await getAuthHeaders();
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(`${API_BASE}${path}`, {
+  const requestPath = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_t=${Date.now()}` : path;
+  const res = await fetch(`${API_BASE}${requestPath}`, {
     method,
     headers,
     credentials: "include",
+    cache: method === "GET" ? "no-store" : "default",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 

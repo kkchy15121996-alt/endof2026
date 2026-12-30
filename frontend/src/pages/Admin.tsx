@@ -179,7 +179,7 @@ const metricCount = (label: string, data: AdminOverview) => {
 
 function AdminMetricExplorer({ metricKey, title, onClose }: { metricKey: string; title: string; onClose: () => void }) {
   const [search, setSearch] = useState(""); const [selected, setSelected] = useState<DrillItem | null>(null);
-  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["admin", "drilldown", metricKey], queryFn: () => apiGet<DrillResult>(`/admin/drilldown/${metricKey}`), refetchInterval: 30_000 });
+  const { data, isLoading, error, refetch, isFetching } = useQuery({ queryKey: ["admin", "drilldown", metricKey], queryFn: () => apiGet<DrillResult>(`/admin/drilldown/${metricKey}`), refetchInterval: 15_000 });
   const profileId = metricKey === "students" || metricKey === "new_this_week" ? String(selected?.id ?? "") : "";
   const profileQuery = useQuery({ queryKey: ["admin", "drilldown-profile", profileId], queryFn: () => apiGet<DrillItem>(`/admin/users/${profileId}/profile`), enabled: Boolean(profileId) });
   const rows = (data?.items ?? []).filter((row) => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()));
@@ -196,7 +196,7 @@ function AdminMetricExplorer({ metricKey, title, onClose }: { metricKey: string;
 }
 
 function Overview() {
-  const { data } = useQuery({ queryKey: ["admin", "overview"], queryFn: () => apiGet<AdminOverview>("/admin/overview"), refetchInterval: 30_000 });
+  const { data } = useQuery({ queryKey: ["admin", "overview"], queryFn: () => apiGet<AdminOverview>("/admin/overview"), refetchInterval: 15_000 });
   const [metric, setMetric] = useState<(typeof ADMIN_METRICS)[number] | null>(null);
   const activity = useQuery({ queryKey: ["admin", "activity-stream"], queryFn: () => apiGet<{ events: ActivityEvent[] }>("/admin/activity-stream"), refetchInterval: 15_000 });
   if (!data) return <PageLoader label="Crunching platform stats" />;
@@ -706,7 +706,7 @@ function ReelsPartnerAdmin(){
   const [email,setEmail]=useState(""); const [password,setPassword]=useState(""); const [name,setName]=useState(""); const [brand,setBrand]=useState(""); const [channel,setChannel]=useState(""); const [trusted,setTrusted]=useState(false);
   const [editingReel,setEditingReel]=useState<Record<string,unknown>|null>(null);
   const partners=useQuery({queryKey:["admin","partners"],queryFn:()=>apiGet<{id:string,email:string,teacher_name:string,brand_name:string,trusted_partner:boolean}[]>("/admin/partners")});
-  const reels=useQuery({queryKey:["admin","reels"],queryFn:()=>apiGet<Record<string,unknown>[]>("/admin/reels")});
+  const reels=useQuery({queryKey:["admin","reels"],queryFn:()=>apiGet<Record<string,unknown>[]>("/admin/reels"),refetchInterval:15_000});
   const publicSettings=useQuery({queryKey:["site-settings"],queryFn:()=>apiGet<Record<string,unknown>>("/site-settings")});
   const [studio,setStudio]=useState({preset:"Apple Alabaster",primary_accent:"#4F46E5",secondary_accent:"#059669",reels_stage_bg:"#020617",reels_pill_bg:"#020617",reels_pill_text:"#FFFFFF",card_border:"#E2E8F0",layout:"Instagram 9:16 Full-Bleed",animation_intensity:"Dynamic Glow",default_ambient_music_url:"",lighting_default:"Day"});
   useEffect(()=>{const raw=publicSettings.data?.ui_studio;if(raw&&typeof raw==="object")setStudio({...studio,...raw as Record<string,string>});},[publicSettings.data?.ui_studio]);
