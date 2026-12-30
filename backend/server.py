@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from typing import List, Any
 import uuid
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlparse, quote, unquote
+from urllib.parse import urlparse, parse_qs, quote, unquote
 import json
 import csv
 import io
@@ -177,6 +177,59 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
+class UnhandledErrorResponseMiddleware:
+    def __init__(self, downstream):
+        self.downstream = downstream
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.downstream(scope, receive, send)
+            return
+        response_started = False
+
+        async def track_response_start(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.downstream(scope, receive, track_response_start)
+        except Exception:
+            if response_started:
+                raise
+            logger.exception("Unhandled backend request error")
+            from starlette.responses import JSONResponse
+
+            response = JSONResponse({"detail": "Internal server error"}, status_code=500)
+            await response(scope, receive, send)
+
+
+def install_api_cors_middleware(application: FastAPI) -> None:
+    application.add_middleware(UnhandledErrorResponseMiddleware)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_credentials=True,
+        allow_origins=[
+            origin.strip()
+            for origin in [
+                "https://kaapanation.in",
+                "https://www.kaapanation.in",
+                "https://www.kapanation.in",
+                "https://kapaglobal.in",
+                "https://www.kapaglobal.in",
+                "http://localhost:3000",
+                "http://localhost:3001",
+                *os.environ.get("CORS_ORIGINS", "").split(","),
+            ]
+            if origin.strip() and origin.strip() != "*"
+        ],
+        allow_origin_regex=r"^https://[a-zA-Z0-9-]+\.vercel\.app$",
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
 @app.middleware("http")
 async def disable_dynamic_api_get_caching(request: Request, call_next):
     response = await call_next(request)
@@ -186,6 +239,12 @@ async def disable_dynamic_api_get_caching(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     return response
+
+
+@app.get("/api/health")
+async def api_health():
+    return {"status": "ok"}
+
 
 # --- LOCAL_UPLOAD_FIX_START ---
 import uuid as _uuid, shutil as _shutil
@@ -263,6 +322,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     section_guides: dict | None = None
     auth_stage: dict | None = None
     auth_integrations: dict | None = None
+    render_deploy_hook_url: str | None = None
 
 
 class TenantCreateIn(BaseModel):
@@ -674,6 +734,34 @@ def _valid_https_url(value: object) -> bool:
         return parsed.scheme.lower() == "https" and bool(parsed.netloc)
     except (TypeError, ValueError):
         return False
+
+
+def _validated_render_deploy_hook(value: object) -> str | None:
+    if not isinstance(value, str):
+        raise ValueError("Render deploy hook must be text")
+    hook = value.strip()
+    if not hook:
+        return None
+    try:
+        parsed = urlparse(hook)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        valid_path = re.fullmatch(r"/deploy/srv-[A-Za-z0-9-]+", parsed.path or "") is not None
+        valid_key = len(query.get("key", [])) == 1 and bool(query["key"][0])
+        if (
+            parsed.scheme.lower() != "https"
+            or parsed.hostname != "api.render.com"
+            or parsed.port not in {None, 443}
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+            or set(query) != {"key"}
+            or not valid_path
+            or not valid_key
+        ):
+            raise ValueError("Enter a valid HTTPS Render deploy hook URL")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Enter a valid HTTPS Render deploy hook URL") from exc
+    return hook
 
 
 async def _apk_download_count() -> int:
@@ -1704,7 +1792,35 @@ async def get_admin_site_settings(admin: dict = Depends(_require_super_admin)):
         os.getenv("APP_ENV", "").lower() == "production"
         or os.getenv("BREVO_API_KEY", "").strip()
     )
+    response["render_deploy_hook_configured"] = bool(doc.get("render_deploy_hook_url"))
     return JSONResponse(content=response, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/admin/render-deploy")
+async def trigger_render_deploy(admin: dict = Depends(_require_super_admin)):
+    settings = await db.site_settings.find_one(
+        {"key": "main"},
+        {"_id": 0, "render_deploy_hook_url": 1},
+    ) or {}
+    try:
+        hook = _validated_render_deploy_hook(settings.get("render_deploy_hook_url"))
+    except ValueError as exc:
+        logger.warning("Saved Render deploy hook is invalid")
+        raise HTTPException(status_code=409, detail="Saved Render deploy hook is invalid") from exc
+    if not hook:
+        raise HTTPException(status_code=409, detail="Configure a Render deploy hook first")
+
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+            response = await client.post(hook)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the Render deploy hook") from exc
+    if response.is_error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Render deploy hook returned HTTP {response.status_code}",
+        )
+    return {"ok": True, "message": "Render deploy triggered"}
 
 
 @app.get("/api/tenant/resolve")
@@ -1818,6 +1934,16 @@ async def update_public_site_settings(
     admin: dict = Depends(_require_site_settings_admin),
 ):
     updates = body.model_dump(exclude_unset=True)
+    if "render_deploy_hook_url" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for Render deploy settings")
+        try:
+            updates["render_deploy_hook_url"] = _validated_render_deploy_hook(
+                updates["render_deploy_hook_url"]
+            ) or ""
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if any(key in updates for key in ("platform_rpm_inr", "partner_revenue_share_pct")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
@@ -3670,27 +3796,7 @@ for resource_router in (
 # Include the router in the main app
 app.include_router(api_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=[
-        origin.strip()
-        for origin in [
-            "https://kaapanation.in",
-            "https://www.kaapanation.in",
-            "https://www.kapanation.in",
-            "https://kapaglobal.in",
-            "https://www.kapaglobal.in",
-            "http://localhost:3000",
-            "http://localhost:3001",
-            *os.environ.get("CORS_ORIGINS", "").split(","),
-        ]
-        if origin.strip() and origin.strip() != "*"
-    ],
-    allow_origin_regex=r"https://[a-zA-Z0-9-]+\.vercel\.app",
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+install_api_cors_middleware(app)
 
 async def _auto_seed_all():
     import importlib, inspect

@@ -26,8 +26,27 @@ export class ApiError extends Error {
   }
 }
 
+export class ApiTimeoutError extends Error {
+  constructor() {
+    super("The request timed out");
+    this.name = "ApiTimeoutError";
+  }
+}
+
+export type BackendWakeResult = {
+  online: boolean;
+  latencyMs: number;
+  endpoint?: "health" | "site-settings";
+};
+
+export type AuthRequestState = "connecting" | "retrying" | null;
+
 type JsonBody = unknown;
 const AUTH_TOKEN_STORAGE_KEY = "kr_auth_token";
+const WAKE_PROBE_TIMEOUT_MS = 8_000;
+const AUTH_REQUEST_TIMEOUT_MS = 15_000;
+const AUTH_RETRY_COUNT = 3;
+let wakeInFlight: Promise<BackendWakeResult> | null = null;
 
 export type TokenGetter = () => Promise<string | null | undefined>;
 let getAuthToken: TokenGetter | null = null;
@@ -56,17 +75,78 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
-async function request<T>(method: string, path: string, body?: JsonBody): Promise<T> {
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) throw new ApiTimeoutError();
+    throw error;
+  } finally {
+    globalThis.clearTimeout(timeout);
+  }
+}
+
+async function probeBackend(path: string): Promise<boolean> {
+  try {
+    const response = await fetchWithTimeout(
+      `${API_BASE}${path}`,
+      { method: "GET", credentials: "omit", cache: "no-store", mode: "cors" },
+      WAKE_PROBE_TIMEOUT_MS,
+    );
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+export function wakeBackend(): Promise<BackendWakeResult> {
+  if (wakeInFlight) return wakeInFlight;
+  const startedAt = Date.now();
+  const pending = (async (): Promise<BackendWakeResult> => {
+    if (await probeBackend("/health")) {
+      return { online: true, latencyMs: Date.now() - startedAt, endpoint: "health" };
+    }
+    if (await probeBackend("/site-settings")) {
+      return { online: true, latencyMs: Date.now() - startedAt, endpoint: "site-settings" };
+    }
+    return { online: false, latencyMs: Date.now() - startedAt };
+  })();
+  const shared = pending.finally(() => {
+    wakeInFlight = null;
+  });
+  wakeInFlight = shared;
+  return shared;
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: JsonBody,
+  timeoutMs?: number,
+): Promise<T> {
   const headers = await getAuthHeaders();
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const requestPath = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_t=${Date.now()}` : path;
-  const res = await fetch(`${API_BASE}${requestPath}`, {
+  const init: RequestInit = {
     method,
     headers,
     credentials: "include",
     cache: method === "GET" ? "no-store" : "default",
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  };
+  const res = timeoutMs
+    ? await fetchWithTimeout(`${API_BASE}${requestPath}`, init, timeoutMs)
+    : await fetch(`${API_BASE}${requestPath}`, init);
 
   // FastAPI reports request-validation failures as 422 with a {detail: [...]} body.
   if (!res.ok) {
@@ -76,6 +156,40 @@ async function request<T>(method: string, path: string, body?: JsonBody): Promis
 
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+function isRetryableAuthError(error: unknown): boolean {
+  if (error instanceof ApiTimeoutError || error instanceof TypeError) return true;
+  if (error instanceof ApiError) {
+    return [500, 502, 503, 504].includes(error.status);
+  }
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function waitBeforeRetry(retry: number): Promise<void> {
+  return new Promise(resolve => globalThis.setTimeout(resolve, 300 * 2 ** retry));
+}
+
+export async function apiAuthPost<T>(
+  path: string,
+  body: JsonBody,
+  onState?: (state: AuthRequestState) => void,
+): Promise<T> {
+  try {
+    for (let attempt = 0; attempt <= AUTH_RETRY_COUNT; attempt += 1) {
+      onState?.(attempt === 0 ? "connecting" : "retrying");
+      await wakeBackend();
+      try {
+        return await request<T>("POST", path, body, AUTH_REQUEST_TIMEOUT_MS);
+      } catch (error) {
+        if (attempt === AUTH_RETRY_COUNT || !isRetryableAuthError(error)) throw error;
+        await waitBeforeRetry(attempt);
+      }
+    }
+    throw new Error("Authentication request did not complete");
+  } finally {
+    onState?.(null);
+  }
 }
 
 // The response type is yours to declare: nothing infers across the Python boundary, so a

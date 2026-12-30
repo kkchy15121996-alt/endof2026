@@ -28,7 +28,7 @@ import Alerts from "@/pages/Alerts";
 import Store from "@/pages/Store";
 import Checkout from "@/pages/Checkout";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
-import { apiPost } from "@/lib/api";
+import { apiPost, wakeBackend } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
@@ -71,6 +71,10 @@ function TenantStatusGate(){
 }
 
 export default function App() {
+  useEffect(() => {
+    void wakeBackend();
+  }, []);
+
   return (
     <>
     <PageActivityTracker />

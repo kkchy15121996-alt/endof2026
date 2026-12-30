@@ -1,0 +1,139 @@
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+import server
+
+
+class MemoryCollection:
+    def __init__(self, document=None):
+        self.document = document
+
+    async def find_one(self, *_args, **_kwargs):
+        return self.document
+
+    async def update_one(self, _query, update, **_kwargs):
+        self.document = {**(self.document or {}), **update["$set"]}
+
+
+def _super_admin():
+    return {
+        "email": "kkchy15121996@gmail.com",
+        "is_verified": True,
+        "email_verified": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_health_endpoint_is_available_without_database_access() -> None:
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_cors_headers_are_present_on_unhandled_500_responses() -> None:
+    app = FastAPI()
+    server.install_api_cors_middleware(app)
+
+    @app.get("/failure")
+    async def failure():
+        raise RuntimeError("backend failure")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/failure",
+            headers={"Origin": "https://preview-123.vercel.app"},
+        )
+
+    assert response.status_code == 500
+    assert response.headers["access-control-allow-origin"] == "https://preview-123.vercel.app"
+    assert response.headers["access-control-allow-credentials"] == "true"
+    assert response.json() == {"detail": "Internal server error"}
+
+
+def test_render_deploy_hook_validator_only_accepts_render_deploy_urls() -> None:
+    hook = "https://api.render.com/deploy/srv-ab12CD?key=private-token"
+
+    assert server._validated_render_deploy_hook(hook) == hook
+    assert server._validated_render_deploy_hook("") is None
+    for invalid in (
+        "https://evil.example/deploy/srv-ab12?key=token",
+        "http://api.render.com/deploy/srv-ab12?key=token",
+        "https://api.render.com/deploy/srv-ab12",
+        "https://api.render.com/deploy/srv-ab12?key=token&url=https://127.0.0.1",
+    ):
+        with pytest.raises(ValueError):
+            server._validated_render_deploy_hook(invalid)
+
+
+@pytest.mark.asyncio
+async def test_render_hook_is_stored_but_never_returned(monkeypatch) -> None:
+    hook = "https://api.render.com/deploy/srv-ab12?key=private-token"
+    site_settings = MemoryCollection()
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            site_settings=site_settings,
+            auth_settings=MemoryCollection(),
+            apk_downloads=MemoryCollection(),
+        ),
+    )
+
+    response = await server.update_public_site_settings(
+        server.PublicSiteSettingsUpdate(render_deploy_hook_url=hook),
+        _super_admin(),
+    )
+    admin_response = await server.get_admin_site_settings(_super_admin())
+    public_settings = server._public_site_settings_response(site_settings.document)
+
+    assert site_settings.document["render_deploy_hook_url"] == hook
+    assert "private-token" not in str(response)
+    assert b"private-token" not in admin_response.body
+    assert json.loads(admin_response.body)["render_deploy_hook_configured"] is True
+    assert "render_deploy_hook_url" not in public_settings
+
+
+@pytest.mark.asyncio
+async def test_render_deploy_uses_saved_hook_without_returning_it(monkeypatch) -> None:
+    hook = "https://api.render.com/deploy/srv-ab12?key=private-token"
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(site_settings=MemoryCollection({"render_deploy_hook_url": hook})),
+    )
+    requested_urls = []
+
+    class FakeResponse:
+        is_error = False
+        status_code = 202
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url):
+            requested_urls.append(url)
+            return FakeResponse()
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", FakeClient)
+    result = await server.trigger_render_deploy(_super_admin())
+
+    assert requested_urls == [hook]
+    assert result == {"ok": True, "message": "Render deploy triggered"}

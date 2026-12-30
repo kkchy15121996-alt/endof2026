@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Activity, ArrowUpRight, ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
+import { Activity, ArrowUpRight, ChevronDown, ChevronRight, FileUp, Folder, Loader2, Plus, Rocket, Search, Server, Sparkles, Trash2, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-import { API_BASE, ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload, getAuthHeaders } from "@/lib/api";
+import { API_BASE, ApiError, apiDelete, apiGet, apiPost, apiPut, apiUpload, getAuthHeaders, wakeBackend } from "@/lib/api";
 import type { AdminOverview, BrandHeaderConfig, MediaFile, PdfDraft, PdfDraftQuestion, SiteSettings, TestSeriesOut, TestUiConfig } from "@/lib/types";
 import { useMe } from "@/hooks/useMe";
 import { PaymentStatus } from "@/components/PaymentStatus";
@@ -1489,13 +1489,24 @@ function AuthKeysStudio() {
   const { data: preferences } = useQuery({ queryKey: ["auth-preferences"], queryFn: () => apiGet<Record<string, boolean>>("/admin/auth-config") });
   const { data: adminSettings, isLoading: integrationsLoading } = useQuery({
     queryKey: ["admin-auth-integrations"],
-    queryFn: () => apiGet<{ auth_integrations?: AdminAuthIntegrationsSettings }>("/admin/site-settings"),
+    queryFn: () => apiGet<{ auth_integrations?: AdminAuthIntegrationsSettings; render_deploy_hook_configured?: boolean }>("/admin/site-settings"),
     enabled: isSuperAdmin,
   });
   const [preferenceDraft, setPreferenceDraft] = useState<Record<string, boolean> | null>(null);
   const [integrations, setIntegrations] = useState<AuthIntegrationsSettings | null>(null);
+  const [renderHookInput, setRenderHookInput] = useState("");
+  const [backendStatus, setBackendStatus] = useState<{ state: "checking" | "online" | "offline"; latencyMs?: number }>({ state: "checking" });
   const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => { if (preferences) setPreferenceDraft(preferences); }, [preferences]);
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    let active = true;
+    setBackendStatus({ state: "checking" });
+    void wakeBackend().then(result => {
+      if (active) setBackendStatus({ state: result.online ? "online" : "offline", latencyMs: result.online ? result.latencyMs : undefined });
+    });
+    return () => { active = false; };
+  }, [isSuperAdmin]);
   useEffect(() => {
     if (adminSettings?.auth_integrations) {
       setIntegrations(authIntegrationDraft(adminSettings.auth_integrations));
@@ -1516,6 +1527,42 @@ function AuthKeysStudio() {
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save auth integrations"),
   });
+  const saveRenderHook = useMutation({
+    mutationFn: (hookUrl: string) => apiPut("/admin/site-settings", { render_deploy_hook_url: hookUrl }),
+    onSuccess: () => {
+      setRenderHookInput("");
+      toast.success("Render deploy hook saved securely");
+      void qc.invalidateQueries({ queryKey: ["admin-auth-integrations"] });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save Render deploy hook"),
+  });
+  const clearRenderHook = useMutation({
+    mutationFn: () => apiPut("/admin/site-settings", { render_deploy_hook_url: "" }),
+    onSuccess: () => {
+      toast.success("Render deploy hook removed");
+      void qc.invalidateQueries({ queryKey: ["admin-auth-integrations"] });
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not remove Render deploy hook"),
+  });
+  const deployBackend = useMutation({
+    mutationFn: () => apiPost<{ ok: boolean }>("/admin/render-deploy"),
+    onSuccess: () => {
+      toast.success("Render deployment triggered");
+      setBackendStatus({ state: "checking" });
+      window.setTimeout(() => {
+        void wakeBackend().then(result => setBackendStatus({
+          state: result.online ? "online" : "offline",
+          latencyMs: result.online ? result.latencyMs : undefined,
+        }));
+      }, 3000);
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not trigger Render deployment"),
+  });
+  const wakeServerNow = async () => {
+    setBackendStatus({ state: "checking" });
+    const result = await wakeBackend();
+    setBackendStatus({ state: result.online ? "online" : "offline", latencyMs: result.online ? result.latencyMs : undefined });
+  };
   if (!preferenceDraft || (isSuperAdmin && (integrationsLoading || !integrations))) return <PageLoader />;
   const setIntegration = <K extends keyof AuthIntegrationsSettings>(key: K, value: AuthIntegrationsSettings[K]) => {
     setIntegrations(current => current ? { ...current, [key]: value } : current);
@@ -1531,6 +1578,38 @@ function AuthKeysStudio() {
   return (
     <div className="space-y-5" data-testid="auth-keys-studio">
       {isSuperAdmin && integration && <>
+        <div className={card + " space-y-4"} data-testid="render-deploy-control">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 font-heading text-xl"><Server className="size-5 text-sky-700"/>Server Status & Render Deploy</h3>
+              <p className="mt-1 text-xs text-slate-500">Wake the Render API or trigger its saved deploy hook without exposing the hook URL to the browser.</p>
+            </div>
+            <span role="status" className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${backendStatus.state === "online" ? "bg-emerald-50 text-emerald-700" : backendStatus.state === "offline" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
+              <span className={`size-2 rounded-full ${backendStatus.state === "online" ? "bg-emerald-500" : backendStatus.state === "offline" ? "bg-rose-500" : "animate-pulse bg-amber-500"}`}/>
+              {backendStatus.state === "online" ? `Online • ${backendStatus.latencyMs}ms` : backendStatus.state === "offline" ? "Offline" : "Waking up..."}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => void wakeServerNow()} disabled={backendStatus.state === "checking"}>
+              {backendStatus.state === "checking" ? <Loader2 className="mr-2 size-4 animate-spin"/> : <Activity className="mr-2 size-4"/>}
+              Wake Server Now
+            </Button>
+            <Button type="button" onClick={() => deployBackend.mutate()} disabled={!adminSettings?.render_deploy_hook_configured || deployBackend.isPending}>
+              {deployBackend.isPending ? <Loader2 className="mr-2 size-4 animate-spin"/> : <Rocket className="mr-2 size-4"/>}
+              {deployBackend.isPending ? "Triggering Deploy..." : "Deploy Backend Live Now"}
+            </Button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+            <Input type="password" autoComplete="new-password" value={renderHookInput} onChange={event => setRenderHookInput(event.target.value)} placeholder={adminSettings?.render_deploy_hook_configured ? "Hook saved securely — paste a replacement to rotate" : "https://api.render.com/deploy/srv-...?key=..."} aria-label="Render deploy hook URL"/>
+            <Button type="button" variant="outline" disabled={!renderHookInput.trim() || saveRenderHook.isPending} onClick={() => saveRenderHook.mutate(renderHookInput)}>
+              {saveRenderHook.isPending ? "Saving..." : "Save Deploy Hook"}
+            </Button>
+            {adminSettings?.render_deploy_hook_configured && <Button type="button" variant="outline" disabled={clearRenderHook.isPending} onClick={() => clearRenderHook.mutate()}>
+              {clearRenderHook.isPending ? "Removing..." : "Clear Saved Hook"}
+            </Button>}
+          </div>
+          {adminSettings?.render_deploy_hook_configured && <p className="text-xs text-emerald-700">A deploy hook is configured. Its URL is never returned to the browser.</p>}
+        </div>
         <div className={card + " space-y-4"}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h3 className="font-heading text-xl">Live & Production Auth Keys</h3><p className="mt-1 text-xs text-slate-500">Keys are stored server-side. Public site settings expose only the Google Client ID and non-secret toggles.</p></div>

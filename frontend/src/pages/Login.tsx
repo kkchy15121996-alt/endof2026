@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check, LockKeyhole, Mail, MessageCircle, Smartphone, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
-import { apiGet, ApiError, apiPost } from "@/lib/api";
+import { apiAuthPost, apiGet, ApiError, ApiTimeoutError, type AuthRequestState } from "@/lib/api";
 import { beginSession } from "@/lib/session";
 import type { AuthResponse } from "@/lib/types";
 import { DEFAULT_AUTH_STAGE, type AuthStageSettings } from "@/lib/authStage";
@@ -32,6 +32,9 @@ type Method = "phone" | "email" | "password";
 type OtpChannel = "sms" | "whatsapp" | "email";
 
 function errorMessage(error: unknown): string {
+  if (error instanceof ApiTimeoutError || error instanceof TypeError || (error instanceof Error && error.message === "Failed to fetch")) {
+    return "The server is still waking up. Please try again in a moment.";
+  }
   if (error instanceof ApiError) {
     const body = error.body as { detail?: unknown } | null;
     if (typeof body?.detail === "string") return body.detail;
@@ -66,6 +69,7 @@ export default function Login() {
   const otpInput = useRef<HTMLInputElement | null>(null);
   const googleButtonRef = useRef<HTMLDivElement | null>(null);
   const [googleError, setGoogleError] = useState("");
+  const [authConnectionState, setAuthConnectionState] = useState<AuthRequestState>(null);
   const googleEnabled = Boolean(settings?.auth_integrations?.google_login_enabled && settings.auth_integrations.google_client_id?.trim());
   useEffect(() => { if (settings?.auth_stage?.default_tab && !modeTouched) setMode(settings.auth_stage.default_tab); }, [settings?.auth_stage?.default_tab, modeTouched]);
   useEffect(() => {
@@ -80,11 +84,12 @@ export default function Login() {
 
   const finish = (session: AuthResponse, message: string) => { beginSession(session); toast.success(message); navigate(session.user.role === "admin" || session.user.is_admin ? "/admin" : "/dashboard"); };
   const otpAddress = method === "phone" ? (() => { const digits = target.replace(/\D/g, ""); return digits.startsWith("91") ? `+${digits}` : `+91${digits}`; })() : target.trim();
-  const sendOtp = useMutation({ mutationFn: () => apiPost<{ ok: boolean; mode: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { setOtpSent(true); setTestingOtp(data.testing_otp || ""); setOtp(""); setResendSeconds(45); toast.success(data.testing_otp ? `Testing OTP: ${data.testing_otp}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
-  const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => apiPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
-  const google = useMutation({ mutationFn: (credential: string) => apiPost<AuthResponse>("/auth/google", { credential }), onSuccess: session => finish(session, "Signed in with Google"), onError: error => toast.error(errorMessage(error)) });
-  const login = useMutation({ mutationFn: () => apiPost<AuthResponse>("/auth/login", { email: email.trim(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
-  const signup = useMutation({ mutationFn: () => apiPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
+  const authPost = <T,>(path: string, body: unknown) => apiAuthPost<T>(path, body, setAuthConnectionState);
+  const sendOtp = useMutation({ mutationFn: () => authPost<{ ok: boolean; mode: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { setOtpSent(true); setTestingOtp(data.testing_otp || ""); setOtp(""); setResendSeconds(45); toast.success(data.testing_otp ? `Testing OTP: ${data.testing_otp}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
+  const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => authPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
+  const google = useMutation({ mutationFn: (credential: string) => authPost<AuthResponse>("/auth/google", { credential }), onSuccess: session => finish(session, "Signed in with Google"), onError: error => toast.error(errorMessage(error)) });
+  const login = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/login", { email: email.trim(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
+  const signup = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
 
   useEffect(() => {
     const clientId = settings?.auth_integrations?.google_client_id?.trim();
@@ -190,6 +195,8 @@ export default function Login() {
       <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="font-heading text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white">{loginTitle}</h1><p className="mt-0.5 text-xs leading-tight text-slate-500 dark:text-slate-400">{stage.login_subtitle}</p></div><Link to="/" aria-label="Home" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">Home <X className="size-3"/></Link></header>
 
       <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
+
+      {authConnectionState && <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-center text-xs font-medium text-sky-800">{authConnectionState === "retrying" ? "Connecting to server... (retrying backend)" : "Connecting to server... (waking up backend)"}</p>}
 
       {googleEnabled && <><div ref={googleButtonRef} data-testid="google-login" className="flex h-10 w-full items-center justify-center overflow-hidden" aria-label="Continue with Google"/>{google.isPending&&<p className="text-center text-xs text-slate-500">Connecting to Google…</p>}{googleError&&<p role="alert" className="mt-1 text-center text-xs text-rose-600">{googleError}</p>}<div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div></>}
 
