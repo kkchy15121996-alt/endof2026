@@ -2439,6 +2439,66 @@ async def get_official_alerts(body: str | None = None):
     return JSONResponse(jsonable_encoder(alerts), headers={"Cache-Control":"no-store"})
 
 
+async def _seed_exam_portal_alerts() -> None:
+    # Evergreen verified portal links are used only as a no-empty-feed baseline;
+    # they do not claim a fabricated exam date or a newly published notice.
+    now = datetime.now(timezone.utc)
+    sources = [
+        ("SSC", "Staff Selection Commission official notices", "Notification", "https://ssc.gov.in/"),
+        ("NTA", "NTA public notices and admit-card updates", "Admit Card", "https://www.nta.ac.in/"),
+        ("UPSC", "UPSC examination notifications and calendar", "Exam Date", "https://upsc.gov.in/"),
+        ("RRB", "Railway Recruitment Board official notices", "Notification", "https://www.rrbcdg.gov.in/"),
+        ("IBPS", "IBPS recruitment notifications and calendar", "Notification", "https://www.ibps.in/"),
+    ]
+    for body, title, alert_type, url in sources:
+        doc = {"id": f"portal-{body.lower()}-latest", "title": title, "conducting_body": body, "alert_type": alert_type, "release_date": "", "apply_start_date": "", "apply_last_date": "", "exam_date": "", "official_notice_url": url, "source_portal_url": url, "matched_exam_id": body, "is_verified": True, "source_type": "official_portal", "synced_at": now}
+        await db.exam_alerts.update_one({"id": doc["id"]}, {"$setOnInsert": doc}, upsert=True)
+
+
+def _alert_target_match(item: dict, targets: list[str]) -> bool:
+    if not targets:
+        return False
+    aliases = {"railways": "rrb", "railway": "rrb", "banking": "ibps", "bank": "ibps", "upsc cse": "upsc", "ssc cgl": "ssc"}
+    normalized_targets = [aliases.get(value.lower().strip(), value.lower().strip()) for value in targets]
+    haystack = " ".join(str(value) for value in [item.get("title", ""), item.get("conducting_body", ""), item.get("exam_category", ""), item.get("subject", ""), item.get("org", ""), *(item.get("exam_tags", []) or []), *(item.get("subjects", []) or [])]).lower()
+    return any(target and (target in haystack or aliases.get(target, "") in haystack) for target in normalized_targets)
+
+
+@app.get("/api/exam-alerts")
+async def get_exam_alert_feed(request: Request, scope: str = "targets", user: dict | None = Depends(_current_user_optional)):
+    if scope not in {"targets", "all"}:
+        raise HTTPException(422, "scope must be targets or all")
+    await _seed_exam_portal_alerts()
+    target_names: list[str] = []
+    if user:
+        prefs = user.get("followed_exams", []) or []
+        target_doc = await db.user_target_exams.find_one({"user_id": str(user.get("id", ""))}, {"_id": 0}) or {}
+        pinned = target_doc.get("target_exams", []) or []
+        target_names.extend(str(item.get("exam_name", "")) if isinstance(item, dict) else str(item) for item in pinned)
+        target_names.extend(str(item) for item in prefs)
+    targets = list(dict.fromkeys(item for item in target_names if item))
+    rows: list[dict] = []
+    official = await db.exam_alerts.find({}, {"_id": 0}).sort("synced_at", -1).to_list(100)
+    for alert in official:
+        item = {"id": str(alert.get("id", uuid.uuid4())), "kind": "official", "title": str(alert.get("title", "Official exam notice")), "exam": str(alert.get("conducting_body", "Official")), "alert_type": str(alert.get("alert_type", "Notification")), "summary": str(alert.get("summary", "")), "created_at": alert.get("synced_at"), "action_label": "Open Notice ↗", "action_url": str(alert.get("official_notice_url") or alert.get("source_portal_url") or "https://ssc.gov.in/"), "verified": bool(alert.get("is_verified", False)), "target_match": _alert_target_match(alert, targets), "exam_date": str(alert.get("exam_date", "")), "source_url": str(alert.get("source_portal_url", ""))}
+        rows.append(item)
+    tests = await db.tests.find({"owner_id": {"$exists": False}}, {"_id": 0}).sort("created_at", -1).to_list(120)
+    for test in tests:
+        source = {**test, "title": test.get("title", "New mock test"), "exam_category": test.get("exam_category", ""), "subjects": test.get("subjects", [])}
+        match = _alert_target_match(source, targets)
+        rows.append({"id": f"test-{test.get('id', '')}", "kind": "test", "title": str(test.get("title", "New mock test")), "exam": str(test.get("exam_category") or test.get("subject") or "Practice"), "alert_type": "New Mock Test", "summary": f"{int(test.get('question_count', len(test.get('question_ids', []))) or 0)} questions · {int(test.get('duration_mins', 0) or 0)} minutes", "created_at": test.get("created_at"), "action_label": "Start Test →", "action_url": f"/test-series/{test.get('id', '')}", "verified": True, "target_match": match})
+    affairs = await db.current_affairs.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    for article in affairs:
+        match = _alert_target_match(article, targets)
+        test_id = str(article.get("linked_test_id") or article.get("quiz_test_id") or "")
+        target_url = f"/test-series/{test_id}" if test_id else f"/current-affairs/{article.get('slug') or article.get('id', '')}"
+        rows.append({"id": f"ca-{article.get('id', '')}", "kind": "current_affairs", "title": str(article.get("title", "Current affairs update")), "exam": str(article.get("exam_category") or article.get("subject") or "Current Affairs"), "alert_type": "New Current Affairs Quiz" if test_id or article.get("quiz_questions") else "Current Affairs", "summary": str(article.get("summary") or article.get("description") or "New exam-focused current affairs update."), "created_at": article.get("created_at"), "action_label": "Start Quiz →" if test_id else "Read Update ↗", "action_url": target_url, "verified": bool(article.get("is_verified", True)), "target_match": match})
+    if scope == "targets" and targets:
+        rows = [item for item in rows if item.get("target_match")]
+    rows.sort(key=lambda item: item.get("created_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    return JSONResponse(jsonable_encoder({"items": rows[:120], "target_exams": targets, "scope": scope}), headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+
 @app.get("/api/admin/official-sources")
 async def admin_official_sources(admin: dict = Depends(_require_super_admin)):
     await _seed_official_sources()
@@ -3812,6 +3872,7 @@ async def admin_partners(admin: dict = Depends(_require_super_admin)):
 @app.put("/api/admin/partners/{partner_id}")
 async def admin_partner_update(partner_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
     body.pop("id", None)
+    body.pop("offer_sync_key_hash", None)
     await db.partner_teachers.update_one({"id": partner_id}, {"$set": body})
     return await db.partner_teachers.find_one({"id": partner_id}, {"_id":0, "offer_sync_key_hash":0}) or {}
 
