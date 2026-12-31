@@ -12,7 +12,25 @@ import { Capacitor } from '@capacitor/core'
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
+    void (async () => {
+      const version = 'kapaglobal-v3'
+      const registration = await navigator.serviceWorker.getRegistration('/')
+      const currentScript = registration?.active?.scriptURL
+        || registration?.waiting?.scriptURL
+        || registration?.installing?.scriptURL
+
+      if (registration && !currentScript?.includes(`pwa=${version}`)) {
+        await registration.unregister()
+        const oldCaches = await caches.keys()
+        await Promise.all(
+          oldCaches
+            .filter((name) => name.startsWith('kapaglobal-pwa-'))
+            .map((name) => caches.delete(name)),
+        )
+      }
+
+      await navigator.serviceWorker.register(`/sw.js?pwa=${version}`, { updateViaCache: 'none' })
+    })().catch((error: unknown) => {
       console.error('Service worker registration failed', error)
     })
   })

@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from pymongo.errors import DuplicateKeyError, PyMongoError
 import os
 from pathlib import Path
@@ -338,6 +339,7 @@ class UnhandledErrorResponseMiddleware:
 
 
 def install_api_cors_middleware(application: FastAPI) -> None:
+    application.add_middleware(GZipMiddleware, minimum_size=500)
     application.add_middleware(UnhandledErrorResponseMiddleware)
     application.add_middleware(
         CORSMiddleware,

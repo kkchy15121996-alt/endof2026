@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiAuthPost, apiGet, resolveApiBase, setStoredAuthToken, wakeBackend } from "./api";
+import { ApiTimeoutError, apiAuthPost, apiGet, resolveApiBase, setStoredAuthToken, wakeBackend } from "./api";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -30,7 +31,7 @@ describe("API base URL", () => {
   it("adds the locally stored session token as a bearer header", async () => {
     const values = new Map<string, string>();
     vi.stubGlobal("window", {
-      location: { search: "", host: "localhost" },
+      location: { search: "", host: "localhost", origin: "http://localhost" },
       localStorage: {
         getItem: (key: string) => values.get(key) ?? null,
         setItem: (key: string, value: string) => values.set(key, value),
@@ -50,6 +51,26 @@ describe("API base URL", () => {
         credentials: "include",
       }),
     );
+  });
+
+  it("aborts secondary public syncs after five seconds", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {
+      location: { search: "", host: "localhost", origin: "http://localhost" },
+      localStorage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+    });
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const request = apiGet("/offers");
+    const timeoutAssertion = expect(request).rejects.toBeInstanceOf(ApiTimeoutError);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await timeoutAssertion;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

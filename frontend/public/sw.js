@@ -1,5 +1,4 @@
-const CACHE_PREFIX = 'kapaglobal-pwa-'
-const CACHE_NAME = `${CACHE_PREFIX}v1`
+const CACHE_NAME = 'kapaglobal-v3'
 const OFFLINE_URL = '/offline.html'
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -21,7 +20,10 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+        keys.filter((key) => (
+          (key.startsWith('kapaglobal-pwa-') || key.startsWith('kapaglobal-v'))
+          && key !== CACHE_NAME
+        ))
           .map((key) => caches.delete(key)),
       ))
       .then(() => self.clients.claim()),

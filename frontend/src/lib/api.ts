@@ -47,12 +47,27 @@ const PUBLIC_CACHE_PREFIX = "kg_public_cache_v1:";
 const PUBLIC_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const PUBLIC_CACHE_MAX_ENTRY_CHARS = 1_500_000;
 const PUBLIC_CACHE_MAX_ENTRIES = 64;
-const PUBLIC_CACHE_PATHS = new Set(["/site-settings", "/exams/catalog", "/offers", "/reels", "/print/catalog"]);
+const PUBLIC_CACHE_PATHS = new Set(["/site-settings", "/exams/catalog", "/notifications", "/offers", "/reels", "/print/catalog"]);
+const SECONDARY_SYNC_PATHS = new Set(["/site-settings", "/notifications", "/offers", "/reels"]);
+const SECONDARY_SYNC_TIMEOUT_MS = 5_000;
 const WAKE_PROBE_TIMEOUT_MS = 8_000;
 const AUTH_REQUEST_TIMEOUT_MS = 15_000;
 const AUTH_RETRY_COUNT = 3;
 let wakeInFlight: Promise<BackendWakeResult> | null = null;
 const publicRequestsInFlight = new Map<string, Promise<unknown>>();
+const secondarySyncGate: Promise<void> = (() => {
+  if (typeof window === "undefined" || typeof document === "undefined") return Promise.resolve();
+
+  const waitUntilLoadPlusDelay = (loadedAt: number) => new Promise<void>((resolve) => {
+    const remainingDelay = Math.max(0, loadedAt + 600 - Date.now());
+    window.setTimeout(resolve, remainingDelay);
+  });
+
+  if (document.readyState === "complete") return waitUntilLoadPlusDelay(Date.now());
+  return new Promise<number>((resolve) => {
+    window.addEventListener("load", () => resolve(Date.now()), { once: true });
+  }).then(waitUntilLoadPlusDelay);
+})();
 
 export type TokenGetter = () => Promise<string | null | undefined>;
 let getAuthToken: TokenGetter | null = null;
@@ -169,11 +184,23 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
-async function fetchWithTimeout(
+function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> {
+): Promise<Response>;
+function fetchWithTimeout<T>(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+  consumeResponse: (response: Response) => Promise<T>,
+): Promise<T>;
+async function fetchWithTimeout<T>(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+  consumeResponse?: (response: Response) => Promise<T>,
+): Promise<Response | T> {
   const controller = new AbortController();
   let timedOut = false;
   const timeout = globalThis.setTimeout(() => {
@@ -181,7 +208,8 @@ async function fetchWithTimeout(
     controller.abort();
   }, timeoutMs);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    return consumeResponse ? await consumeResponse(response) : response;
   } catch (error) {
     if (timedOut) throw new ApiTimeoutError();
     throw error;
@@ -232,6 +260,10 @@ async function request<T>(
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const requestPath = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_t=${Date.now()}` : path;
   const cacheDescriptor = method === "GET" ? publicCacheDescriptor(path, headers) : null;
+  const isSecondarySync = method === "GET"
+    && typeof window !== "undefined"
+    && SECONDARY_SYNC_PATHS.has(new URL(path, window.location.origin).pathname);
+  const requestTimeoutMs = timeoutMs ?? (isSecondarySync ? SECONDARY_SYNC_TIMEOUT_MS : undefined);
   const init: RequestInit = {
     method,
     headers,
@@ -240,15 +272,20 @@ async function request<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   };
   const send = async (targetPath: string): Promise<T> => {
-    const res = timeoutMs
-      ? await fetchWithTimeout(`${API_BASE}${targetPath}`, init, timeoutMs)
-      : await fetch(`${API_BASE}${targetPath}`, init);
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => null);
-      throw new ApiError(res.status, errBody);
+    if (isSecondarySync) await secondarySyncGate;
+    const parseResponse = async (res: Response): Promise<T> => {
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new ApiError(res.status, errBody);
+      }
+      if (res.status === 204) return undefined as T;
+      return (await res.json()) as T;
+    };
+    if (requestTimeoutMs) {
+      return fetchWithTimeout(`${API_BASE}${targetPath}`, init, requestTimeoutMs, parseResponse);
     }
-    if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+    const res = await fetch(`${API_BASE}${targetPath}`, init);
+    return parseResponse(res);
   };
   if (cacheDescriptor) {
     const cached = readPublicCache(cacheDescriptor.key);
