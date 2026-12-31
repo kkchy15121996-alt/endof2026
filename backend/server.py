@@ -5307,8 +5307,10 @@ async def affiliate_request_payout(body: dict, user: dict = Depends(_require_use
     profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
     if not profile:
         raise HTTPException(404, "Join the affiliate program first")
-    if not profile.get("upi_id"):
-        raise HTTPException(422, "Add your UPI ID before requesting payout")
+    bank_details = _read_payout_details(profile)
+    has_bank_destination = bool(bank_details.get("account_number") and bank_details.get("ifsc_code"))
+    if not profile.get("upi_id") and not has_bank_destination:
+        raise HTTPException(422, "Add a UPI ID or complete bank account and IFSC details before requesting payout")
     pending = await db.affiliate_payouts.find_one({"affiliate_code": profile["affiliate_code"], "status": "pending"})
     if pending:
         raise HTTPException(409, "You already have a payout request under review")
@@ -5321,7 +5323,16 @@ async def affiliate_request_payout(body: dict, user: dict = Depends(_require_use
     minimum_payout = float((settings.get("affiliate_creator_settings") or {}).get("minimum_payout_inr", 500))
     if amount < minimum_payout:
         raise HTTPException(422, f"Your unpaid balance must reach ₹{minimum_payout:.0f} before requesting payout")
-    payout = {"id": str(uuid.uuid4()), "affiliate_code": profile["affiliate_code"], "user_id": str(user["id"]), "amount_inr": amount, "upi_id": profile["upi_id"], "status": "pending", "created_at": datetime.now(timezone.utc)}
+    payout = {
+        "id": str(uuid.uuid4()),
+        "affiliate_code": profile["affiliate_code"],
+        "user_id": str(user["id"]),
+        "amount_inr": amount,
+        "upi_id": profile.get("upi_id", ""),
+        "payout_method": "upi" if profile.get("upi_id") else "bank",
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc),
+    }
     await db.affiliate_payouts.insert_one(payout)
     return jsonable_encoder(payout)
 
@@ -5482,7 +5493,15 @@ async def admin_affiliate_settlements(admin: dict = Depends(_require_super_admin
         earned_by_code[code] = earned_by_code.get(code, 0) + float(item.get("creator_commission_inr", 0) or 0)
     for payout in payouts:
         profile = profile_map.get(payout.get("affiliate_code"), {})
-        payout.update({"creator_name": profile.get("name", ""), "handle": profile.get("handle", ""), "views": clicks_by_code.get(payout.get("affiliate_code"), 0), "clicks": clicks_by_code.get(payout.get("affiliate_code"), 0), "conversions": conversions_by_code.get(payout.get("affiliate_code"), 0), "earned_inr": round(earned_by_code.get(payout.get("affiliate_code"), 0), 2)})
+        payout.update({
+            "creator_name": profile.get("name", ""),
+            "handle": profile.get("handle", ""),
+            "views": clicks_by_code.get(payout.get("affiliate_code"), 0),
+            "clicks": clicks_by_code.get(payout.get("affiliate_code"), 0),
+            "conversions": conversions_by_code.get(payout.get("affiliate_code"), 0),
+            "earned_inr": round(earned_by_code.get(payout.get("affiliate_code"), 0), 2),
+            "bank_details": _read_payout_details(profile),
+        })
     sellers = await db.marketplace_offers.find({"status": "approved"}, {"_id": 0, "partner_id": 1, "partner_name": 1, "clicks": 1, "views": 1, "gmv_inr": 1, "commission_owed_inr": 1, "settlement_status": 1}).to_list(10000)
     all_clicks = await db.offer_clicks.find({"partner_id": {"$ne": ""}}, {"_id": 0, "partner_id": 1, "affiliate_code": 1}).to_list(100000)
     grouped = {}

@@ -84,3 +84,42 @@ async def test_affiliate_profile_is_created_automatically_and_reused(monkeypatch
     assert created["commission_share_pct"] == 72
     assert reused["id"] == created["id"]
     assert profiles.inserts == 1
+
+
+@pytest.mark.asyncio
+async def test_affiliate_can_request_payout_to_saved_bank_account(monkeypatch):
+    profiles = MemoryCollection([{
+        "user_id": "user-2",
+        "affiliate_code": "KG-CREATOR123",
+        "upi_id": "",
+        "payout_details": {
+            "account_holder_name": "Creator",
+            "bank_name": "Example Bank",
+            "account_number": "1234567890",
+            "ifsc_code": "EXAM0001234",
+        },
+    }])
+    payouts = MemoryCollection()
+    monkeypatch.setattr(server, "db", SimpleNamespace(
+        affiliate_profiles=profiles,
+        affiliate_payouts=payouts,
+        offer_conversions=MemoryCollection([{
+            "affiliate_code": "KG-CREATOR123",
+            "creator_commission_inr": 800,
+        }]),
+        site_settings=MemoryCollection([{
+            "key": "main",
+            "affiliate_creator_settings": {"minimum_payout_inr": 500},
+        }]),
+    ))
+
+    async def allow_affiliate_permission(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(server, "_require_portal_permission", allow_affiliate_permission)
+
+    payout = await server.affiliate_request_payout(body={}, user={"id": "user-2"})
+
+    assert payout["payout_method"] == "bank"
+    assert payout["upi_id"] == ""
+    assert payout["status"] == "pending"
