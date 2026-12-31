@@ -62,7 +62,7 @@ export default function Login() {
       : DEFAULT_AUTH_STAGE.side_highlights,
   };
   const [mode, setMode] = useState<Mode>("login");
-  const [portalIntent,setPortalIntent]=useState<PortalIntent>(()=>{const intent=new URLSearchParams(window.location.search).get("role");return intent==="partner"?"partner":intent==="admin"?"admin":"student"});
+  const [portalIntent,setPortalIntent]=useState<PortalIntent>(()=>{const params=new URLSearchParams(window.location.search);const intent=params.get("role");return intent==="partner"||window.location.pathname==="/partner"&&params.get("tab")==="login"?"partner":intent==="admin"?"admin":"student"});
   const [method, setMethod] = useState<Method>("phone");
   const [methodTouched, setMethodTouched] = useState(false);
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("whatsapp");

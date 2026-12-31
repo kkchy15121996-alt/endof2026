@@ -1,6 +1,6 @@
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Navigate, Routes, Route, useLocation, useSearchParams } from "react-router-dom";
 import { useEffect } from "react";
-import AppShell from "@/components/AppShell";
+import AppShell, { PageLoader } from "@/components/AppShell";
 import RequireAuth, { RequireAdmin, RequirePartner } from "@/components/RequireAuth";
 import Landing from "@/pages/Landing";
 import ResetPassword from "@/pages/ResetPassword";
@@ -67,6 +67,28 @@ function PageActivityTracker() {
   return null;
 }
 
+function ScrollToTop() {
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname, search]);
+  return null;
+}
+
+function PartnerRoute() {
+  const [searchParams] = useSearchParams();
+  const { data: me, isLoading } = useMe();
+  const requestedTab = searchParams.get("tab");
+  if (requestedTab === "pitch") return <AppShell><PartnerApply /></AppShell>;
+  if (requestedTab === "login") {
+    if (isLoading) return <PageLoader label="Checking your partner session" />;
+    if (me?.role === "partner") return <AppShell><Partner /></AppShell>;
+    if (me?.role === "admin" || me?.is_admin) return <Navigate to="/admin" replace />;
+    return <Login />;
+  }
+  return <AppShell><RequirePartner><Partner /></RequirePartner></AppShell>;
+}
+
 function TenantStatusGate(){
   const location=useLocation();const preview=new URLSearchParams(location.search).get("tenant")||"";
   const resolved=useQuery({queryKey:["tenant-resolve",window.location.host,preview],queryFn:()=>apiGet<{status:string;message?:string;brand_name?:string;primary_color?:string;secondary_color?:string}>(`/tenant/resolve${preview?`?tenant=${encodeURIComponent(preview)}`:""}`),staleTime:60_000});
@@ -97,6 +119,7 @@ export default function App() {
 
   return (
     <>
+    <ScrollToTop />
     <PageActivityTracker />
     <TenantStatusGate />
     <Routes>
@@ -127,7 +150,7 @@ export default function App() {
       <Route path="/offers/brand/:brandSlug" element={<AppShell><BrandStorefront /></AppShell>} />
       <Route path="/partner/apply" element={<AppShell><PartnerApply /></AppShell>} />
       <Route path="/teacher/:slug" element={<CreatorHub />} />
-      <Route path="/partner" element={<AppShell><RequirePartner><Partner /></RequirePartner></AppShell>} />
+      <Route path="/partner" element={<PartnerRoute />} />
       <Route path="/saas" element={<AppShell><Saas /></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />
       <Route path="/ai-examiner" element={<AppShell><AiExaminer /></AppShell>} />

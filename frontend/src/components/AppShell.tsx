@@ -48,6 +48,27 @@ const ICONS: [string, typeof Bell][] = [
 const iconFor = (to: string) => ICONS.find(([p]) => to.startsWith(p))?.[1] ?? Zap;
 const slug = (to: string) => to.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "home";
 const examSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const FOOTER_PARTNER_HUB_HIGHLIGHT_EVENT = "kapaglobal:highlight-footer-partners";
+
+function scrollToTop() {
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function scrollToFooterPartnerHub() {
+  const hub = document.getElementById("footer-partner-hub");
+  if (!hub) return;
+  hub.scrollIntoView({ behavior: "smooth", block: "center" });
+  window.dispatchEvent(new Event(FOOTER_PARTNER_HUB_HIGHLIGHT_EVENT));
+}
+
+function FooterPartnerLinks({ controls, highlighted }: { controls?: SiteSettings["ui_controls"]; highlighted: boolean }) {
+  const highlightClass = highlighted ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950" : "";
+  return <>
+    {isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner?tab=pitch" onClick={scrollToTop} data-testid="footer-brand-pitch" className={`rounded-full font-bold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_brand_pitch")}</Link>}
+    {isUiControlEnabled(controls, "footer_partner_login") && <Link to="/partner?tab=login" onClick={scrollToTop} data-testid="footer-partner-login" className={`rounded-full font-semibold text-sky-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_partner_login")}</Link>}
+    {isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" onClick={scrollToTop} data-testid="footer-affiliate" className={`rounded-full font-semibold text-emerald-300 transition-shadow ${highlightClass}`}>{uiControlLabel(controls, "footer_affiliate")}</Link>}
+  </>;
+}
 
 type OfferNavCategory = { id:string; name:string; parent_id:string };
 type OfferNavItem = { id:string; title:string; brand_name?:string; category_id:string; coins_earned?:number; coins_required?:number };
@@ -308,7 +329,7 @@ function DesktopNav() {
       </NavLink>}
       {isUiControlEnabled(controls, "nav_reels") && <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_reels")}</NavLink>}
       {isUiControlEnabled(controls, "nav_offers") && <NavLink to="/offers" className="order-6 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_offers")}</NavLink>}
-      {isUiControlEnabled(controls, "nav_partners") && <NavLink to="/partner" className="order-7 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_partners")}</NavLink>}
+      {isUiControlEnabled(controls, "nav_partners") && <button type="button" onClick={scrollToFooterPartnerHub} data-testid="nav-link-partners" className="order-7 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_partners")}</button>}
       {isUiControlEnabled(controls, "nav_exams") && <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
@@ -401,6 +422,11 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
           <button key={item.to} type="button" onClick={() => setExamsOpen((open) => !open)} aria-expanded={examsOpen} data-testid="mobile-nav-test-series" className={tileClass}>
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
             <span className="flex w-full items-center justify-between">{item.label} <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
+          </button>
+        ) : item.to === "/partner" ? (
+          <button key={item.to} type="button" onClick={() => { onNavigate(); scrollToFooterPartnerHub(); }} data-testid="mobile-nav-partner" className={tileClass}>
+            <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
+            <span className="flex items-center gap-1.5">{item.label}</span>
           </button>
         ) : (
           <NavLink key={item.to} to={item.to} onClick={onNavigate} data-testid={`mobile-nav-${slug(item.to)}`}
@@ -584,13 +610,27 @@ export function SiteFooter() {
   const { data: tenant } = useQuery({ queryKey: ["tenant-resolve", window.location.host, new URLSearchParams(window.location.search).get("tenant")], queryFn: () => { const preview=new URLSearchParams(window.location.search).get("tenant");return apiGet<{status:string;brand_name?:string;logo_url?:string;footer_text?:string}>(`/tenant/resolve${preview?`?tenant=${encodeURIComponent(preview)}`:""}`) }, staleTime: 60_000 });
   const footer = site?.footer_config;
   const footerRef = useRef<HTMLElement>(null);
+  const highlightTimer = useRef<number | null>(null);
+  const [highlightPartnerHub, setHighlightPartnerHub] = useState(false);
   const [spot, setSpot] = useState({ x: 50, y: 50 });
+  useEffect(() => {
+    const highlight = () => {
+      setHighlightPartnerHub(true);
+      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+      highlightTimer.current = window.setTimeout(() => setHighlightPartnerHub(false), 2200);
+    };
+    window.addEventListener(FOOTER_PARTNER_HUB_HIGHLIGHT_EVENT, highlight);
+    return () => {
+      window.removeEventListener(FOOTER_PARTNER_HUB_HIGHLIGHT_EVENT, highlight);
+      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    };
+  }, []);
   const onMove = (event: React.MouseEvent<HTMLElement>) => {
     if (!footer?.spotlight_enabled || !footerRef.current) return;
     const rect = footerRef.current.getBoundingClientRect();
     setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
   };
-  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2">{isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">{uiControlLabel(controls, "footer_brand_pitch")}</Link>}{isUiControlEnabled(controls, "footer_partner_login") && <Link to="/login?role=partner" className="font-bold text-sky-200 hover:text-white">{uiControlLabel(controls, "footer_partner_login")}</Link>}{isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" className="font-semibold text-emerald-300">{uiControlLabel(controls, "footer_affiliate")}</Link>}</div></footer>;
+  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div id="footer-partner-hub" className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2"><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} /></div></footer>;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
   const tenantReady = tenant?.status === "ready";
@@ -669,11 +709,9 @@ export function SiteFooter() {
       <div className="relative z-10 border-t border-white/10">
         <div className="mx-auto flex w-full max-w-[1320px] min-w-0 flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
-          <div className="flex flex-wrap gap-4">
-            {isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner/apply" className="font-bold text-amber-200 hover:text-white">{uiControlLabel(controls, "footer_brand_pitch")}</Link>}
+          <div id="footer-partner-hub" className="flex flex-wrap gap-4">
+            <FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} />
             {(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}
-            {isUiControlEnabled(controls, "footer_partner_login") && <Link to="/login?role=partner" className="font-semibold text-sky-200">{uiControlLabel(controls, "footer_partner_login")}</Link>}
-            {isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" className="font-semibold text-emerald-300">{uiControlLabel(controls, "footer_affiliate")}</Link>}
           </div>
         </div>
       </div>
