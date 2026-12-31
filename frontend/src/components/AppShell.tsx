@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Menu, Palette, ShieldCheck,
   MessageCircle, Newspaper, PenLine, Settings, Target, Zap, ClipboardList, Bot, Megaphone,
-  Package, ShoppingBag, Sparkles, SquarePlay, Coins,
+  Package, ShoppingBag, Sparkles, SquarePlay, Coins, Printer,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
@@ -66,7 +66,9 @@ function FooterPartnerLinks({ controls, highlighted }: { controls?: SiteSettings
   return <>
     {isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner?tab=pitch" onClick={scrollToTop} data-testid="footer-brand-pitch" className={`rounded-full font-bold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_brand_pitch")}</Link>}
     {isUiControlEnabled(controls, "footer_partner_login") && <Link to="/partner?tab=login" onClick={scrollToTop} data-testid="footer-partner-login" className={`rounded-full font-semibold text-sky-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_partner_login")}</Link>}
+    {isUiControlEnabled(controls, "footer_print_partner") && <Link to="/print-publish/partner" onClick={scrollToTop} data-testid="footer-print-partner" className={`rounded-full font-semibold text-violet-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_print_partner")}</Link>}
     {isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" onClick={scrollToTop} data-testid="footer-affiliate" className={`rounded-full font-semibold text-emerald-300 transition-shadow ${highlightClass}`}>{uiControlLabel(controls, "footer_affiliate")}</Link>}
+    {isUiControlEnabled(controls, "footer_live_demo") && <Link to="/demo" onClick={scrollToTop} data-testid="footer-live-demo" className={`rounded-full font-semibold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_live_demo")}</Link>}
   </>;
 }
 
@@ -74,6 +76,15 @@ type OfferNavCategory = { id:string; name:string; parent_id:string };
 type OfferNavItem = { id:string; title:string; brand_name?:string; category_id:string; coins_earned?:number; coins_required?:number };
 type OfferBrandNav = { id:string; brand_name:string; slug:string; vertical:string; product_count:number };
 type OfferProductNav = { id:string; title:string; category:string; subcategory:string; price_inr:number; discount_pct:number };
+function PrintPublishMenu({ label }: { label: string }) {
+  const [open, setOpen] = useState(false);
+  const { data } = useQuery({ queryKey: ["print-publish", "settings", "navbar"], queryFn: () => apiGet<{ categories: { name: string; tag: string }[] }>("/print/settings"), staleTime: 60_000 });
+  return <div className="order-7 relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <div className="flex items-center"><Link to="/print-publish" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-emerald-50">{label}</Link><button type="button" onClick={() => setOpen((value) => !value)} aria-label="Open Print & Publish menu" aria-expanded={open} className="rounded-full p-2 text-slate-700 hover:bg-emerald-50"><ChevronDown className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`}/></button></div>
+    {open && <div className="absolute right-0 top-full z-[70] mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"><p className="px-2 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Print services</p>{(data?.categories ?? []).map((item) => <Link key={item.name} to={`/print-publish#service-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`} className="mt-1 flex items-center justify-between gap-2 rounded-xl p-3 text-xs font-bold text-slate-700 hover:bg-emerald-50"><span>{item.name}</span><span className="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-black text-emerald-700">{item.tag}</span></Link>)}<Link to="/print-publish" className="mt-2 flex items-center justify-between rounded-xl bg-slate-950 px-3 py-2.5 text-xs font-black text-white">Live rate calculator<ArrowUpRight className="size-4"/></Link></div>}
+  </div>;
+}
+
 function OffersMenu({ mobile=false, onNavigate=()=>undefined, label="Best Deals" }: { mobile?:boolean; onNavigate?:()=>void; label?:string }) {
   const [open,setOpen]=useState(false);const [activeCategory,setActiveCategory]=useState("");const [activeSub,setActiveSub]=useState("");
   const {data}=useQuery({queryKey:["offers","catalog","navbar"],queryFn:()=>apiGet<{categories:OfferNavCategory[];offers:OfferNavItem[]}>("/offers/catalog"),staleTime:60_000});
@@ -329,7 +340,9 @@ function DesktopNav() {
       </NavLink>}
       {isUiControlEnabled(controls, "nav_reels") && <NavLink to="/reels" className="order-5 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_reels")}</NavLink>}
       {isUiControlEnabled(controls, "nav_offers") && <NavLink to="/offers" className="order-6 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_offers")}</NavLink>}
-      {isUiControlEnabled(controls, "nav_partners") && <button type="button" onClick={scrollToFooterPartnerHub} data-testid="nav-link-partners" className="order-7 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_partners")}</button>}
+      {isUiControlEnabled(controls, "nav_print_publish") && <PrintPublishMenu label={uiControlLabel(controls, "nav_print_publish")} />}
+      {isUiControlEnabled(controls, "nav_partners") && <button type="button" onClick={scrollToFooterPartnerHub} data-testid="nav-link-partners" className="order-8 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_partners")}</button>}
+      {isUiControlEnabled(controls, "nav_live_demo") && <button type="button" onClick={scrollToFooterPartnerHub} data-testid="nav-link-live-demo" className="order-9 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">{uiControlLabel(controls, "nav_live_demo")}</button>}
       {isUiControlEnabled(controls, "nav_exams") && <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
@@ -406,6 +419,8 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     { key: "nav_current_affairs", label: uiControlLabel(controls, "nav_current_affairs"), to: "/current-affairs", Icon: Newspaper, iconStyle: "bg-amber-50 text-amber-600" },
     { key: "nav_reels", label: uiControlLabel(controls, "nav_reels"), to: "/reels", Icon: SquarePlay, iconStyle: "bg-fuchsia-50 text-fuchsia-600" },
     { key: "nav_offers", label: uiControlLabel(controls, "nav_offers"), to: "/offers", Icon: ShoppingBag, iconStyle: "bg-amber-50 text-amber-700" },
+    { key: "nav_print_publish", label: uiControlLabel(controls, "nav_print_publish"), to: "/print-publish", Icon: Printer, iconStyle: "bg-emerald-50 text-emerald-700" },
+    { key: "nav_live_demo", label: uiControlLabel(controls, "nav_live_demo"), to: "/demo", Icon: Zap, iconStyle: "bg-amber-50 text-amber-700" },
     { key: "nav_mains_pyq", label: uiControlLabel(controls, "nav_mains_pyq"), to: "/pyq-practice", Icon: FileText, iconStyle: "bg-emerald-50 text-emerald-600" },
     { key: "nav_ai_examiner", label: uiControlLabel(controls, "nav_ai_examiner"), to: "/ai-examiner", Icon: Sparkles, iconStyle: "bg-violet-50 text-violet-600" },
     { key: "nav_ai_mentor", label: uiControlLabel(controls, "nav_ai_mentor"), to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
@@ -423,6 +438,8 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
             <span className="flex w-full items-center justify-between">{item.label} <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
           </button>
+        ) : item.key === "nav_live_demo" ? (
+          <button key={item.to} type="button" onClick={() => { onNavigate(); scrollToFooterPartnerHub(); }} data-testid="mobile-nav-live-demo" className={tileClass}><span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5"/></span><span>{item.label}</span></button>
         ) : item.to === "/partner" ? (
           <button key={item.to} type="button" onClick={() => { onNavigate(); scrollToFooterPartnerHub(); }} data-testid="mobile-nav-partner" className={tileClass}>
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
@@ -630,7 +647,7 @@ export function SiteFooter() {
     const rect = footerRef.current.getBoundingClientRect();
     setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
   };
-  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div id="footer-partner-hub" className="mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2"><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} /></div></footer>;
+  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div id="footer-partner-hub" className={`mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} /></div></footer>;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
   const tenantReady = tenant?.status === "ready";
@@ -709,7 +726,7 @@ export function SiteFooter() {
       <div className="relative z-10 border-t border-white/10">
         <div className="mx-auto flex w-full max-w-[1320px] min-w-0 flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
-          <div id="footer-partner-hub" className="flex flex-wrap gap-4">
+          <div id="footer-partner-hub" className={`flex flex-wrap gap-4 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}>
             <FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} />
             {(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}
           </div>

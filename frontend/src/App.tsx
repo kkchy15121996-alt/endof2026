@@ -33,6 +33,9 @@ import Checkout from "@/pages/Checkout";
 import Wallet from "@/pages/Wallet";
 import BrandStorefront from "@/pages/BrandStorefront";
 import PartnerApply from "@/pages/PartnerApply";
+import PrintPublish from "@/pages/PrintPublish";
+import PrintPartner from "@/pages/PrintPartner";
+import { DemoHub, DemoRoutePreview } from "@/pages/Demo";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
 import { API_BASE, apiPost, wakeBackend } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
@@ -126,14 +129,17 @@ export default function App() {
     <Routes>
       <Route path="/" element={<AppShell><CurrentAffairs /></AppShell>} />
       <Route path="/login" element={<Login />} />
+      <Route path="/super-admin-login" element={<Login />} />
       <Route
         path="/dashboard"
         element={
-          <AppShell>
-            <RequireAuth redirectTo="/">
-              <Dashboard />
-            </RequireAuth>
-          </AppShell>
+          <DemoRoutePreview>
+            <AppShell>
+              <RequireAuth redirectTo="/">
+                <Dashboard />
+              </RequireAuth>
+            </AppShell>
+          </DemoRoutePreview>
         }
       />
       <Route path="/current-affairs" element={<AppShell><CurrentAffairs /></AppShell>} />
@@ -151,7 +157,10 @@ export default function App() {
       <Route path="/offers/brand/:brandSlug" element={<AppShell><BrandStorefront /></AppShell>} />
       <Route path="/partner/apply" element={<AppShell><PartnerApply /></AppShell>} />
       <Route path="/teacher/:slug" element={<CreatorHub />} />
-      <Route path="/partner" element={<PartnerRoute />} />
+      <Route path="/partner" element={<DemoRoutePreview><PartnerRoute /></DemoRoutePreview>} />
+      <Route path="/print-publish" element={<DemoRoutePreview><AppShell><PrintPublish /></AppShell></DemoRoutePreview>} />
+      <Route path="/print-publish/partner" element={<AppShell><PrintPartner /></AppShell>} />
+      <Route path="/demo" element={<AppShell><DemoHub /></AppShell>} />
       <Route path="/saas" element={<AppShell><Saas /></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />
       <Route path="/ai-examiner" element={<AppShell><AiExaminer /></AppShell>} />
@@ -162,7 +171,7 @@ export default function App() {
       <Route path="/alerts" element={<AppShell><RequireAuth redirectTo="/"><Alerts /></RequireAuth></AppShell>} />
       <Route path="/store" element={<AppShell><Store /></AppShell>} />
       <Route path="/offers/go/:offerId" element={<OfferRedirect />} />
-      <Route path="/affiliate" element={<AppShell><Affiliate /></AppShell>} />
+      <Route path="/affiliate" element={<DemoRoutePreview><AppShell><Affiliate /></AppShell></DemoRoutePreview>} />
       <Route path="/c/:affiliateCode" element={<AffiliateStorefront />} />
       <Route path="/checkout" element={<AppShell><RequireAuth><Checkout /></RequireAuth></AppShell>} />
       <Route path="/orders" element={<AppShell><RequireAuth><MyOrders /></RequireAuth></AppShell>} />

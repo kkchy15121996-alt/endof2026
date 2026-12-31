@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from typing import List, Any
 import uuid
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlparse, parse_qs, quote, unquote
+from urllib.parse import urlparse, parse_qs, quote, quote_plus, unquote
 import json
 import csv
 import io
@@ -494,6 +494,66 @@ class PublicSiteSettingsUpdate(BaseModel):
     theme_presets: dict | None = None
     portal_acl: dict | None = None
     render_deploy_hook_url: str | None = None
+    print_publish: dict | None = None
+
+
+PRINT_PUBLISH_DEFAULTS = {
+    "categories": [
+        {"name": "Books & Study Modules", "tag": "From ₹0.26/pg"},
+        {"name": "Notebooks & Custom Copies", "tag": "1-Copy POD"},
+        {"name": "Certificates, Marks & ID Cards", "tag": "White-Label"},
+        {"name": "Tags, Badges & Coaching Merch", "tag": "Custom Print"},
+        {"name": "Instant Tools", "tag": "Live Calculator"},
+    ],
+    "rates": {
+        "A5": {"bw_per_page": 0.26, "colour_per_page": 1.8},
+        "B5": {"bw_per_page": 0.3, "colour_per_page": 2.1},
+        "A4": {"bw_per_page": 0.38, "colour_per_page": 2.8},
+    },
+    "gsm_multipliers": {"70": 1, "80": 1.04, "90": 1.08, "100": 1.14, "300": 1.35},
+    "binding_cost": {"none": 0, "staple": 8, "perfect": 24, "spiral": 35},
+    "lamination_cost": {"none": 0, "cover": 12, "both_sides": 22},
+    "quantity_slabs": [
+        {"min_qty": 1, "discount_pct": 0},
+        {"min_qty": 25, "discount_pct": 5},
+        {"min_qty": 100, "discount_pct": 10},
+        {"min_qty": 500, "discount_pct": 15},
+    ],
+    "shipping_base": 60,
+    "shipping_per_copy": 4,
+    "shipping_rules": [{"label": "Standard India", "pin_prefix": "", "base_fee": 60, "per_copy_fee": 4}],
+    "gst_pct": 5,
+    "coin_discount_per_coin": 0.25,
+    "max_coin_discount_pct": 20,
+    "production_whatsapp_number": "",
+}
+
+
+class PrintQuoteIn(BaseModel):
+    size: str = Field(default="A5", pattern=r"^(A5|B5|A4)$")
+    pages: int = Field(default=100, ge=1, le=2000)
+    quantity: int = Field(default=1, ge=1, le=5000)
+    print_mode: str = Field(default="bw", pattern=r"^(bw|colour)$")
+    paper_gsm: int = Field(default=70, ge=70, le=300)
+    binding: str = Field(default="none", pattern=r"^(none|staple|perfect|spiral)$")
+    lamination: str = Field(default="none", pattern=r"^(none|cover|both_sides)$")
+    pincode: str = Field(default="", max_length=12)
+    coins_to_redeem: int = Field(default=0, ge=0, le=100000)
+
+
+class PrintOrderIn(BaseModel):
+    quote: PrintQuoteIn
+    customer_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=8, max_length=24)
+    institute_name: str = Field(default="", max_length=160)
+    cloud_file_url: str = Field(min_length=8, max_length=2000)
+    payment_mode: str = Field(default="bulk_invoice", pattern=r"^(razorpay|bulk_invoice)$")
+
+
+class PrintPaymentVerifyIn(BaseModel):
+    razorpay_payment_id: str = Field(min_length=3, max_length=100)
+    razorpay_order_id: str = Field(min_length=3, max_length=100)
+    razorpay_signature: str = Field(min_length=10, max_length=300)
 
 
 class TenantCreateIn(BaseModel):
@@ -724,6 +784,8 @@ UI_CONTROL_LABELS = {
     "nav_current_affairs": "Current Affairs",
     "nav_reels": "Reels",
     "nav_offers": "Best Deals",
+    "nav_print_publish": "Print & Publish",
+    "nav_live_demo": "Live Demo",
     "nav_mains_pyq": "Mains PYQ",
     "nav_ai_mentor": "AI Mentor",
     "nav_ai_examiner": "AI Examiner",
@@ -734,6 +796,8 @@ UI_CONTROL_LABELS = {
     "footer_partner_login": "Partner / Vendor Login",
     "footer_brand_pitch": "Partner / Brand Pitch With Us",
     "footer_affiliate": "Affiliate Program (Earn on Instagram & YouTube)",
+    "footer_print_partner": "Print & Publish Partner",
+    "footer_live_demo": "Live Demo",
     "login_demo_button": "1-Click Demo Student Login →",
     "login_google_button": "Continue with Google",
 }
@@ -2176,6 +2240,565 @@ async def get_public_site_settings():
     )
 
 
+async def _print_publish_settings() -> dict:
+    saved = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "print_publish": 1}) or {}
+    configured = saved.get("print_publish")
+    configured = configured if isinstance(configured, dict) else {}
+    settings = {**PRINT_PUBLISH_DEFAULTS, **configured}
+    settings["rates"] = {
+        size: {**PRINT_PUBLISH_DEFAULTS["rates"][size], **(configured.get("rates", {}).get(size) or {})}
+        for size in ("A5", "B5", "A4")
+    }
+    return settings
+
+
+@app.get("/api/print/settings")
+async def get_print_publish_settings():
+    return await _print_publish_settings()
+
+
+def _calculate_print_quote(body: PrintQuoteIn, settings: dict) -> dict:
+    if body.paper_gsm not in {70, 80, 90, 100, 300}:
+        raise HTTPException(422, "paper_gsm must be 70, 80, 90, 100 or 300")
+    if body.pincode and not re.fullmatch(r"\d{6}", body.pincode):
+        raise HTTPException(422, "pincode must be a 6-digit Indian PIN code")
+    size_rates = settings["rates"].get(body.size) or {}
+    rate_key = "colour_per_page" if body.print_mode == "colour" else "bw_per_page"
+    page_rate = float(size_rates.get(rate_key, 0))
+    gsm_multiplier = float(settings["gsm_multipliers"].get(str(body.paper_gsm), 1))
+    printing = page_rate * body.pages * gsm_multiplier * body.quantity
+    finishing_per_copy = (
+        float(settings["binding_cost"].get(body.binding, 0))
+        + float(settings["lamination_cost"].get(body.lamination, 0))
+    )
+    finishing = finishing_per_copy * body.quantity
+    slabs = sorted(settings.get("quantity_slabs", []), key=lambda slab: int(slab.get("min_qty", 1)))
+    discount_pct = max(
+        (float(slab.get("discount_pct", 0)) for slab in slabs if body.quantity >= int(slab.get("min_qty", 1))),
+        default=0,
+    )
+    subtotal = printing + finishing
+    bulk_discount = round(subtotal * min(max(discount_pct, 0), 100) / 100, 2)
+    discounted_subtotal = subtotal - bulk_discount
+    shipping_rules = settings.get("shipping_rules") or []
+    matching_shipping_rules = [
+        rule for rule in shipping_rules
+        if not rule.get("pin_prefix") or body.pincode.startswith(str(rule.get("pin_prefix", "")))
+    ]
+    shipping_rule = max(matching_shipping_rules, key=lambda rule: len(str(rule.get("pin_prefix", ""))), default={})
+    shipping_base = float(shipping_rule.get("base_fee", settings.get("shipping_base", 0)))
+    shipping_per_copy = float(shipping_rule.get("per_copy_fee", settings.get("shipping_per_copy", 0)))
+    shipping = shipping_base + shipping_per_copy * body.quantity
+    coin_limit = discounted_subtotal * min(max(float(settings.get("max_coin_discount_pct", 0)), 0), 100) / 100
+    coin_value = min(
+        body.coins_to_redeem * max(float(settings.get("coin_discount_per_coin", 0)), 0),
+        coin_limit,
+        discounted_subtotal,
+    )
+    taxable = max(0, discounted_subtotal - coin_value) + shipping
+    gst = round(taxable * min(max(float(settings.get("gst_pct", 0)), 0) / 100, 1), 2)
+    total = round(taxable + gst, 2)
+    return {
+        "size": body.size,
+        "pages": body.pages,
+        "quantity": body.quantity,
+        "print_mode": body.print_mode,
+        "paper_gsm": body.paper_gsm,
+        "binding": body.binding,
+        "lamination": body.lamination,
+        "pincode": body.pincode,
+        "shipping_rule": str(shipping_rule.get("label", "Standard")),
+        "page_rate": page_rate,
+        "printing_cost": round(printing, 2),
+        "finishing_cost": round(finishing, 2),
+        "bulk_discount_pct": discount_pct,
+        "bulk_discount": round(bulk_discount, 2),
+        "shipping": round(shipping, 2),
+        "coins_discount": round(coin_value, 2),
+        "gst_pct": float(settings.get("gst_pct", 0)),
+        "gst": gst,
+        "total": total,
+    }
+
+
+@app.post("/api/print/calculate-quote")
+async def calculate_print_quote(body: PrintQuoteIn, user: dict | None = Depends(_current_user_optional)):
+    if body.coins_to_redeem:
+        if not user:
+            raise HTTPException(401, "Sign in to redeem KapaCoins")
+        wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}, {"_id": 0, "balance": 1}) or {}
+        if body.coins_to_redeem > int(wallet.get("balance", 0)):
+            raise HTTPException(400, "Not enough KapaCoins")
+    return _calculate_print_quote(body, await _print_publish_settings())
+
+
+def _is_allowed_print_file_url(value: str) -> bool:
+    parsed = urlparse(value.strip())
+    host = (parsed.hostname or "").lower().rstrip(".")
+    allowed = (
+        host == "drive.google.com"
+        or host.endswith(".drive.google.com")
+        or host == "dropbox.com"
+        or host.endswith(".dropbox.com")
+        or host == "1drv.ms"
+        or host.endswith(".sharepoint.com")
+        or host.endswith(".onedrive.live.com")
+    )
+    return parsed.scheme == "https" and bool(host) and allowed and not parsed.username and not parsed.password
+
+
+@app.post("/api/print/orders")
+async def create_print_order(body: PrintOrderIn, request: Request, user: dict | None = Depends(_current_user_optional)):
+    if not _is_allowed_print_file_url(body.cloud_file_url):
+        raise HTTPException(422, detail="Use a shareable Google Drive, Dropbox or OneDrive link")
+    if body.payment_mode == "razorpay" and not user:
+        raise HTTPException(401, "Sign in to pay online")
+    if body.quote.coins_to_redeem and not user:
+        raise HTTPException(401, "Sign in to redeem KapaCoins")
+    if body.payment_mode == "bulk_invoice" and body.quote.coins_to_redeem:
+        raise HTTPException(422, "KapaCoins can be applied to Razorpay checkout, not a bulk invoice request")
+    if user and body.quote.coins_to_redeem:
+        wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}, {"_id": 0, "balance": 1}) or {}
+        if body.quote.coins_to_redeem > int(wallet.get("balance", 0)):
+            raise HTTPException(400, "Not enough KapaCoins")
+    quote = _calculate_print_quote(body.quote, await _print_publish_settings())
+    order_id = f"KGPRINT-{datetime.now(timezone.utc):%y%m%d}-{uuid.uuid4().hex[:8].upper()}"
+    order = {
+        "id": str(uuid.uuid4()),
+        "order_id": order_id,
+        "status": "pending_payment" if body.payment_mode == "razorpay" else "pending_invoice",
+        "payment_mode": body.payment_mode,
+        "customer_name": body.customer_name.strip(),
+        "phone": body.phone.strip(),
+        "institute_name": body.institute_name.strip(),
+        "cloud_file_url": body.cloud_file_url.strip(),
+        "quote": quote,
+        "quote_input": body.quote.model_dump(),
+        "user_id": str(user.get("id", "")) if user else "",
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.print_publish_orders.insert_one(order)
+    settings = await _print_publish_settings()
+    whatsapp_number = re.sub(r"\D", "", str(settings.get("production_whatsapp_number", "")))
+    specs = f"{quote['size']}, {quote['pages']} pages, {quote['quantity']} copies, {quote['print_mode']}"
+    message = (
+        f"Print order {order_id}%0AInstitute: {quote_plus(body.institute_name or body.customer_name)}"
+        f"%0ASpecs: {quote_plus(specs)}%0AFile: {quote_plus(body.cloud_file_url.strip())}"
+    )
+    return {
+        "order_id": order_id,
+        "status": order["status"],
+        "payment_mode": body.payment_mode,
+        "quote": quote,
+        "whatsapp_url": f"https://wa.me/{whatsapp_number}?text={message}" if whatsapp_number else "",
+    }
+
+
+@app.post("/api/print/orders/{order_id}/checkout")
+async def create_print_payment(order_id: str, user: dict = Depends(_require_user)):
+    order = await db.print_publish_orders.find_one({
+        "order_id": order_id,
+        "user_id": str(user["id"]),
+        "payment_mode": "razorpay",
+        "status": "pending_payment",
+    })
+    if not order:
+        raise HTTPException(404, "pending online print order not found")
+    amount_paise = int(round(float(order["quote"]["total"]) * 100))
+    coins_to_redeem = int(order.get("quote_input", {}).get("coins_to_redeem", 0))
+    if coins_to_redeem:
+        wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}, {"_id": 0, "balance": 1}) or {}
+        if coins_to_redeem > int(wallet.get("balance", 0)):
+            raise HTTPException(400, "Not enough KapaCoins")
+    if amount_paise <= 0:
+        if not coins_to_redeem:
+            raise HTTPException(422, "Print order total must be greater than zero")
+        from routers.coins import _spend
+        await _spend(str(user["id"]), coins_to_redeem, f"Print order {order_id}", "print_publish", f"print_order:{order_id}")
+        await db.print_publish_orders.update_one({"order_id": order_id, "status": "pending_payment"}, {"$set": {"status": "paid", "payment_id": "kapacoins", "paid_at": datetime.now(timezone.utc)}})
+        return {"mode": "coins", "order_id": order_id, "amount": 0}
+    from lib.pay_settings import razorpay_creds
+    from lib.razorpay import live_creds, rzp
+    credentials = await razorpay_creds()
+    if credentials.usable and credentials.demo:
+        await db.print_publish_orders.update_one({"order_id": order_id}, {"$set": {"checkout_mode": "demo"}})
+        return {"mode": "demo", "order_id": order_id, "amount": amount_paise}
+    credentials = await live_creds()
+    if order.get("razorpay_order_id"):
+        return {
+            "mode": "order",
+            "key_id": credentials.key_id,
+            "order_id": order["razorpay_order_id"],
+            "amount": amount_paise,
+            "name": f"Print order {order_id}",
+            "prefill_name": str(user.get("name", "")),
+            "prefill_email": str(user.get("email", "")),
+            "prefill_contact": str(user.get("phone", "")),
+        }
+    remote_order = await rzp(
+        "POST",
+        "/orders",
+        {
+            "amount": amount_paise,
+            "currency": "INR",
+            "receipt": order_id[:40],
+            "notes": {"print_order_id": order_id, "user_id": str(user["id"])},
+        },
+        creds=credentials,
+    )
+    if coins_to_redeem and not order.get("coins_reserved"):
+        from routers.coins import _spend
+        await _spend(str(user["id"]), coins_to_redeem, f"Print order {order_id}", "print_publish", f"print_order:{order_id}")
+    await db.print_publish_orders.update_one(
+        {"order_id": order_id, "status": "pending_payment"},
+        {"$set": {
+            "razorpay_order_id": remote_order["id"],
+            "payment_amount_paise": amount_paise,
+            "coins_reserved": bool(coins_to_redeem),
+        }},
+    )
+    return {
+        "mode": "order",
+        "key_id": credentials.key_id,
+        "order_id": remote_order["id"],
+        "amount": amount_paise,
+        "name": f"Print order {order_id}",
+        "prefill_name": str(user.get("name", "")),
+        "prefill_email": str(user.get("email", "")),
+        "prefill_contact": str(user.get("phone", "")),
+    }
+
+
+@app.post("/api/print/orders/{order_id}/cancel-checkout")
+async def cancel_print_checkout(order_id: str, user: dict = Depends(_require_user)):
+    order = await db.print_publish_orders.find_one({
+        "order_id": order_id,
+        "user_id": str(user["id"]),
+        "status": "pending_payment",
+        "payment_mode": "razorpay",
+    })
+    if not order:
+        raise HTTPException(404, "pending print checkout not found")
+    if order.get("razorpay_order_id"):
+        from lib.razorpay import live_creds, rzp
+        credentials = await live_creds()
+        payments = await rzp("GET", f"/orders/{order['razorpay_order_id']}/payments", creds=credentials)
+        if any(payment.get("status") in {"authorized", "captured"} for payment in payments.get("items", [])):
+            raise HTTPException(409, "Payment may have completed; verify it before cancelling")
+    if order.get("coins_reserved"):
+        from routers.coins import _award
+        await _award(
+            str(user["id"]),
+            int(order.get("quote_input", {}).get("coins_to_redeem", 0)),
+            f"Coin release for cancelled print checkout {order_id}",
+            "print_publish_refund",
+            f"print_order_cancel_refund:{order_id}",
+        )
+    changed = await db.print_publish_orders.update_one(
+        {"order_id": order_id, "status": "pending_payment"},
+        {"$set": {"status": "cancelled", "coins_reserved": False, "cancelled_at": datetime.now(timezone.utc)}},
+    )
+    if not changed.modified_count:
+        raise HTTPException(409, "Print checkout was already completed")
+    return {"order_id": order_id, "status": "cancelled"}
+
+
+@app.post("/api/print/orders/confirm-demo")
+async def confirm_print_demo_payment(order_id: str, user: dict = Depends(_require_user)):
+    from lib.pay_settings import razorpay_creds
+    credentials = await razorpay_creds()
+    if not (credentials.usable and credentials.demo):
+        raise HTTPException(403, "Demo payments are off — real Razorpay keys are active")
+    order = await db.print_publish_orders.find_one({
+        "order_id": order_id,
+        "user_id": str(user["id"]),
+        "status": "pending_payment",
+        "checkout_mode": "demo",
+    })
+    if not order:
+        raise HTTPException(404, "pending demo print order not found")
+    coins_to_redeem = int(order.get("quote_input", {}).get("coins_to_redeem", 0))
+    if coins_to_redeem and not order.get("coins_reserved"):
+        from routers.coins import _spend
+        await _spend(str(user["id"]), coins_to_redeem, f"Print order {order_id}", "print_publish", f"print_order:{order_id}")
+    await db.print_publish_orders.update_one(
+        {"order_id": order_id, "status": "pending_payment"},
+        {"$set": {"status": "paid", "payment_id": f"demo_{uuid.uuid4().hex[:16]}", "paid_at": datetime.now(timezone.utc)}},
+    )
+    return {"order_id": order_id, "status": "paid", "demo": True}
+
+
+@app.post("/api/print/orders/verify-payment")
+async def verify_print_payment(body: PrintPaymentVerifyIn, user: dict = Depends(_require_user)):
+    from lib.razorpay import live_creds, rzp, valid_signature
+    credentials = await live_creds()
+    order = await db.print_publish_orders.find_one({
+        "razorpay_order_id": body.razorpay_order_id,
+        "user_id": str(user["id"]),
+        "status": "pending_payment",
+    })
+    if not order:
+        already_paid = await db.print_publish_orders.find_one({
+            "razorpay_order_id": body.razorpay_order_id,
+            "user_id": str(user["id"]),
+            "status": "paid",
+            "payment_id": body.razorpay_payment_id,
+        }, {"_id": 0, "order_id": 1, "status": 1})
+        if already_paid:
+            return already_paid
+        raise HTTPException(404, "pending Razorpay print order not found")
+    if not valid_signature(credentials, f"{body.razorpay_order_id}|{body.razorpay_payment_id}", body.razorpay_signature):
+        raise HTTPException(400, "Invalid payment signature")
+    payment = await rzp("GET", f"/payments/{body.razorpay_payment_id}", creds=credentials)
+    if payment.get("order_id") != order["razorpay_order_id"] or payment.get("amount") != order["payment_amount_paise"]:
+        raise HTTPException(400, "Payment does not match the print order")
+    if payment.get("status") == "authorized":
+        payment = await rzp("POST", f"/payments/{payment['id']}/capture", {"amount": order["payment_amount_paise"], "currency": "INR"}, creds=credentials)
+    if payment.get("status") != "captured":
+        raise HTTPException(409, "Payment is not complete yet")
+    coins_to_redeem = int(order.get("quote_input", {}).get("coins_to_redeem", 0))
+    if coins_to_redeem and not order.get("coins_reserved"):
+        from routers.coins import _spend
+        await _spend(str(user["id"]), coins_to_redeem, f"Print order {order['order_id']}", "print_publish", f"print_order:{order['order_id']}")
+    changed = await db.print_publish_orders.update_one(
+        {"order_id": order["order_id"], "status": "pending_payment"},
+        {"$set": {"status": "paid", "payment_id": payment["id"], "paid_at": datetime.now(timezone.utc)}},
+    )
+    if not changed.modified_count:
+        raise HTTPException(409, "Print order payment was already processed")
+    return {"order_id": order["order_id"], "status": "paid"}
+
+
+class PrintPartnerApplicationIn(BaseModel):
+    institute_name: str = Field(min_length=2, max_length=160)
+    contact_name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=5, max_length=254)
+    phone: str = Field(min_length=8, max_length=24)
+    storefront_url: str = Field(default="", max_length=2000)
+    services: list[str] = Field(default_factory=list, max_length=30)
+
+
+@app.post("/api/print/partners/apply")
+async def apply_print_partner(body: PrintPartnerApplicationIn, user: dict | None = Depends(_current_user_optional)):
+    if body.storefront_url and not body.storefront_url.strip().lower().startswith("https://"):
+        raise HTTPException(422, "storefront_url must use HTTPS")
+    application_id = str(uuid.uuid4())
+    await db.print_partner_applications.insert_one({
+        "id": application_id,
+        **body.model_dump(),
+        "email": body.email.strip().lower(),
+        "user_id": str(user.get("id", "")) if user else "",
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc),
+    })
+    return {"application_id": application_id, "status": "pending"}
+
+
+@app.get("/api/print/partner/me")
+async def get_print_partner_profile(user: dict = Depends(_require_user)):
+    query = {"$or": [{"user_id": str(user["id"])}, {"email": str(user.get("email", "")).lower()}]}
+    application = await db.print_partner_applications.find_one(query, {"_id": 0}, sort=[("created_at", -1)])
+    if (
+        application
+        and application.get("status") == "approved"
+        and not application.get("user_id")
+        and str(application.get("email", "")).lower() == str(user.get("email", "")).lower()
+        and user.get("is_verified") is True
+        and user.get("email_verified") is True
+    ):
+        await db.users.update_one({"id": str(user["id"])}, {"$set": {"role": "partner", "partner_type": "print_publish", "print_partner_application_id": application["id"]}})
+        await db.print_partner_applications.update_one({"id": application["id"]}, {"$set": {"user_id": str(user["id"])}})
+        application["user_id"] = str(user["id"])
+    return {"application": application}
+
+
+class PrintPartnerProfileIn(BaseModel):
+    storefront_url: str = Field(default="", max_length=2000)
+    upi_id: str = Field(default="", max_length=120)
+
+
+@app.put("/api/print/partner/profile")
+async def update_print_partner_profile(body: PrintPartnerProfileIn, user: dict = Depends(_require_user)):
+    query = {"$or": [{"user_id": str(user["id"])}, {"email": str(user.get("email", "")).lower()}]}
+    application = await db.print_partner_applications.find_one(query)
+    if not application or application.get("status") != "approved":
+        raise HTTPException(403, "approved Print & Publish partner account required")
+    storefront_url = body.storefront_url.strip()
+    if storefront_url and not storefront_url.lower().startswith("https://"):
+        raise HTTPException(422, "storefront_url must use HTTPS")
+    upi_id = body.upi_id.strip()
+    if upi_id and not re.fullmatch(r"[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,50}", upi_id):
+        raise HTTPException(422, "Enter a valid UPI ID")
+    await db.print_partner_applications.update_one(
+        {"id": application["id"]},
+        {"$set": {"storefront_url": storefront_url, "upi_id": upi_id, "profile_updated_at": datetime.now(timezone.utc), "user_id": str(user["id"])}},
+    )
+    return {"ok": True, "storefront_url": storefront_url, "upi_id": upi_id}
+
+
+@app.put("/api/admin/print-publish/settings")
+async def update_print_publish_settings(updates: dict, admin: dict = Depends(_require_super_admin)):
+    supported_keys = set(PRINT_PUBLISH_DEFAULTS)
+    if set(updates) - supported_keys:
+        raise HTTPException(422, "Unsupported print setting")
+    allowed_numbers = {
+        "shipping_base": (0, 50000),
+        "shipping_per_copy": (0, 5000),
+        "gst_pct": (0, 100),
+        "coin_discount_per_coin": (0, 1000),
+        "max_coin_discount_pct": (0, 100),
+    }
+    current = await _print_publish_settings()
+    merged = {**current, **updates}
+    if "production_whatsapp_number" in updates:
+        number = re.sub(r"\D", "", str(updates["production_whatsapp_number"]))
+        if number and not 8 <= len(number) <= 15:
+            raise HTTPException(422, "production_whatsapp_number must contain 8–15 digits")
+        merged["production_whatsapp_number"] = number
+    for key, (minimum, maximum) in allowed_numbers.items():
+        if key in updates:
+            try:
+                value = float(updates[key])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, f"{key} must be numeric") from exc
+            if not minimum <= value <= maximum:
+                raise HTTPException(422, f"{key} must be between {minimum} and {maximum}")
+            merged[key] = value
+    if "rates" in updates:
+        rates = updates["rates"]
+        if not isinstance(rates, dict) or set(rates) - {"A5", "B5", "A4"}:
+            raise HTTPException(422, "rates must contain A5, B5 and/or A4 rate objects")
+        for size, values in rates.items():
+            if not isinstance(values, dict) or set(values) - {"bw_per_page", "colour_per_page"}:
+                raise HTTPException(422, f"Invalid rate fields for {size}")
+            for key, value in values.items():
+                if not isinstance(value, (int, float)) or not 0 <= value <= 10000:
+                    raise HTTPException(422, f"{size}.{key} must be between 0 and 10000")
+        merged["rates"] = {size: {**current["rates"][size], **rates.get(size, {})} for size in ("A5", "B5", "A4")}
+    for key, valid_keys in (
+        ("gsm_multipliers", {"70", "80", "90", "100", "300"}),
+        ("binding_cost", {"none", "staple", "perfect", "spiral"}),
+        ("lamination_cost", {"none", "cover", "both_sides"}),
+    ):
+        if key in updates:
+            values = updates[key]
+            if not isinstance(values, dict) or set(values) - valid_keys:
+                raise HTTPException(422, f"Invalid {key} values")
+            minimum = 0.01 if key == "gsm_multipliers" else 0
+            if any(not isinstance(value, (int, float)) or not minimum <= value <= 50000 for value in values.values()):
+                raise HTTPException(422, f"{key} values are outside allowed limits")
+            merged[key] = {**current[key], **values}
+    if "quantity_slabs" in updates:
+        slabs = updates["quantity_slabs"]
+        if not isinstance(slabs, list) or len(slabs) > 50:
+            raise HTTPException(422, "quantity_slabs must contain at most 50 rows")
+        validated_slabs = []
+        for slab in slabs:
+            if not isinstance(slab, dict):
+                raise HTTPException(422, "Each quantity slab must be an object")
+            try:
+                minimum_quantity = int(slab.get("min_qty", 0))
+                discount = float(slab.get("discount_pct", -1))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, "Invalid quantity slab values") from exc
+            if not 1 <= minimum_quantity <= 5000 or not 0 <= discount <= 100:
+                raise HTTPException(422, "Quantity slab quantity or discount is outside allowed limits")
+            validated_slabs.append({"min_qty": minimum_quantity, "discount_pct": discount})
+        merged["quantity_slabs"] = sorted(validated_slabs, key=lambda slab: slab["min_qty"])
+    if "shipping_rules" in updates:
+        rules = updates["shipping_rules"]
+        if not isinstance(rules, list) or not rules or len(rules) > 100:
+            raise HTTPException(422, "shipping_rules must contain 1–100 rules")
+        validated_rules = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                raise HTTPException(422, "Each shipping rule must be an object")
+            prefix = str(rule.get("pin_prefix", ""))
+            if prefix and not re.fullmatch(r"\d{1,5}", prefix):
+                raise HTTPException(422, "Shipping PIN prefixes must contain 1–5 digits")
+            try:
+                base_fee = float(rule.get("base_fee", 0))
+                per_copy_fee = float(rule.get("per_copy_fee", 0))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, "Shipping fees must be numeric") from exc
+            if not 0 <= base_fee <= 50000 or not 0 <= per_copy_fee <= 5000:
+                raise HTTPException(422, "Shipping fees are outside allowed limits")
+            validated_rules.append({
+                "label": str(rule.get("label", "Shipping rule")).strip()[:80] or "Shipping rule",
+                "pin_prefix": prefix,
+                "base_fee": base_fee,
+                "per_copy_fee": per_copy_fee,
+            })
+        merged["shipping_rules"] = validated_rules
+    if "categories" in updates:
+        categories = updates["categories"]
+        if not isinstance(categories, list) or len(categories) > 100:
+            raise HTTPException(422, "categories must be a list of at most 100 items")
+        if any(not isinstance(item, dict) or not str(item.get("name", "")).strip() or len(str(item["name"])) > 100 for item in categories):
+            raise HTTPException(422, "Each print category needs a name of at most 100 characters")
+        merged["categories"] = [{"name": str(item["name"]).strip(), "tag": str(item.get("tag", ""))[:80]} for item in categories]
+    await db.site_settings.update_one({"key": "main"}, {"$set": {"print_publish": merged}}, upsert=True)
+    return merged
+
+
+@app.get("/api/admin/print-publish/orders")
+async def admin_print_orders(_admin: dict = Depends(_require_super_admin)):
+    orders = await db.print_publish_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return jsonable_encoder(orders)
+
+
+class PrintOrderStatusIn(BaseModel):
+    status: str = Field(pattern=r"^(approved|rejected)$")
+
+
+@app.post("/api/admin/print-publish/orders/{order_id}/status")
+async def update_print_order_status(order_id: str, body: PrintOrderStatusIn, _admin: dict = Depends(_require_super_admin)):
+    order = await db.print_publish_orders.find_one({"order_id": order_id, "status": {"$in": ["pending_review", "pending_invoice"]}})
+    if not order:
+        raise HTTPException(404, "pending print order not found")
+    changed = await db.print_publish_orders.update_one(
+        {"order_id": order_id, "status": order["status"]},
+        {"$set": {"status": body.status, "reviewed_at": datetime.now(timezone.utc)}},
+    )
+    if not changed.modified_count:
+        raise HTTPException(409, "print order was already reviewed")
+    if body.status == "rejected" and order.get("coins_reserved") and int(order.get("quote_input", {}).get("coins_to_redeem", 0)) > 0:
+        from routers.coins import _award
+        await _award(
+            str(order.get("user_id", "")),
+            int(order["quote_input"]["coins_to_redeem"]),
+            f"Refund for rejected print order {order_id}",
+            "print_publish_refund",
+            f"print_order_refund:{order_id}",
+        )
+    return {"order_id": order_id, "status": body.status}
+
+
+@app.get("/api/admin/print-publish/partners")
+async def admin_print_partner_applications(_admin: dict = Depends(_require_super_admin)):
+    applications = await db.print_partner_applications.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return jsonable_encoder(applications)
+
+
+@app.post("/api/admin/print-publish/partners/{application_id}/approve")
+async def approve_print_partner_application(application_id: str, _admin: dict = Depends(_require_super_admin)):
+    application = await db.print_partner_applications.find_one({"id": application_id})
+    if not application:
+        raise HTTPException(404, "print partner application not found")
+    user_query = {"id": application.get("user_id")} if application.get("user_id") else {"email": application.get("email", "").lower()}
+    linked_user = await db.users.find_one({**user_query, "is_verified": True, "email_verified": True}, {"_id": 0, "id": 1})
+    if linked_user:
+        await db.users.update_one(
+            {"id": linked_user["id"]},
+            {"$set": {"role": "partner", "partner_type": "print_publish", "print_partner_application_id": application_id}},
+        )
+    await db.print_partner_applications.update_one(
+        {"id": application_id},
+        {"$set": {"status": "approved", "approved_at": datetime.now(timezone.utc), "user_id": str((linked_user or {}).get("id", application.get("user_id", "")))}},
+    )
+    return {"application_id": application_id, "status": "approved", "account_activated": bool(linked_user)}
+
+
 def _tenant_public(tenant: dict) -> dict:
     return {key: tenant.get(key) for key in ("tenant_id", "slug", "custom_domain", "brand_name", "logo_url", "primary_color", "secondary_color", "footer_text", "plan_tier", "approval_status", "domain_status", "service_status", "trial_ends_at")}
 
@@ -3204,9 +3827,7 @@ async def _seed_reels():
 
 
 @app.get("/api/reels")
-async def get_reels(request: Request, category: str | None = None, exam: str | None = None, creator: str | None = None, user: dict | None = Depends(_current_user_optional)):
-    await _migrate_legacy_reel_video_urls()
-    await _seed_reels()
+async def get_reels(request: Request, category: str | None = None, exam: str | None = None, creator: str | None = None):
     query: dict = {"status": "approved", "is_active": {"$ne": False}}
     scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
     if scope: query = {"$and": [query, scope]}
@@ -3215,11 +3836,6 @@ async def get_reels(request: Request, category: str | None = None, exam: str | N
     if creator:
         creator_key = creator.lower().strip()
         reels = [item for item in reels if str(item.get("teacher_slug", "")).lower() == creator_key or _creator_slug(str(item.get("teacher_name", "Creator")), str(item.get("teacher_channel_url", ""))) == creator_key]
-    targets = []
-    if user:
-        target_doc = await db.user_target_exams.find_one({"user_id": user["id"]}) or {}
-        targets = [t.get("exam_name", "") for t in target_doc.get("target_exams", [])]
-    if exam: targets.append(exam)
     return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store, max-age=0"})
 
 

@@ -41,6 +41,7 @@ import AdminCommerce from "@/components/AdminCommerce";
 import AdminBatchStudio from "@/components/AdminBatchStudio";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 import SiteControlStudio from "@/components/admin/SiteControlStudio";
+import PrintPublishStudio from "@/components/admin/PrintPublishStudio";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1866,7 +1867,7 @@ export default function Admin() {
       courses: "group-03", "batch-settlements": "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03",
       "theme-studio": "group-04", "brand-footer-app": "group-04", "brand-header": "group-04", "login-slider": "group-04", "footer-studio": "group-04", "exam-hero": "group-04", site: "group-04",
       roles: "group-05", "auth-keys": "group-05", account: "group-05", "site-controls": "group-05",
-      "saas-tenants": "group-06", media: "group-06",
+      "saas-tenants": "group-06", media: "group-06", "print-publish": "group-06",
     } as Record<string, string>)[activeSection];
     if (folder) setOpenFolders((current) => ({ ...current, [folder]: true }));
   }, [activeSection]);
@@ -1882,7 +1883,7 @@ export default function Admin() {
     { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["batch-settlements", "Teacher Course Sales & Settlements", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
     { id: "group-04", title: "04 · Branding, Appearance & Page Studio", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"]] },
     { id: "group-05", title: "05 · Admin, Security & Access Controls", items: [["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["site-controls", "Dynamic Buttons & Partner Portal Permissions", "theme"], ["account", "Admin Password", "account"]] },
-    { id: "group-06", title: "06 · Tenants & Media Library", items: [["saas-tenants", "Client Approvals & Domains", "saas"], ["media", "Media Library", "media"]] },
+    { id: "group-06", title: "06 · Print & Publish, Tenants & Media", items: [["print-publish", "Print & Publish POD Studio", "theme"], ["saas-tenants", "Client Approvals & Domains", "saas"], ["media", "Media Library", "media"]] },
   ];
 
   const canView = (module: string) => isControlPanelUser(me) || (module === "saas" ? me.email.toLowerCase() === "kkchy15121996@gmail.com" : me.role === "admin" || Boolean(adminAccess?.permissions?.[module]?.can_view || (module === "keys" && adminAccess?.permissions?.keys?.can_manage_keys)));
@@ -1974,6 +1975,7 @@ export default function Admin() {
         <TabsContent value="payments" className="mt-6"><PaymentSettingsPanel /></TabsContent>
         <TabsContent value="shipping" className="mt-6"><AdminActionGate module="shipping" action="can_edit"><ShippingSettingsPanel /></AdminActionGate></TabsContent>
         <TabsContent value="media" className="mt-6"><MediaLibrary /></TabsContent>
+        <TabsContent value="print-publish" className="mt-6"><PrintPublishStudio /></TabsContent>
         <TabsContent value="account" className="mt-6">
           <div className={card + " max-w-md"} data-testid="admin-password-section">
             <p className="font-heading text-xl">Change admin password</p>

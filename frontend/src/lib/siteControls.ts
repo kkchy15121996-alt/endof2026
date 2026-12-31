@@ -4,6 +4,8 @@ export const SITE_UI_CONTROLS = [
   { key: "nav_current_affairs", label: "Current Affairs", area: "Header navigation" },
   { key: "nav_reels", label: "Reels", area: "Header navigation" },
   { key: "nav_offers", label: "Best Deals", area: "Header navigation" },
+  { key: "nav_print_publish", label: "Print & Publish", area: "Header navigation" },
+  { key: "nav_live_demo", label: "Live Demo", area: "Header navigation" },
   { key: "nav_mains_pyq", label: "Mains PYQ", area: "Exam Help menu / mobile drawer" },
   { key: "nav_ai_mentor", label: "AI Mentor", area: "Exam Help menu / mobile drawer" },
   { key: "nav_ai_examiner", label: "AI Examiner", area: "Exam Help menu / mobile drawer" },
@@ -14,6 +16,8 @@ export const SITE_UI_CONTROLS = [
   { key: "footer_partner_login", label: "Partner / Vendor Login", area: "Site footer" },
   { key: "footer_brand_pitch", label: "Partner / Brand Pitch With Us", area: "Site footer" },
   { key: "footer_affiliate", label: "Affiliate Program (Earn on Instagram & YouTube)", area: "Site footer" },
+  { key: "footer_print_partner", label: "Print & Publish Partner", area: "Site footer" },
+  { key: "footer_live_demo", label: "Live Demo", area: "Site footer" },
   { key: "login_demo_button", label: "1-Click Demo Student Login →", area: "Login page" },
   { key: "login_google_button", label: "Continue with Google", area: "Login page" },
 ] as const;

@@ -36,7 +36,7 @@ function creatorSlug(reel: Reel) {
 }
 
 function youtubeCommand(frame: HTMLIFrameElement | null | undefined, func: string, args: unknown[] = []) {
-  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube.com");
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube-nocookie.com");
 }
 
 const PLAYABLE_VIDEO_URLS = [
@@ -59,9 +59,18 @@ export default function Reels() {
   const [searchParams] = useSearchParams();
   const creatorFilter = searchParams.get("creator")?.toLowerCase() ?? "";
   const category = "All";
-  // Paint a playable slide immediately; the API may be cold-starting or offline.
-  const [reels, setReels] = useState<Reel[]>(FALLBACK_REELS);
+  const reelCacheKey = `kapaglobal-reels-v1:${category}:${creatorFilter || "all"}`;
+  const [reels, setReels] = useState<Reel[]>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem(reelCacheKey) || "null") as unknown;
+      if (Array.isArray(cached) && cached.every((item) => item && typeof item.id === "string")) return cached as Reel[];
+    } catch (error) {
+      console.warn("Could not read cached reels", error);
+    }
+    return FALLBACK_REELS.filter((reel) => !creatorFilter || creatorSlug(reel) === creatorFilter);
+  });
   const [active, setActive] = useState(0);
+  const [loadedFrame, setLoadedFrame] = useState("");
   const [muted, setMuted] = useState(() => localStorage.getItem("kapaglobal-reels-muted") !== "false");
   const [playing, setPlaying] = useState(true);
   const [mediaFeedback, setMediaFeedback] = useState<"muted" | "unmuted" | "play" | "pause" | null>(null);
@@ -117,14 +126,20 @@ export default function Reels() {
 
   useEffect(() => {
     let live = true;
+    try {
+      const cached = JSON.parse(localStorage.getItem(reelCacheKey) || "null") as unknown;
+      if (Array.isArray(cached) && cached.every((item) => item && typeof item.id === "string")) setReels(cached as Reel[]);
+    } catch (error) {
+      console.warn("Could not read cached reels", error);
+    }
     setActive(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     const query = `/reels?category=${encodeURIComponent(category)}${creatorFilter ? `&creator=${encodeURIComponent(creatorFilter)}` : ""}`;
     void apiGet<Reel[]>(query)
-      .then((data) => { if (live) { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive(0); } })
+      .then((data) => { if (live) { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive(0); try { localStorage.setItem(reelCacheKey, JSON.stringify(merged)); } catch (error) { console.warn("Could not cache reels", error); } } })
       .catch(() => { if (live) setReels(FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter))); });
     return () => { live = false; };
-  }, [category, creatorFilter]);
+  }, [category, creatorFilter, reelCacheKey]);
 
   useEffect(() => {
     const root = scrollRef.current;
@@ -163,13 +178,13 @@ export default function Reels() {
   useEffect(() => {
     const refreshApprovedReels = () => {
       void apiGet<Reel[]>(`/reels?category=${encodeURIComponent(category)}${creatorFilter ? `&creator=${encodeURIComponent(creatorFilter)}` : ""}`)
-        .then((data) => { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive((index) => Math.min(index, Math.max(0, merged.length - 1))); })
+        .then((data) => { const fallback = FALLBACK_REELS.filter((reel) => (category === "All" || reel.category === category) && (!creatorFilter || creatorSlug(reel) === creatorFilter)); const merged = data.length ? [...data, ...fallback.filter((item) => !data.some((liveReel) => liveReel.id === item.id))] : fallback; setReels(merged); setActive((index) => Math.min(index, Math.max(0, merged.length - 1))); try { localStorage.setItem(reelCacheKey, JSON.stringify(merged)); } catch (error) { console.warn("Could not cache reels", error); } })
         .catch(() => undefined);
     };
     const timer = window.setInterval(refreshApprovedReels, 10_000);
     window.addEventListener("focus", refreshApprovedReels);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refreshApprovedReels); };
-  }, [category, creatorFilter]);
+  }, [category, creatorFilter, reelCacheKey]);
 
   const current = reels[active];
   useEffect(() => {
@@ -279,8 +294,9 @@ export default function Reels() {
           return <section key={reel.id} id={reel.id} data-reel-index={index} className="relative h-[100dvh] w-full snap-start snap-always overflow-hidden bg-black md:h-[88vh]" onDoubleClick={(event) => burstLike(reel, index, event)}>
             <div className="relative h-full w-full bg-black">
               {reel.media_type === "youtube_short" && id ? (isActive
-                ? <iframe key={`${id}-${muted ? "muted" : "audible"}-${active}`} ref={(element) => { iframeRefs.current[index] = element; }} onLoad={() => { const frame = iframeRefs.current[index]; if (muted) youtubeCommand(frame,"mute"); else { youtubeCommand(frame,"unMute"); youtubeCommand(frame,"setVolume",[100]); } if (playing) youtubeCommand(frame,"playVideo"); else youtubeCommand(frame,"pauseVideo"); }} src={`https://www.youtube.com/embed/${id}?autoplay=1&mute=${muted?1:0}&loop=1&playlist=${id}&controls=0&rel=0&playsinline=1`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className="absolute inset-0 h-full w-full border-0 opacity-100 visible" />
-                : <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />)
+                ? <><img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" fetchPriority="high" className="absolute inset-0 h-full w-full object-cover" /><iframe key={`${id}-${active}`} ref={(element) => { iframeRefs.current[index] = element; }} onLoad={() => { setLoadedFrame(`${id}:${active}`); const frame = iframeRefs.current[index]; if (muted) youtubeCommand(frame,"mute"); else { youtubeCommand(frame,"unMute"); youtubeCommand(frame,"setVolume",[100]); } if (playing) youtubeCommand(frame,"playVideo"); else youtubeCommand(frame,"pauseVideo"); }} src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=${muted?1:0}&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`} allow="autoplay; encrypted-media; picture-in-picture" title={reel.title} className={`absolute inset-0 h-full w-full border-0 transition-opacity duration-300 ${loadedFrame === `${id}:${active}` ? "opacity-100" : "opacity-0"}`} />
+                </>
+                : Math.abs(index - active) === 1 ? <img src={reel.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" /> : <div className="absolute inset-0 bg-black" />)
                 : reel.media_type === "mp4_url" || (reel.media_type === "youtube_short" && !id) ? <video ref={(element)=>{videoRefs.current[index]=element;element?.setAttribute("webkit-playsinline","true");}} src={reel.media_type === "mp4_url" ? reel.video_url : PLAYABLE_VIDEO_URLS[index % PLAYABLE_VIDEO_URLS.length]} poster={reel.thumbnail_url} autoPlay={isActive&&playing} muted={muted} loop playsInline preload={isActive ? "auto" : "none"} onLoadedData={(event)=>{if(isActive&&!muted){event.currentTarget.volume=1;void event.currentTarget.play().catch(()=>undefined)}}} onEnded={(event) => track(reel, "watch_complete", { watch_duration_sec: event.currentTarget.duration, video_duration_sec: event.currentTarget.duration, progress_pct: 100 })} className="absolute inset-0 h-full w-full object-cover" />
                 : <div className="absolute inset-0 bg-gradient-to-br from-indigo-950 via-slate-900 to-cyan-950" />}
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />

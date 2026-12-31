@@ -31,7 +31,7 @@ type PublicSettings = {
 };
 type Mode = "login" | "signup";
 type Method = "phone" | "email" | "password";
-type PortalIntent = "student" | "partner" | "admin";
+type PortalIntent = "student" | "partner" | "print_partner" | "admin";
 type OtpChannel = "sms" | "whatsapp" | "email";
 const SUPER_ADMIN_EMAIL = "kkchy15121996@gmail.com";
 
@@ -62,13 +62,14 @@ export default function Login() {
       : DEFAULT_AUTH_STAGE.side_highlights,
   };
   const [mode, setMode] = useState<Mode>("login");
-  const [portalIntent,setPortalIntent]=useState<PortalIntent>(()=>{const params=new URLSearchParams(window.location.search);const intent=params.get("role");return intent==="partner"||window.location.pathname==="/partner"&&params.get("tab")==="login"?"partner":intent==="admin"?"admin":"student"});
-  const [method, setMethod] = useState<Method>("phone");
+  const isPrivateAdminGate = window.location.pathname === "/super-admin-login";
+  const [portalIntent,setPortalIntent]=useState<PortalIntent>(()=>{const params=new URLSearchParams(window.location.search);const intent=params.get("role");return window.location.pathname==="/super-admin-login"||intent==="admin"?"admin":intent==="print_partner"?"print_partner":intent==="partner"||window.location.pathname==="/partner"&&params.get("tab")==="login"?"partner":"student"});
+  const [method, setMethod] = useState<Method>(() => isPrivateAdminGate ? "email" : "phone");
   const [methodTouched, setMethodTouched] = useState(false);
-  const [otpChannel, setOtpChannel] = useState<OtpChannel>("whatsapp");
-  const [target, setTarget] = useState("");
+  const [otpChannel, setOtpChannel] = useState<OtpChannel>(() => isPrivateAdminGate ? "email" : "whatsapp");
+  const [target, setTarget] = useState(() => isPrivateAdminGate ? SUPER_ADMIN_EMAIL : "");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => isPrivateAdminGate ? SUPER_ADMIN_EMAIL : "");
   const [password, setPassword] = useState("");
   const [adminRecoveryOpen, setAdminRecoveryOpen] = useState(false);
   const [adminRecoveryPin, setAdminRecoveryPin] = useState("");
@@ -92,25 +93,34 @@ export default function Login() {
     googleClientId &&
     (settings?.auth_integrations ? settings.auth_integrations.google_login_enabled : true),
   );
-  useEffect(() => { if (settings?.auth_stage?.default_tab && !modeTouched) setMode(settings.auth_stage.default_tab); }, [settings?.auth_stage?.default_tab, modeTouched]);
+  useEffect(() => { if (!isPrivateAdminGate && settings?.auth_stage?.default_tab && !modeTouched) setMode(settings.auth_stage.default_tab); }, [settings?.auth_stage?.default_tab, modeTouched, isPrivateAdminGate]);
   useEffect(() => {
+    if (isPrivateAdminGate) {
+      setMethod("email");
+      setOtpChannel("email");
+      return;
+    }
     const defaultMethod = settings?.auth_stage?.default_auth_tab;
     if (defaultMethod && !methodTouched) {
       setMethod(defaultMethod);
       if (defaultMethod === "email") setOtpChannel("email");
       else if (defaultMethod === "phone") setOtpChannel("whatsapp");
     }
-  }, [settings?.auth_stage?.default_auth_tab, methodTouched]);
+  }, [settings?.auth_stage?.default_auth_tab, methodTouched, isPrivateAdminGate]);
   useEffect(() => { if (resendSeconds <= 0) return; const timer = window.setInterval(() => setResendSeconds(value => Math.max(0, value - 1)), 1000); return () => window.clearInterval(timer); }, [resendSeconds]);
   useEffect(() => { void wakeBackend(); }, []);
 
   const finish = (session: AuthResponse, message: string) => {
     const isAdmin = session.user.role === "admin" || session.user.is_admin;
     const isPartner = session.user.role === "partner";
+    if (portalIntent === "admin" && (!isAdmin || session.user.email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL)) {
+      toast.error("This private sign-in is reserved for the Super Admin account.");
+      return;
+    }
     beginSession(session);
     if(portalIntent==="partner"&&!isPartner&&!isAdmin)toast.message("This account has not been activated for the Partner Portal yet.");
     toast.success(isAdmin ? "Super Admin access confirmed" : message);
-    navigate(isAdmin ? "/admin" : isPartner ? "/partner" : "/dashboard");
+    navigate(isAdmin ? "/admin" : portalIntent === "print_partner" ? "/print-publish/partner" : isPartner ? "/partner" : "/dashboard");
   };
   const otpAddress = method === "phone" ? (() => { const digits = target.replace(/\D/g, ""); return digits.startsWith("91") ? `+${digits}` : `+91${digits}`; })() : target.trim();
   const authPost = <T,>(path: string, body: unknown) => apiAuthPost<T>(path, body, setAuthConnectionState);
@@ -244,12 +254,12 @@ export default function Login() {
       </aside>
     </>}
     <section className="w-full max-w-[400px] rounded-2xl border bg-white/95 p-5 shadow-2xl backdrop-blur-xl dark:bg-slate-900/95 sm:p-6 lg:col-start-2 lg:row-start-1" style={{ borderColor: stage.card_accent_color }} aria-label="KapaGlobal account access">
-      <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="font-heading text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white">{loginTitle}</h1><p className="mt-0.5 text-xs leading-tight text-slate-500 dark:text-slate-400">{stage.login_subtitle}</p></div><Link to="/" aria-label="Home" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">Home <X className="size-3"/></Link></header>
+      <header className="mb-4 flex items-center gap-3"><div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-sm font-black text-white shadow-lg shadow-indigo-200/70">{settings?.logo_url?<img src={settings.logo_url} alt="" className="h-full w-full object-contain p-1"/>:"KG"}</div><div className="min-w-0 flex-1"><h1 className="font-heading text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white">{isPrivateAdminGate ? "Super Admin Private Login" : loginTitle}</h1><p className="mt-0.5 text-xs leading-tight text-slate-500 dark:text-slate-400">{isPrivateAdminGate ? "Private access · email OTP or password" : stage.login_subtitle}</p></div><Link to="/" aria-label="Home" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">Home <X className="size-3"/></Link></header>
 
-      <div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>
-      {mode==="login"&&<div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-indigo-100 bg-indigo-50/70 p-1" aria-label="Choose portal"><button type="button" onClick={()=>setPortalIntent("student")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="student"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Student</button><button type="button" onClick={()=>setPortalIntent("partner")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="partner"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Partner / Vendor</button><button type="button" onClick={()=>{setPortalIntent("admin");setEmail(SUPER_ADMIN_EMAIL);setMethod("password")}} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="admin"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Super Admin</button></div>}
+      {!isPrivateAdminGate&&<div className="mb-3 grid h-9 grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" role="tablist" aria-label="Account mode"><button type="button" role="tab" aria-selected={mode==="login"} data-testid="auth-tab-login" onClick={()=>setAuthMode("login")} className={`rounded-lg text-xs font-bold transition ${mode==="login"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Login</button><button type="button" role="tab" aria-selected={mode==="signup"} data-testid="auth-tab-signup" onClick={()=>setAuthMode("signup")} className={`rounded-lg text-xs font-bold transition ${mode==="signup"?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500"}`}>Sign Up</button></div>}
+      {mode==="login"&&!isPrivateAdminGate&&<div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-indigo-100 bg-indigo-50/70 p-1" aria-label="Choose portal"><button type="button" onClick={()=>setPortalIntent("student")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="student"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Student</button><button type="button" onClick={()=>setPortalIntent("partner")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="partner"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Partner / Vendor</button><button type="button" onClick={()=>setPortalIntent("print_partner")} className={`rounded-lg px-1 py-2 text-[10px] font-black ${portalIntent==="print_partner"?"bg-white text-indigo-900 shadow":"text-slate-500"}`}>Print & Publish</button></div>}
 
-      {googleClientId && isUiControlEnabled(settings?.ui_controls, "login_google_button") && <div className="space-y-2">
+      {!isPrivateAdminGate && googleClientId && isUiControlEnabled(settings?.ui_controls, "login_google_button") && <div className="space-y-2">
         <p className="text-center text-xs font-semibold text-slate-600">{uiControlLabel(settings?.ui_controls, "login_google_button")}</p>
         {googleEnabled
           ? <div ref={googleButtonRef} data-testid="google-login" className="flex min-h-10 w-full items-center justify-center overflow-hidden" aria-label={uiControlLabel(settings?.ui_controls, "login_google_button")}/>
@@ -260,7 +270,7 @@ export default function Login() {
       <div className="my-3 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/>or continue with<span className="h-px flex-1 bg-slate-200 dark:bg-slate-700"/></div>
       {authConnectionState && <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-center text-xs font-medium text-sky-800">{authConnectionState === "retrying" ? "Waking up backend server, retrying your login..." : "Waking up backend server, logging you in..."}</p>}
 
-      <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800" aria-label="Sign in method">{(["phone","email","password"] as const).map(item=><button type="button" key={item} onClick={()=>setAuthMethod(item)} className={`h-8 rounded-lg text-[11px] font-bold transition ${method===item?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"}`}>{item==="phone"?"Phone OTP":item==="email"?"Email OTP":"Password"}</button>)}</div>
+      <div className={`mb-3 grid gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800 ${isPrivateAdminGate ? "grid-cols-2" : "grid-cols-3"}`} aria-label="Sign in method">{(isPrivateAdminGate ? ["email", "password"] as const : ["phone","email","password"] as const).map(item=><button type="button" key={item} onClick={()=>setAuthMethod(item)} className={`h-8 rounded-lg text-[11px] font-bold transition ${method===item?"bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white":"text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"}`}>{item==="phone"?"Phone OTP":item==="email"?"Email OTP":"Password"}</button>)}</div>
 
       {method==="phone"&&<div className="space-y-2.5">{mode==="signup"&&<label className="block"><span className={labelClass}>Your name</span><div className="relative"><UserRound className="absolute left-3 top-3 size-4 text-slate-400"/><input data-testid="signup-name-input" autoComplete="name" className={`${inputClass} pl-9`} value={name} onChange={event=>setName(event.target.value)} placeholder="Full name"/></div></label>}<label className="block"><span className={labelClass}>Mobile number</span><div className="flex gap-2"><span className="flex h-10 shrink-0 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">+91</span><input data-testid="phone-otp-target" className={inputClass} autoComplete="tel-national" inputMode="tel" value={target} onChange={event=>setTarget(event.target.value.replace(/[^0-9+\s-]/g,""))} placeholder="Mobile number"/></div></label><div className="flex items-center justify-between"><span className="text-[11px] font-medium text-slate-500">Send code via</span><div className="flex rounded-full bg-slate-100 p-0.5 dark:bg-slate-800"><button type="button" onClick={()=>{setOtpChannel("whatsapp");setOtpSent(false)}} className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${otpChannel==="whatsapp"?"bg-emerald-600 text-white":"text-slate-500"}`}>WhatsApp</button><button type="button" onClick={()=>{setOtpChannel("sms");setOtpSent(false)}} className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${otpChannel==="sms"?"bg-slate-800 text-white":"text-slate-500"}`}>SMS</button></div></div>{otpSent?<OtpEntry otp={otp} setOtp={setOtp} inputRef={otpInput} resendSeconds={resendSeconds} onResend={sendTargetOtp} onVerify={()=>verifyOtp.mutate({code:otp})} verifying={verifyOtp.isPending}/>:<button type="button" onClick={sendTargetOtp} disabled={sendOtp.isPending} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-white dark:text-slate-900">{otpChannel==="whatsapp"?<MessageCircle className="size-4"/>:<Smartphone className="size-4"/>}{sendOtp.isPending?"Sending OTP…":"Send OTP →"}</button>}</div>}
 
@@ -270,7 +280,7 @@ export default function Login() {
 
       {testingOtp&&otpSent&&<p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">Testing OTP preview: {testingOtp}</p>}
       <p className="mt-3 text-center text-[10px] leading-relaxed text-slate-400">By continuing, you agree to our terms and privacy policy.</p>
-      {isUiControlEnabled(settings?.ui_controls, "login_demo_button") && <button type="button" data-testid="demo-student-login" disabled={demo.isPending} onClick={() => demo.mutate()} className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700">
+      {!isPrivateAdminGate && isUiControlEnabled(settings?.ui_controls, "login_demo_button") && <button type="button" data-testid="demo-student-login" disabled={demo.isPending} onClick={() => demo.mutate()} className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700">
         {demo.isPending ? <Loader2 className="size-4 animate-spin"/> : null}
         {demo.isPending ? "Connecting to demo account..." : uiControlLabel(settings?.ui_controls, "login_demo_button")}
       </button>}

@@ -15,10 +15,7 @@ export default function RequireAuth({ children, redirectTo = "/login" }: { child
 export function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { data: me, isLoading, isError } = useMe();
   if (isLoading && !me) return <PageLoader label="Checking your permissions" />;
-  if (!me || (isError && !canAccessAdmin(me))) return <Navigate to="/login" replace />;
-  if (!canAccessAdmin(me)) {
-    return <Navigate to="/" replace />;
-  }
+  if (isError || !me || me.email.trim().toLowerCase() !== "kkchy15121996@gmail.com" || !canAccessAdmin(me)) return <Navigate to="/super-admin-login" replace />;
 
   return <>{children}</>;
 }
