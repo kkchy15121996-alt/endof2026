@@ -88,3 +88,33 @@ async def test_ecosystem_hub_settings_are_super_admin_only():
         await server.update_public_site_settings(body, ordinary_admin)
 
     assert error.value.status_code == 403
+
+
+def test_footer_badge_defaults_and_external_url_validation():
+    response = server._public_site_settings_response({})
+    badges = response["footer_ecosystem_badges"]
+    assert badges["spotlight_enabled"] is True
+    assert badges["badges"]["booksdom"]["logo_url"] == "https://booksdom.com/assets/logo.png"
+    assert badges["badges"]["kapamart"]["offer"] == "PIN-Code Live • Vendor & Driver Apps"
+    assert badges["badges"]["kapaglobal"]["enabled"] is True
+
+    invalid_destination = server.PUBLIC_SITE_SETTINGS_DEFAULTS["footer_ecosystem_badges"]
+    invalid_destination = {
+        **invalid_destination,
+        "badges": {
+            **invalid_destination["badges"],
+            "booksdom": {**invalid_destination["badges"]["booksdom"], "destination_url": "https://example.com/"},
+        },
+    }
+    with pytest.raises(HTTPException, match="official HTTPS domain"):
+        server._validate_footer_ecosystem_badges(invalid_destination)
+
+    invalid_logo = {
+        **server.PUBLIC_SITE_SETTINGS_DEFAULTS["footer_ecosystem_badges"],
+        "badges": {
+            **server.PUBLIC_SITE_SETTINGS_DEFAULTS["footer_ecosystem_badges"]["badges"],
+            "kapamart": {**server.PUBLIC_SITE_SETTINGS_DEFAULTS["footer_ecosystem_badges"]["badges"]["kapamart"], "logo_url": "data:image/svg+xml,abc"},
+        },
+    }
+    with pytest.raises(HTTPException, match="logo URL must be HTTPS"):
+        server._validate_footer_ecosystem_badges(invalid_logo)

@@ -4,6 +4,7 @@ import { apiGet } from "@/lib/api";
 import { APPEARANCE_THEMES, applyAppearanceTheme, applyPalette, getAppearanceTheme, getEnabledAppearanceThemes } from "@/lib/appearanceThemes";
 import type { SiteSettings } from "@/lib/types";
 import type { EcosystemHubs } from "@/lib/ecosystem";
+import type { FooterEcosystemBadges } from "@/lib/footerBadges";
 
 export function useSite() {
   return useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site"), staleTime: 60_000, retry: false });
@@ -26,6 +27,7 @@ export interface PublicSiteSettings {
   theme_presets?: SiteSettings["theme_presets"];
   portal_acl?: SiteSettings["portal_acl"];
   ecosystem_hubs?: EcosystemHubs;
+  footer_ecosystem_badges?: FooterEcosystemBadges;
   ui_studio?: {
     preset: string;
     primary_accent: string;

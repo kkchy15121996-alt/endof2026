@@ -489,6 +489,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     tax_rules: dict | None = None
     help_settings: dict | None = None
     ecosystem_hubs: dict | None = None
+    footer_ecosystem_badges: dict | None = None
 
 
 PRINT_PUBLISH_DEFAULTS = {
@@ -961,6 +962,42 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
             ],
         },
     },
+    "footer_ecosystem_badges": {
+        "spotlight_enabled": True,
+        "spotlight_text": "Explore our sister platforms & apps · Shop books and wholesale on Booksdom · Fast local essentials on KapaMart · Learn, practice and earn KapaCoins on KapaGlobal",
+        "badges": {
+            "booksdom": {
+                "enabled": True,
+                "logo_url": "https://booksdom.com/assets/logo.png",
+                "eyebrow": "SHOP WHOLESALE & EXAM BOOKS ON",
+                "title": "Booksdom.com",
+                "offer": "GST Inclusive • No MOQ 1–1,000",
+                "destination_url": "https://booksdom.com/?ref=kapaglobal",
+                "accent_color": "#f59e0b",
+                "hub_label": "Seller / Franchise Hub",
+            },
+            "kapamart": {
+                "enabled": True,
+                "logo_url": "https://kapamart.in/assets/logo.png",
+                "eyebrow": "FAST DELIVERY & ESSENTIALS ON",
+                "title": "KapaMart.in",
+                "offer": "PIN-Code Live • Vendor & Driver Apps",
+                "destination_url": "https://kapamart.in/?ref=kapaglobal",
+                "accent_color": "#84cc16",
+                "hub_label": "Driver / Vendor / Franchise",
+            },
+            "kapaglobal": {
+                "enabled": True,
+                "logo_url": "",
+                "eyebrow": "INSTALL & EARN KAPACOINS ON",
+                "title": "KapaGlobal App",
+                "offer": "Learn • Practice • Earn KapaCoins",
+                "destination_url": "https://kapaglobal.in/",
+                "accent_color": "#38bdf8",
+                "hub_label": "Install / Share KapaGlobal",
+            },
+        },
+    },
     "ui_controls": {
         **{key: True for key in UI_CONTROL_LABELS},
         **{f"{key}_label": label for key, label in UI_CONTROL_LABELS.items()},
@@ -1163,6 +1200,21 @@ def _public_site_settings_response(
             }
             for brand in ("booksdom", "kapamart")
         }
+    saved_footer_badges = values.get("footer_ecosystem_badges")
+    default_footer_badges = PUBLIC_SITE_SETTINGS_DEFAULTS["footer_ecosystem_badges"]
+    if isinstance(saved_footer_badges, dict):
+        saved_badges = saved_footer_badges.get("badges")
+        out["footer_ecosystem_badges"] = {
+            "spotlight_enabled": saved_footer_badges.get("spotlight_enabled", default_footer_badges["spotlight_enabled"]),
+            "spotlight_text": saved_footer_badges.get("spotlight_text", default_footer_badges["spotlight_text"]),
+            "badges": {
+                badge_id: {
+                    **default_footer_badges["badges"][badge_id],
+                    **(saved_badges.get(badge_id) if isinstance(saved_badges, dict) and isinstance(saved_badges.get(badge_id), dict) else {}),
+                }
+                for badge_id in ("booksdom", "kapamart", "kapaglobal")
+            },
+        }
     out["apk_download_count"] = download_count
     return out
 
@@ -1175,6 +1227,65 @@ def _valid_https_url(value: object) -> bool:
         return parsed.scheme.lower() == "https" and bool(parsed.netloc)
     except (TypeError, ValueError):
         return False
+
+
+def _validate_footer_ecosystem_badges(value: object) -> dict:
+    if not isinstance(value, dict) or not isinstance(value.get("badges"), dict):
+        raise HTTPException(422, "footer_ecosystem_badges must include a badges object")
+    spotlight_enabled = value.get("spotlight_enabled", True)
+    spotlight_text = value.get("spotlight_text", "")
+    if not isinstance(spotlight_enabled, bool):
+        raise HTTPException(422, "footer_ecosystem_badges.spotlight_enabled must be a boolean")
+    if not isinstance(spotlight_text, str) or len(spotlight_text) > 500:
+        raise HTTPException(422, "footer_ecosystem_badges.spotlight_text must be at most 500 characters")
+
+    badge_defaults = PUBLIC_SITE_SETTINGS_DEFAULTS["footer_ecosystem_badges"]["badges"]
+    allowed_domains = {
+        "booksdom": {"booksdom.com", "www.booksdom.com"},
+        "kapamart": {"kapamart.in", "www.kapamart.in"},
+        "kapaglobal": {"kapaglobal.in", "www.kapaglobal.in"},
+    }
+    badges = {}
+    for badge_id in ("booksdom", "kapamart", "kapaglobal"):
+        config = value["badges"].get(badge_id)
+        if not isinstance(config, dict):
+            raise HTTPException(422, f"footer_ecosystem_badges.badges.{badge_id} must be an object")
+        defaults = badge_defaults[badge_id]
+        enabled = config.get("enabled", defaults["enabled"])
+        if not isinstance(enabled, bool):
+            raise HTTPException(422, f"footer_ecosystem_badges.badges.{badge_id}.enabled must be a boolean")
+        normalized = {"enabled": enabled}
+        for field, limit in (("logo_url", 2000), ("eyebrow", 100), ("title", 80), ("offer", 160), ("destination_url", 2000), ("hub_label", 80)):
+            raw = config.get(field, defaults[field])
+            if not isinstance(raw, str) or len(raw) > limit:
+                raise HTTPException(422, f"Invalid footer_ecosystem_badges.badges.{badge_id}.{field}")
+            normalized[field] = raw.strip()
+        if normalized["logo_url"] and not _valid_https_url(normalized["logo_url"]):
+            raise HTTPException(422, f"{badge_id} logo URL must be HTTPS")
+        try:
+            destination = urlparse(normalized["destination_url"])
+            destination_host = (destination.hostname or "").lower().rstrip(".")
+            valid_destination = (
+                destination.scheme.lower() == "https"
+                and destination_host in allowed_domains[badge_id]
+                and not destination.username
+                and not destination.password
+                and destination.port in (None, 443)
+            )
+        except (TypeError, ValueError):
+            valid_destination = False
+        if not valid_destination:
+            raise HTTPException(422, f"{badge_id} destination must use its official HTTPS domain")
+        accent_color = config.get("accent_color", defaults["accent_color"])
+        if not isinstance(accent_color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", accent_color):
+            raise HTTPException(422, f"{badge_id} accent_color must be a six-digit hex color")
+        normalized["accent_color"] = accent_color.lower()
+        badges[badge_id] = normalized
+    return {
+        "spotlight_enabled": spotlight_enabled,
+        "spotlight_text": spotlight_text.strip(),
+        "badges": badges,
+    }
 
 
 def _validate_ecosystem_hubs(value: object) -> dict:
@@ -3430,12 +3541,14 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
-    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl", "help_settings", "ecosystem_hubs")):
+    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl", "help_settings", "ecosystem_hubs", "footer_ecosystem_badges")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
-            raise HTTPException(status_code=403, detail="super admin access only for marketplace, affiliate, and ecosystem hub settings")
+            raise HTTPException(status_code=403, detail="super admin access only for marketplace, affiliate, and ecosystem settings")
     if "ecosystem_hubs" in updates:
         updates["ecosystem_hubs"] = _validate_ecosystem_hubs(updates["ecosystem_hubs"])
+    if "footer_ecosystem_badges" in updates:
+        updates["footer_ecosystem_badges"] = _validate_footer_ecosystem_badges(updates["footer_ecosystem_badges"])
     if "help_settings" in updates:
         patch = updates["help_settings"]
         if not isinstance(patch, dict):

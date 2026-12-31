@@ -36,7 +36,7 @@ async function verifyApk(url: string): Promise<boolean> {
   }
 }
 
-export function InstallAppButton({ compact = false }: { compact?: boolean }) {
+export function InstallAppButton({ compact = false, dark = false }: { compact?: boolean; dark?: boolean }) {
   const { data: siteSettings } = usePublicSiteSettings();
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -109,7 +109,7 @@ export function InstallAppButton({ compact = false }: { compact?: boolean }) {
         type="button"
         variant="outline"
         size={compact ? "sm" : "default"}
-        className="rounded-full border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+        className={dark ? "rounded-full border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white" : "rounded-full border-indigo-200 text-indigo-700 hover:bg-indigo-50"}
         onClick={() => void onInstallClick()}
         data-testid="install-app-button"
       >

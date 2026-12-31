@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Menu, Palette, ShieldCheck,
   MessageCircle, Newspaper, PenLine, Settings, Target, Zap, ClipboardList, Bot, Megaphone,
-  Package, ShoppingBag, Sparkles, SquarePlay, Coins, Printer, Gift, Image as ImageIcon, IdCard,
+  Package, ShoppingBag, Sparkles, SquarePlay, Coins, Printer, Gift, Image as ImageIcon, IdCard, Share2, Store, Smartphone,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
@@ -23,6 +23,8 @@ import { applyAppearanceTheme, APPEARANCE_THEMES, getAppearanceTheme, getEnabled
 import type { AppearanceTheme } from "@/lib/appearanceThemes";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import { isUiControlEnabled, uiControlLabel } from "@/lib/siteControls";
+import { DEFAULT_FOOTER_ECOSYSTEM_BADGES, mergeFooterEcosystemBadges, type FooterBadge, type FooterBadgeId } from "@/lib/footerBadges";
+import { ecosystemReferralUrl } from "@/lib/ecosystem";
 import type { PrintCatalog, PrintCategory, PrintService } from "@/lib/printCatalog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -80,6 +82,80 @@ function FooterPartnerLinks({ controls, highlighted, helpRole }: { controls?: Si
     {isUiControlEnabled(controls, "footer_booksdom") && <Link to="/ecosystem/booksdom" onClick={scrollToTop} data-testid="footer-booksdom" className={`rounded-full bg-amber-300 px-3 py-1.5 font-black text-slate-950 shadow-md shadow-amber-300/20 transition hover:bg-amber-200 ${highlightClass}`}>{uiControlLabel(controls, "footer_booksdom")}</Link>}
     {isUiControlEnabled(controls, "footer_kapamart") && <Link to="/ecosystem/kapamart" onClick={scrollToTop} data-testid="footer-kapamart" className={`rounded-full bg-lime-300 px-3 py-1.5 font-black text-slate-950 shadow-md shadow-lime-300/20 transition hover:bg-lime-200 ${highlightClass}`}>{uiControlLabel(controls, "footer_kapamart")}</Link>}
   </>;
+}
+
+function BadgeLogo({ badge, id }: { badge: FooterBadge; id: FooterBadgeId }) {
+  const [failed, setFailed] = useState(false);
+  const Icon = id === "booksdom" ? BookOpen : id === "kapamart" ? Store : Smartphone;
+  return (
+    <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-2xl border border-white/15 bg-white p-2 shadow-lg shadow-black/20">
+      {badge.logo_url && !failed
+        ? <img src={badge.logo_url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="size-full object-contain" />
+        : <span className="grid size-full place-items-center rounded-xl text-slate-950" style={{ backgroundColor: `${badge.accent_color}30` }}><Icon className="size-7" style={{ color: badge.accent_color }} /></span>}
+    </div>
+  );
+}
+
+function shareKapaGlobal(url: string) {
+  if (navigator.share) {
+    void navigator.share({ title: "KapaGlobal App", text: "Learn, practice and earn KapaCoins with KapaGlobal.", url }).catch((error: unknown) => {
+      if (error instanceof Error && error.name !== "AbortError") toast.error("Could not share the KapaGlobal link");
+    });
+    return;
+  }
+  if (!navigator.clipboard?.writeText) {
+    toast.error("Sharing is not available in this browser");
+    return;
+  }
+  void navigator.clipboard.writeText(url).then(
+    () => toast.success("KapaGlobal link copied"),
+    () => toast.error("Could not copy the KapaGlobal link"),
+  );
+}
+
+function FooterEcosystemBadgeBar({ highlightClass, userId }: { highlightClass: string; userId?: string }) {
+  const { data: settings } = usePublicSiteSettings();
+  const config = mergeFooterEcosystemBadges(settings?.footer_ecosystem_badges ?? DEFAULT_FOOTER_ECOSYSTEM_BADGES);
+  const badges = (Object.entries(config.badges) as [FooterBadgeId, FooterBadge][]).filter(([, badge]) => badge.enabled);
+  if (!badges.length) return null;
+  return (
+    <section id="footer-partner-hub" data-testid="footer-ecosystem-showcase" className={`relative mx-auto w-full max-w-[1320px] rounded-[1.75rem] border border-white/10 bg-slate-950/75 p-4 text-white shadow-2xl shadow-black/20 backdrop-blur-xl transition-shadow sm:p-6 ${highlightClass}`}>
+      {config.spotlight_enabled && config.spotlight_text.trim() && <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-300/20 bg-gradient-to-r from-amber-300/10 via-white/[0.04] to-sky-300/10 px-3 py-2.5 text-xs font-bold text-white/85"><Sparkles className="size-4 shrink-0 text-amber-300" /><span>{config.spotlight_text}</span></div>}
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <div><p className="text-[10px] font-black uppercase tracking-[.2em] text-sky-300">Official platforms & apps</p><h2 className="mt-1 font-heading text-lg font-black sm:text-xl">Explore Our Sister Platforms & Apps</h2></div>
+        <span className="text-[10px] font-semibold text-white/45">Official links · secure external checkout</span>
+      </div>
+      <div className="grid gap-3 lg:grid-cols-3">
+        {badges.map(([id, badge]) => {
+          const isKapaGlobal = id === "kapaglobal";
+          const destination = isKapaGlobal ? "https://kapaglobal.in/" : ecosystemReferralUrl(badge.destination_url, userId);
+          const hubPath = id === "booksdom" ? "/ecosystem/booksdom" : id === "kapamart" ? "/ecosystem/kapamart" : "";
+          return (
+            <article key={id} className="rounded-2xl border bg-gradient-to-br from-white/[0.075] to-white/[0.025] p-4 shadow-lg shadow-black/10" style={{ borderColor: `${badge.accent_color}70`, boxShadow: `inset 0 1px 0 ${badge.accent_color}18, 0 16px 38px -28px ${badge.accent_color}aa` }}>
+              <div className="flex items-start gap-3">
+                <BadgeLogo badge={badge} id={id} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[9px] font-black uppercase tracking-[.12em] text-white/55">{badge.eyebrow}</p>
+                  <h3 className="mt-1 font-heading text-lg font-black leading-tight text-white">{badge.title}</h3>
+                  <p className="mt-2 inline-flex max-w-full rounded-full px-2.5 py-1 text-[9px] font-black leading-snug text-slate-950" style={{ backgroundColor: badge.accent_color }}>{badge.offer}</p>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {isKapaGlobal ? <>
+                  <div className="flex-1"><InstallAppButton compact dark /></div>
+                  <button type="button" onClick={() => shareKapaGlobal(badge.destination_url)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-white/20 px-3 text-[10px] font-black text-white transition hover:bg-white/10"><Share2 className="size-3.5" /> Share App</button>
+                  <a href={badge.destination_url} target="_blank" rel="noopener noreferrer" className="w-full text-center text-[10px] font-bold text-white/55 hover:text-white">Open KapaGlobal ↗</a>
+                </> : <>
+                  <a href={destination} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 flex-1 items-center justify-center gap-1 rounded-full px-3 text-[10px] font-black text-slate-950 transition hover:brightness-110" style={{ backgroundColor: badge.accent_color }}>{id === "booksdom" ? "Open Store ↗" : "Order Fast ↗"}</a>
+                  <Link to={hubPath} onClick={scrollToTop} className="inline-flex min-h-9 flex-1 items-center justify-center rounded-full border border-white/20 px-3 text-center text-[10px] font-black text-white transition hover:bg-white/10">{badge.hub_label}</Link>
+                </>}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 type OfferNavCategory = { id:string; name:string; parent_id:string };
@@ -699,7 +775,8 @@ export function SiteFooter() {
     setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
   };
   const helpRole = resolveHelpRole(me, location.pathname.startsWith("/affiliate") ? "affiliate" : location.pathname.startsWith("/print-publish/partner") ? "print_partner" : undefined);
-  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div id="footer-partner-hub" className={`mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} helpRole={helpRole} /></div></footer>;
+  const hubHighlightClass = highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : "";
+  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><FooterEcosystemBadgeBar highlightClass={hubHighlightClass} userId={me?.id} /><div className="mx-auto mt-4 flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2"><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} helpRole={helpRole} /></div></footer>;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
   const tenantReady = tenant?.status === "ready";
@@ -775,10 +852,13 @@ export function SiteFooter() {
           <div className="grid grid-cols-5 gap-2">{footer.socials.map((social,i)=><a key={i} href={social.url || "#"} target="_blank" rel="noreferrer" title={social.label} className="flex aspect-square items-center justify-center rounded-xl border border-white/15 bg-white/5 text-white shadow-[0_12px_30px_-18px_rgba(56,189,248,.9)] transition-transform hover:-translate-y-1 hover:rotate-3"><SocialIcon social={social} /></a>)}</div>
         </div>
       </div>
+      <div className="relative z-10 px-4 pb-8 sm:px-6">
+        <FooterEcosystemBadgeBar highlightClass={hubHighlightClass} userId={me?.id} />
+      </div>
       <div className="relative z-10 border-t border-white/10">
         <div className="mx-auto flex w-full max-w-[1320px] min-w-0 flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
-          <div id="footer-partner-hub" className={`flex flex-wrap gap-4 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}>
+          <div className="flex flex-wrap gap-4">
             <FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} helpRole={helpRole} />
             {(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}
           </div>
