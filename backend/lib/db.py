@@ -65,6 +65,9 @@ INDEXES: dict[str, list[IndexModel]] = {
     "attribution_receipts": [IndexModel([("receipt_id", ASCENDING)], name="attribution_receipt_unique", unique=True), IndexModel([("created_at", DESCENDING)], name="attribution_receipt_recent")],
     "audit_logs": [IndexModel([("created_at", DESCENDING)], name="audit_recent")],
     "support_tickets": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="support_ticket_owner_recent")],
+    "help_guides": [IndexModel([("guide_id", ASCENDING)], name="help_guide_id_unique", unique=True), IndexModel([("active", ASCENDING), ("role", ASCENDING), ("order", ASCENDING)], name="help_guides_role_order")],
+    "help_center_meta": [IndexModel([("key", ASCENDING)], name="help_center_meta_key_unique", unique=True)],
+    "help_callbacks": [IndexModel([("id", ASCENDING)], name="help_callback_id_unique", unique=True), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="help_callback_owner_recent"), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="help_callback_queue")],
     "abandoned_checkouts": [IndexModel([("checkout_id", ASCENDING)], name="abandoned_checkout_unique", unique=True), IndexModel([("partner_id", ASCENDING), ("created_at", DESCENDING)], name="abandoned_partner_recent")],
     "current_affairs": [IndexModel([("date", DESCENDING)], name="date_desc")],
     "questions": [

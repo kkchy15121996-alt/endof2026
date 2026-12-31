@@ -30,6 +30,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { toast } from "sonner";
+import { resolveHelpRole } from "@/lib/helpRoles";
 
 export function Accent({ text, className = "text-sky-500" }: { text: string; className?: string }) {
   return <>{text.split(/(\*[^*]+\*)/g).map((p, i) => (p.startsWith("*") && p.endsWith("*") && p.length > 2 ? <span key={i} className={className}>{p.slice(1, -1)}</span> : p))}</>;
@@ -66,7 +67,7 @@ function scrollToFooterPartnerHub() {
   window.dispatchEvent(new Event(FOOTER_PARTNER_HUB_HIGHLIGHT_EVENT));
 }
 
-function FooterPartnerLinks({ controls, highlighted }: { controls?: SiteSettings["ui_controls"]; highlighted: boolean }) {
+function FooterPartnerLinks({ controls, highlighted, helpRole }: { controls?: SiteSettings["ui_controls"]; highlighted: boolean; helpRole: string }) {
   const highlightClass = highlighted ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950" : "";
   return <>
     {isUiControlEnabled(controls, "footer_brand_pitch") && <Link to="/partner?tab=pitch" onClick={scrollToTop} data-testid="footer-brand-pitch" className={`rounded-full font-bold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_brand_pitch")}</Link>}
@@ -75,6 +76,7 @@ function FooterPartnerLinks({ controls, highlighted }: { controls?: SiteSettings
     {isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" onClick={scrollToTop} data-testid="footer-affiliate" className={`rounded-full font-semibold text-emerald-300 transition-shadow ${highlightClass}`}>{uiControlLabel(controls, "footer_affiliate")}</Link>}
     {isUiControlEnabled(controls, "footer_print_tracking") && <Link to="/print-publish/track" onClick={scrollToTop} data-testid="footer-print-tracking" className={`rounded-full font-semibold text-sky-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_print_tracking")}</Link>}
     {isUiControlEnabled(controls, "footer_live_demo") && <Link to="/demo" onClick={scrollToTop} data-testid="footer-live-demo" className={`rounded-full font-semibold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_live_demo")}</Link>}
+    {isUiControlEnabled(controls, "footer_help_support") && <Link to={`/help?role=${helpRole}`} onClick={scrollToTop} data-testid="footer-help-support" className={`rounded-full font-black text-cyan-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_help_support")}</Link>}
   </>;
 }
 
@@ -666,6 +668,8 @@ export function SiteHeader() {
 }
 
 export function SiteFooter() {
+  const { data: me } = useMe();
+  const location = useLocation();
   const { data: site } = useSite();
   const { data: publicSettings } = usePublicSiteSettings();
   const controls = publicSettings?.ui_controls ?? site?.ui_controls;
@@ -692,7 +696,8 @@ export function SiteFooter() {
     const rect = footerRef.current.getBoundingClientRect();
     setSpot({ x: ((event.clientX - rect.left) / rect.width) * 100, y: ((event.clientY - rect.top) / rect.height) * 100 });
   };
-  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div id="footer-partner-hub" className={`mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} /></div></footer>;
+  const helpRole = resolveHelpRole(me, location.pathname.startsWith("/affiliate") ? "affiliate" : location.pathname.startsWith("/print-publish/partner") ? "print_partner" : undefined);
+  if (!footer) return <footer className="border-t border-slate-200 bg-slate-950 px-4 py-5 text-xs text-white/75" data-testid="site-footer"><div id="footer-partner-hub" className={`mx-auto flex max-w-[1320px] flex-wrap gap-x-5 gap-y-2 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}><FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} helpRole={helpRole} /></div></footer>;
   const safeLink = (url: string) => url?.startsWith("/") ? url : url || "#";
   const watermarkText = publicSettings?.footer_watermark?.trim() || footer.watermark_text;
   const tenantReady = tenant?.status === "ready";
@@ -772,7 +777,7 @@ export function SiteFooter() {
         <div className="mx-auto flex w-full max-w-[1320px] min-w-0 flex-col gap-3 px-4 py-5 text-xs opacity-70 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>© {new Date().getFullYear()} {footer.brand_title}. {footer.copyright_text}</p>
           <div id="footer-partner-hub" className={`flex flex-wrap gap-4 rounded-xl transition-shadow ${highlightPartnerHub ? "ring-2 ring-amber-400 ring-offset-4 ring-offset-slate-950" : ""}`}>
-            <FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} />
+            <FooterPartnerLinks controls={controls} highlighted={highlightPartnerHub} helpRole={helpRole} />
             {(footer.columns.find((c)=>/policy|legal/i.test(c.title))?.links || []).map((link)=><Link key={link.id} to={safeLink(link.url)}>{link.label}</Link>)}
           </div>
         </div>

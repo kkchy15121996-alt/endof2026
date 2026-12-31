@@ -36,6 +36,7 @@ import PartnerApply from "@/pages/PartnerApply";
 import PrintPublish from "@/pages/PrintPublish";
 import PrintPartner from "@/pages/PrintPartner";
 import PrintOrderTrack from "@/pages/PrintOrderTrack";
+import HelpCenter from "@/pages/HelpCenter";
 import { DemoHub } from "@/pages/Demo";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
 import { API_BASE, apiPost, wakeBackend } from "@/lib/api";
@@ -171,6 +172,7 @@ export default function App() {
       <Route path="/orders" element={<AppShell><RequireAuth><MyOrders /></RequireAuth></AppShell>} />
       <Route path="/orders/:orderId" element={<AppShell><RequireAuth><OrderTracking /></RequireAuth></AppShell>} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/help" element={<AppShell><HelpCenter /></AppShell>} />
       <Route path="/admin" element={<AppShell><RequireAdmin><Admin /></RequireAdmin></AppShell>} />
       <Route path="*" element={<AppShell><div /></AppShell>} />
     </Routes>

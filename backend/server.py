@@ -487,6 +487,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     render_deploy_hook_url: str | None = None
     print_publish: dict | None = None
     tax_rules: dict | None = None
+    help_settings: dict | None = None
 
 
 PRINT_PUBLISH_DEFAULTS = {
@@ -791,6 +792,7 @@ UI_CONTROL_LABELS = {
     "footer_affiliate": "Affiliate Program (Earn on Instagram & YouTube)",
     "footer_print_partner": "Print & Publish Partner",
     "footer_live_demo": "Live Demo",
+    "footer_help_support": "Help & Support",
     "login_demo_button": "1-Click Demo Student Login →",
     "login_google_button": "Continue with Google",
 }
@@ -923,6 +925,11 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
         "home_state_name": "Rajasthan", "referral_reward_coins": 100,
         "tier_boost_pct": {"Silver": 0.0, "Gold": 2.0, "Platinum": 3.5, "Diamond": 5.0},
         "tier_conversion_thresholds": {"Silver": 0, "Gold": 10, "Platinum": 50, "Diamond": 100},
+    },
+    "help_settings": {
+        "ai_enabled": True, "ai_provider": "auto", "ai_model": "gpt-4o-mini",
+        "support_whatsapp": "", "support_phone": "", "support_hours": "10:00 AM - 8:00 PM IST",
+        "callback_sla_minutes": 120, "welcome_message": "Search a guide or ask the AI Support Concierge.",
     },
     "section_guides": {},
     "auth_stage": {
@@ -1093,6 +1100,8 @@ def _public_site_settings_response(
     out["auth_integrations"] = _public_auth_integrations(values, auth_config)
     saved_tax = values.get("tax_rules")
     out["tax_rules"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(saved_tax if isinstance(saved_tax, dict) else {})}
+    saved_help = values.get("help_settings")
+    out["help_settings"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["help_settings"], **(saved_help if isinstance(saved_help, dict) else {})}
     out["apk_download_count"] = download_count
     return out
 
@@ -3219,10 +3228,29 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
-    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl")):
+    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl", "help_settings")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for marketplace and affiliate settings")
+    if "help_settings" in updates:
+        patch = updates["help_settings"]
+        if not isinstance(patch, dict):
+            raise HTTPException(422, "help_settings must be an object")
+        current_settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "help_settings": 1}) or {}
+        current_help = {**PUBLIC_SITE_SETTINGS_DEFAULTS["help_settings"], **(current_settings.get("help_settings") or {})}
+        allowed_help = set(PUBLIC_SITE_SETTINGS_DEFAULTS["help_settings"])
+        if set(patch) - allowed_help: raise HTTPException(422, "help_settings contains unsupported settings")
+        merged_help = {**current_help, **patch}
+        if not isinstance(merged_help["ai_enabled"], bool): raise HTTPException(422, "help_settings.ai_enabled must be a boolean")
+        if merged_help["ai_provider"] not in {"auto", "openai", "gemini", "knowledge_base"}: raise HTTPException(422, "Invalid AI provider")
+        merged_help["ai_model"] = str(merged_help["ai_model"]).strip()[:100]
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", merged_help["ai_model"]): raise HTTPException(422, "AI model name contains unsupported characters")
+        for field, limit in (("support_whatsapp", 32), ("support_phone", 32), ("support_hours", 120), ("welcome_message", 300)):
+            merged_help[field] = str(merged_help[field] or "").strip()[:limit]
+        if merged_help["support_whatsapp"] and not re.fullmatch(r"[0-9+() -]{6,32}", merged_help["support_whatsapp"]): raise HTTPException(422, "Support WhatsApp number format is invalid")
+        try: merged_help["callback_sla_minutes"] = min(1440, max(5, int(merged_help["callback_sla_minutes"])))
+        except (TypeError, ValueError): raise HTTPException(422, "callback_sla_minutes must be a whole number")
+        updates["help_settings"] = merged_help
     if "section_guides" in updates:
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
@@ -6696,6 +6724,18 @@ async def create_support_ticket(body: dict, user: dict | None = Depends(_current
     subject, message = str(body.get("subject", "")).strip()[:160], str(body.get("message", "")).strip()[:5000]
     if len(subject) < 4 or len(message) < 10: raise HTTPException(422, "Provide a subject and at least 10 characters of detail")
     receipt_id, order_id = str(body.get("receipt_id", "")).strip()[:120], str(body.get("order_id", "")).strip()[:120]
+    issue_category = str(body.get("issue_category", "General support")).strip()[:80]
+    screenshot_url = str(body.get("screenshot_url", "")).strip()[:2000]
+    reference_type = str(body.get("reference_type", "receipt" if receipt_id else "order" if order_id else "none"))
+    reference_id = str(body.get("reference_id", "")).strip()[:120]
+    if reference_id and reference_type not in {"order", "receipt", "payout"}: raise HTTPException(422, "reference_type must be order, receipt, payout or none")
+    if reference_id and reference_type == "receipt": receipt_id = reference_id
+    if reference_id and reference_type == "order": order_id = reference_id
+    if screenshot_url:
+        parsed_screenshot = urlparse(screenshot_url)
+        host = (parsed_screenshot.hostname or "").lower()
+        if parsed_screenshot.scheme != "https" or not host or not (host == "drive.google.com" or host.endswith(".drive.google.com") or host == "docs.google.com" or host.endswith(".docs.google.com")):
+            raise HTTPException(422, "Screenshot must be an HTTPS Google Drive or Docs link")
     if receipt_id:
         linked = await db.attribution_receipts.find_one({"receipt_id": receipt_id}, {"_id": 0, "user_id": 1, "payload": 1})
         if not linked: raise HTTPException(404, "Linked receipt was not found")
@@ -6704,8 +6744,22 @@ async def create_support_ticket(body: dict, user: dict | None = Depends(_current
         affiliate = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0, "affiliate_code": 1})
         owned = owned or bool(affiliate and payload.get("affiliate_code") == affiliate.get("affiliate_code"))
         if not owned and str(user.get("email", "")).lower() != "kkchy15121996@gmail.com": raise HTTPException(403, "You cannot open a ticket against another account's receipt")
+    if order_id:
+        uid = str(user["id"])
+        linked_order = await db.orders.find_one({"user_id": uid, "$or": [{"order_id": order_id}, {"id": order_id}]}, {"_id": 1})
+        if not linked_order: linked_order = await db.print_publish_orders.find_one({"user_id": uid, "order_id": order_id}, {"_id": 1})
+        if not linked_order: linked_order = await db.payments.find_one({"user_id": uid, "$or": [{"order_id": order_id}, {"batch_checkout_id": order_id}]}, {"_id": 1})
+        if not linked_order and str(user.get("email", "")).lower() != "kkchy15121996@gmail.com": raise HTTPException(404, "Linked order was not found on your account")
+    if reference_type == "payout" and reference_id:
+        profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0, "affiliate_code": 1})
+        linked_payout = await db.affiliate_payouts.find_one({"id": reference_id, "affiliate_code": (profile or {}).get("affiliate_code", "__none__")}, {"_id": 1})
+        if not linked_payout and user.get("partner_id"):
+            linked_payout = await db.batch_settlements.find_one({"id": reference_id, "partner_id": str(user["partner_id"])}, {"_id": 1})
+        if not linked_payout:
+            linked_payout = await db.tax_statements.find_one({"id": reference_id, "user_id": str(user["id"])}, {"_id": 1})
+        if not linked_payout and str(user.get("email", "")).lower() != "kkchy15121996@gmail.com": raise HTTPException(404, "Linked payout was not found on your account")
     now = datetime.now(timezone.utc)
-    ticket = {"id": str(uuid.uuid4()), "user_id": str(user["id"]), "user_email": str(user.get("email", "")), "subject": subject, "message": message, "receipt_id": receipt_id, "order_id": order_id, "status": "Open", "replies": [], "created_at": now, "updated_at": now}
+    ticket = {"id": str(uuid.uuid4()), "user_id": str(user["id"]), "user_email": str(user.get("email", "")), "user_phone": str(user.get("mobile") or user.get("phone") or "")[:40], "role": _help_role_for_user(user), "subject": subject, "message": message, "issue_category": issue_category, "reference_type": reference_type, "reference_id": reference_id, "payout_id": reference_id if reference_type == "payout" else "", "screenshot_url": screenshot_url, "receipt_id": receipt_id, "order_id": order_id, "status": "Open", "replies": [], "source": "help_center" if body.get("source") == "help_center" else "support", "created_at": now, "updated_at": now}
     await db.support_tickets.insert_one(ticket)
     return jsonable_encoder({"ok": True, "ticket": {key: value for key, value in ticket.items() if key != "_id"}})
 
@@ -6846,3 +6900,281 @@ async def affiliate_leaderboard(limit: int = 20):
         rows.append({"name": profile.get("name", "Creator"), "handle": profile.get("handle", ""), "tier": tier, "verified_conversions": stat["verified_conversions"], "commission_boost_pct": boost})
     rows.sort(key=lambda row: row["verified_conversions"], reverse=True)
     return {"leaderboard": rows[:max(1, min(100, limit))]}
+
+
+# Role-aware Help Center. Guide media is URL/YouTube-ID metadata only; no binary
+# uploads or image proxying are performed by the backend.
+HELP_ROLE_NAMES = {"student": "Student", "teacher": "Teacher / Partner", "youtuber": "YouTuber / Creator", "seller": "Seller / Vendor", "print_partner": "Print Partner", "affiliate": "Affiliate", "guest": "Guest"}
+DEFAULT_HELP_GUIDES = [
+    {"guide_id": "student-cbt-start", "role": "student", "category": "CBT Tests", "title": "Start and submit a CBT practice test", "summary": "Find a test, manage the timer, review answers, and submit safely.", "steps": ["Open Test Series and choose your exam folder.", "Check duration, marks, and instructions before starting.", "Use Save & Next or Mark for Review while moving through questions.", "Review the question palette and submit before the timer ends."], "checklist": ["Use a stable connection", "Confirm the test name and duration", "Wait for the result confirmation"], "image_url": "", "youtube_id": "", "keywords": ["cbt", "test", "exam", "timer", "submit"], "active": True, "order": 10},
+    {"guide_id": "student-batches", "role": "student", "category": "Courses & Batches", "title": "Join a teacher batch and open lessons", "summary": "Complete checkout and find your enrolled batch from the dashboard.", "steps": ["Open a teacher storefront and select a batch.", "Review price, schedule, and included lessons.", "Complete checkout and wait for the enrollment confirmation.", "Open Dashboard or My Courses to continue your lessons."], "checklist": ["Keep your order or payment reference", "Refresh My Courses if payment just completed"], "image_url": "", "youtube_id": "", "keywords": ["batch", "course", "teacher", "enrollment", "lesson"], "active": True, "order": 20},
+    {"guide_id": "student-wallet", "role": "student", "category": "KapaCoins", "title": "Understand wallet rewards and referrals", "summary": "Review your passbook, redeem rewards, and invite classmates.", "steps": ["Open Wallet to see the available KapaCoins balance.", "Check the passbook row for every earn or redemption.", "Use Student Referral Squad to share your invite link.", "Open a ticket with the relevant order or receipt if a reward is missing."], "checklist": ["Referral rewards are linked to a new signup", "Never share your password or OTP"], "image_url": "", "youtube_id": "", "keywords": ["wallet", "coins", "referral", "reward", "kapacoins"], "active": True, "order": 30},
+    {"guide_id": "teacher-channel-sync", "role": "teacher", "category": "Creator Studio", "title": "Sync a YouTube channel and review content", "summary": "Connect external videos, verify quiz drafts, and publish channel updates.", "steps": ["Open Partner Portal and choose YouTube & Reels Sync.", "Paste a public channel, playlist, or video URL.", "Review imported metadata and quiz drafts before approval.", "Use Analytics to inspect audience actions and verified conversions."], "checklist": ["Use public HTTPS or YouTube links", "Do not upload video files to KapaGlobal"], "image_url": "", "youtube_id": "", "keywords": ["teacher", "youtube", "sync", "reel", "channel", "quiz"], "active": True, "order": 10},
+    {"guide_id": "creator-payouts", "role": "youtuber", "category": "Creator & Affiliate", "title": "Set up creator links and understand payouts", "summary": "Use tracked links and review seller-verified conversions.", "steps": ["Complete your Creator Affiliate profile.", "Choose approved offers and create a tracked share link.", "Share the link on your connected social channels.", "Review verified orders and payout status in the Affiliate Hub."], "checklist": ["Clicks alone are not a verified commission", "Keep tax and bank details current in your vault"], "image_url": "", "youtube_id": "", "keywords": ["creator", "affiliate", "instagram", "youtube", "link", "payout"], "active": True, "order": 10},
+    {"guide_id": "seller-marketplace-sync", "role": "seller", "category": "Amazon & Flipkart Sync", "title": "Sync marketplace offers and verify conversions", "summary": "Manage offer URLs, commission terms, and conversion records.", "steps": ["Open Partner Portal and select Seller Offer Sync Studio.", "Add a product URL and review the detected marketplace and offer details.", "Submit offers for moderation and wait for approval.", "Use verified order references to reconcile clicks, GMV, and commission."], "checklist": ["Use valid product URLs", "Keep PAN/GSTIN details current", "Ask your CA to validate filing treatment"], "image_url": "", "youtube_id": "", "keywords": ["seller", "amazon", "flipkart", "marketplace", "gst", "tds", "settlement"], "active": True, "order": 10},
+    {"guide_id": "print-pod-orders", "role": "print_partner", "category": "Print & POD", "title": "Manage print services and order handoff", "summary": "Keep print files in your cloud drive and manage KapaGlobal order links.", "steps": ["Open Print & Publish Partner and review your approved profile.", "Keep service descriptions and catalog URLs up to date.", "Store print-ready files in your own Drive or cloud provider.", "Use order tracking and the Help Center with an order ID if a job needs attention."], "checklist": ["Only HTTPS cloud links are stored", "Do not send full Aadhaar details in support messages"], "image_url": "", "youtube_id": "", "keywords": ["print", "pod", "print publish", "order", "drive", "pdf"], "active": True, "order": 10},
+    {"guide_id": "guest-account", "role": "guest", "category": "Account & Access", "title": "Sign in and choose the right portal", "summary": "Use your account to reach Student, Partner, Print, or Affiliate support.", "steps": ["Choose Sign in and use the email or mobile linked to your account.", "Use the portal selector or role-specific login link.", "After sign in, open Help & Support from your workspace header.", "If you cannot access the account, use the support WhatsApp link below."], "checklist": ["Never share OTPs or passwords", "Use the same email/mobile used for enrollment"], "image_url": "", "youtube_id": "", "keywords": ["login", "sign in", "account", "guest", "access"], "active": True, "order": 10},
+]
+
+
+def _help_role_for_user(user: dict | None) -> str:
+    if not user: return "guest"
+    role = str(user.get("portal_role") or user.get("partner_type") or "").lower().replace(" ", "_")
+    if role in {"seller", "vendor"}: return "seller"
+    if role in {"affiliate", "creator"}: return "affiliate"
+    if role in {"print_partner", "print"}: return "print_partner"
+    if role in {"youtuber", "youtube_creator", "creator_partner"}: return "youtuber"
+    if role in {"teacher", "partner"} or user.get("partner_id"): return "teacher"
+    user_role = str(user.get("role") or "").lower()
+    return "student" if user_role != "admin" else "guest"
+
+
+async def _ensure_help_guides():
+    if await db.help_center_meta.find_one({"key": "default_guides_seeded"}, {"_id": 1}): return
+    for guide in DEFAULT_HELP_GUIDES:
+        await db.help_guides.update_one({"guide_id": guide["guide_id"]}, {"$setOnInsert": guide}, upsert=True)
+    try:
+        await db.help_center_meta.update_one({"key": "default_guides_seeded"}, {"$setOnInsert": {"key": "default_guides_seeded", "seeded_at": datetime.now(timezone.utc)}}, upsert=True)
+    except DuplicateKeyError:
+        pass
+
+
+async def _help_settings() -> dict:
+    row = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "help_settings": 1}) or {}
+    return {**PUBLIC_SITE_SETTINGS_DEFAULTS["help_settings"], **(row.get("help_settings") or {})}
+
+
+def _help_guide_public(row: dict) -> dict:
+    row.pop("_id", None)
+    return row
+
+
+async def _help_reference_context(user: dict, reference_type: str, reference_id: str) -> dict:
+    uid = str(user["id"])
+    reference_id = reference_id.strip()[:120]
+    if not reference_id or reference_type == "none": return {}
+    if reference_type == "receipt":
+        row = await db.attribution_receipts.find_one({"receipt_id": reference_id, "$or": [{"user_id": uid}, {"payload.partner_id": str(user.get("partner_id", "__none__"))}]}, {"_id": 0, "receipt_id": 1, "event_type": 1, "created_at": 1, "payload": 1})
+        if not row:
+            profile = await db.affiliate_profiles.find_one({"user_id": uid}, {"_id": 0, "affiliate_code": 1})
+            if profile: row = await db.attribution_receipts.find_one({"receipt_id": reference_id, "payload.affiliate_code": profile.get("affiliate_code")}, {"_id": 0, "receipt_id": 1, "event_type": 1, "created_at": 1})
+        return {"type": "receipt", "found": bool(row), "status": str((row or {}).get("event_type", "not found")), "reference_id": reference_id}
+    if reference_type == "order":
+        row = await db.orders.find_one({"user_id": uid, "$or": [{"order_id": reference_id}, {"id": reference_id}]}, {"_id": 0, "order_id": 1, "id": 1, "status": 1, "payment": 1, "created_at": 1})
+        if not row: row = await db.print_publish_orders.find_one({"user_id": uid, "order_id": reference_id}, {"_id": 0, "order_id": 1, "status": 1, "created_at": 1})
+        if not row: row = await db.payments.find_one({"user_id": uid, "$or": [{"order_id": reference_id}, {"batch_checkout_id": reference_id}]}, {"_id": 0, "order_id": 1, "status": 1, "kind": 1, "created_at": 1})
+        return {"type": "order", "found": bool(row), "status": str((row or {}).get("status", "not found")), "reference_id": reference_id}
+    if reference_type == "payout":
+        profile = await db.affiliate_profiles.find_one({"user_id": uid}, {"_id": 0, "affiliate_code": 1})
+        row = await db.affiliate_payouts.find_one({"id": reference_id, "affiliate_code": (profile or {}).get("affiliate_code", "__none__")}, {"_id": 0, "id": 1, "status": 1, "created_at": 1})
+        if not row and user.get("partner_id"):
+            row = await db.batch_settlements.find_one({"id": reference_id, "partner_id": str(user["partner_id"])}, {"_id": 0, "id": 1, "status": 1, "amount_inr": 1, "created_at": 1})
+        if not row:
+            row = await db.tax_statements.find_one({"id": reference_id, "user_id": uid}, {"_id": 0, "id": 1, "status": 1, "created_at": 1})
+        return {"type": "payout", "found": bool(row), "status": str((row or {}).get("status", "not found")), "reference_id": reference_id}
+    return {}
+
+
+async def _help_generate_text(prompt: str, settings: dict) -> str | None:
+    if not settings.get("ai_enabled"): return None
+    provider = str(settings.get("ai_provider", "auto"))
+    prompt = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", "[email redacted]", prompt, flags=re.I)
+    prompt = re.sub(r"(?<!\w)\+?[0-9][0-9 ()-]{8,}[0-9](?!\w)", "[phone or reference redacted]", prompt)
+    prompt = re.sub(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", "[PAN redacted]", prompt, flags=re.I)
+    prompt = re.sub(r"\b[0-9]{12}\b", "[Aadhaar redacted]", prompt)
+    openai_key, gemini_key = os.getenv("OPENAI_API_KEY", "").strip(), os.getenv("GEMINI_API_KEY", "").strip()
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            if provider in {"auto", "openai"} and openai_key:
+                response = await client.post("https://api.openai.com/v1/chat/completions", headers={"Authorization": f"Bearer {openai_key}"}, json={"model": str(settings.get("ai_model") or "gpt-4o-mini"), "messages": [{"role": "system", "content": "You are KapaGlobal support. Use only provided policy and state. Give concise numbered steps; never promise refunds, payouts, statutory tax outcomes, or account changes."}, {"role": "user", "content": prompt}], "temperature": 0.2})
+                response.raise_for_status()
+                return str(response.json()["choices"][0]["message"]["content"]).strip()[:6000]
+            if provider in {"auto", "gemini"} and gemini_key:
+                model = str(settings.get("ai_model") or "gemini-2.0-flash") if provider == "gemini" else "gemini-2.0-flash"
+                response = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={quote(gemini_key)}", json={"contents": [{"parts": [{"text": "You are KapaGlobal support. Use only provided policy and state. Give concise numbered steps; never promise refunds, payouts, statutory tax outcomes, or account changes.\n\n" + prompt}]}]})
+                response.raise_for_status()
+                return str(response.json()["candidates"][0]["content"]["parts"][0]["text"]).strip()[:6000]
+    except Exception:
+        logger.exception("Help Center AI provider request failed")
+    return None
+
+
+@app.get("/api/help/settings")
+async def public_help_settings():
+    settings = await _help_settings()
+    return {key: settings[key] for key in ("support_whatsapp", "support_phone", "support_hours", "welcome_message", "ai_enabled")}
+
+
+@app.get("/api/help/guides")
+async def get_help_guides(role: str = "guest", search: str = ""):
+    await _ensure_help_guides()
+    role = role if role in HELP_ROLE_NAMES else "guest"
+    rows = await db.help_guides.find({"active": True, "role": {"$in": [role, "all"]}}, {"_id": 0}).sort("order", 1).to_list(500)
+    needle = search.strip().lower()
+    if needle:
+        rows = [row for row in rows if needle in " ".join([str(row.get("title", "")), str(row.get("summary", "")), str(row.get("category", "")), " ".join(row.get("keywords", []))]).lower()]
+    return {"guides": rows, "role": role, "role_label": HELP_ROLE_NAMES[role]}
+
+
+@app.post("/api/help/ai-resolve")
+async def help_ai_resolve(body: dict, user: dict | None = Depends(_current_user_optional)):
+    question = str(body.get("question", "")).strip()[:2000]
+    if len(question) < 4: raise HTTPException(422, "Ask a question with at least four characters")
+    requested_role = str(body.get("role", ""))
+    role = requested_role if requested_role in HELP_ROLE_NAMES else (_help_role_for_user(user) if user else "guest")
+    if role not in HELP_ROLE_NAMES: role = "guest"
+    await _ensure_help_guides()
+    guides = await db.help_guides.find({"active": True, "role": {"$in": [role, "all"]}}, {"_id": 0}).sort("order", 1).to_list(100)
+    terms = set(re.findall(r"[a-z0-9]+", question.lower()))
+    ranked = sorted(guides, key=lambda row: sum(1 for term in terms if term in " ".join([str(row.get("title", "")), str(row.get("summary", "")), " ".join(row.get("keywords", []))]).lower()), reverse=True)
+    relevant = ranked[:3]
+    reference_type = str(body.get("reference_type", "none"))
+    reference_id = str(body.get("reference_id", ""))[:120]
+    context = await _help_reference_context(user, reference_type, reference_id) if user and reference_type in {"order", "receipt", "payout"} else {}
+    wallet_context = {}
+    if user:
+        wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}, {"_id": 0, "balance": 1})
+        if wallet: wallet_context = {"wallet_balance": int(wallet.get("balance", 0) or 0)}
+    settings = await _help_settings()
+    guide_context = [{"title": row.get("title"), "summary": row.get("summary"), "steps": row.get("steps", []), "checklist": row.get("checklist", [])} for row in relevant]
+    answer = await _help_generate_text(json.dumps({"role": role, "question": question, "verified_reference_state": context, "wallet_state": wallet_context, "guides": guide_context}, ensure_ascii=False), settings)
+    if not answer:
+        if context.get("found"):
+            answer = f"I found this {context['type']} in your account. Its recorded status is **{context['status']}**. Check the linked guide below for the next step, or raise a ticket with this reference if the status looks wrong."
+        elif relevant:
+            answer = f"Here are the best matching {HELP_ROLE_NAMES[role]} steps. Follow the checklist, then choose **Yes, Problem Solved** or raise a ticket if the issue remains."
+        else:
+            answer = "I could not find a matching guide yet. Add an order, receipt, or payout reference if you have one, or raise a ticket so support can investigate."
+    return {"answer": answer, "guides": relevant, "reference": context, "wallet": wallet_context, "ai_used": bool(settings.get("ai_enabled") and (os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY")))}
+
+
+@app.post("/api/help/callback")
+async def request_help_callback(body: dict, user: dict | None = Depends(_current_user_optional)):
+    if not user: raise HTTPException(401, "Sign in to request a callback")
+    phone = re.sub(r"[^0-9+() -]", "", str(body.get("phone", ""))).strip()[:32]
+    if len(re.sub(r"\D", "", phone)) < 10: raise HTTPException(422, "Enter a valid mobile number")
+    slot = str(body.get("preferred_slot", ""))
+    if slot not in {"10:00 AM – 1:00 PM", "2:00 PM – 5:00 PM", "5:00 PM – 8:00 PM"}: raise HTTPException(422, "Choose one of the available callback time slots")
+    language = str(body.get("language", "English"))
+    if language not in {"Hindi", "English"}: raise HTTPException(422, "Choose Hindi or English")
+    topic = str(body.get("topic", "")).strip()[:1000]
+    if len(topic) < 3: raise HTTPException(422, "Briefly describe what you need help with")
+    settings = await _help_settings()
+    now = datetime.now(timezone.utc)
+    callback = {"id": str(uuid.uuid4()), "user_id": str(user["id"]), "role": _help_role_for_user(user), "user_email": str(user.get("email", "")), "phone": phone, "preferred_slot": slot, "language": language, "topic": topic, "status": "Scheduled", "sla_due_at": now + timedelta(minutes=int(settings["callback_sla_minutes"])), "created_at": now, "updated_at": now}
+    await db.help_callbacks.insert_one(callback)
+    return jsonable_encoder({"ok": True, "callback": {key: value for key, value in callback.items() if key != "_id"}})
+
+
+@app.get("/api/help/requests")
+async def own_help_requests(user: dict | None = Depends(_current_user_optional)):
+    if not user: raise HTTPException(401, "Sign in to view your support history")
+    uid = str(user["id"])
+    tickets = await db.support_tickets.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    callbacks = await db.help_callbacks.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return jsonable_encoder({"tickets": tickets, "callbacks": callbacks})
+
+
+@app.get("/api/admin/help/guides")
+async def admin_help_guides(admin: dict = Depends(_require_super_admin)):
+    await _ensure_help_guides()
+    rows = await db.help_guides.find({}, {"_id": 0}).sort("order", 1).to_list(1000)
+    return {"guides": rows}
+
+
+def _clean_help_guide(body: dict, existing: dict | None = None) -> dict:
+    value = {**(existing or {}), **body}
+    title = str(value.get("title", "")).strip()[:180]
+    role = str(value.get("role", "student"))
+    if not title or role not in {*HELP_ROLE_NAMES, "all"}: raise HTTPException(422, "Guide title and valid role are required")
+    steps = value.get("steps", [])
+    checklist = value.get("checklist", [])
+    keywords = value.get("keywords", [])
+    if not isinstance(steps, list) or len(steps) > 16 or any(not isinstance(step, str) for step in steps): raise HTTPException(422, "Guide steps must be a list of at most 16 text items")
+    if not isinstance(checklist, list) or len(checklist) > 20 or any(not isinstance(step, str) for step in checklist): raise HTTPException(422, "Checklist must be a list of at most 20 text items")
+    if not isinstance(keywords, list) or len(keywords) > 30: raise HTTPException(422, "Guide keywords must be a list")
+    if not isinstance(value.get("active", True), bool): raise HTTPException(422, "Guide active must be a boolean")
+    image_url = str(value.get("image_url", "")).strip()[:2000]
+    if image_url and not _valid_https_url(image_url): raise HTTPException(422, "Guide illustration must be an HTTPS external URL")
+    youtube_id = str(value.get("youtube_id", "")).strip()
+    if youtube_id and not re.fullmatch(r"[A-Za-z0-9_-]{11}", youtube_id): raise HTTPException(422, "YouTube walkthrough ID must be 11 characters")
+    try: order = max(0, min(100000, int(value.get("order", 100))))
+    except (TypeError, ValueError): raise HTTPException(422, "Guide order must be an integer")
+    return {"guide_id": str(value.get("guide_id") or uuid.uuid4().hex), "role": role, "category": str(value.get("category", "General"))[:100], "title": title, "summary": str(value.get("summary", "")).strip()[:1000], "steps": [step.strip()[:1000] for step in steps], "checklist": [step.strip()[:500] for step in checklist], "keywords": [str(word).strip().lower()[:60] for word in keywords if str(word).strip()], "image_url": image_url, "youtube_id": youtube_id, "active": bool(value.get("active", True)), "order": order}
+
+
+@app.post("/api/admin/help/guides")
+async def admin_create_help_guide(body: dict, admin: dict = Depends(_require_super_admin)):
+    guide = _clean_help_guide(body)
+    guide["created_at"] = datetime.now(timezone.utc)
+    guide["updated_at"] = guide["created_at"]
+    try: await db.help_guides.insert_one(guide)
+    except DuplicateKeyError: raise HTTPException(409, "A guide with this ID already exists")
+    return jsonable_encoder(guide)
+
+
+@app.put("/api/admin/help/guides/{guide_id}")
+async def admin_update_help_guide(guide_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    current = await db.help_guides.find_one({"guide_id": guide_id}, {"_id": 0})
+    if not current: raise HTTPException(404, "Help guide not found")
+    guide = _clean_help_guide(body, current)
+    guide["guide_id"] = guide_id
+    guide["updated_at"] = datetime.now(timezone.utc)
+    await db.help_guides.update_one({"guide_id": guide_id}, {"$set": guide})
+    return jsonable_encoder(guide)
+
+
+@app.delete("/api/admin/help/guides/{guide_id}")
+async def admin_delete_help_guide(guide_id: str, admin: dict = Depends(_require_super_admin)):
+    result = await db.help_guides.delete_one({"guide_id": guide_id})
+    if not result.deleted_count: raise HTTPException(404, "Help guide not found")
+    return {"ok": True, "guide_id": guide_id}
+
+
+@app.get("/api/admin/help/settings")
+async def admin_get_help_settings(admin: dict = Depends(_require_super_admin)):
+    return await _help_settings()
+
+
+@app.put("/api/admin/help/settings")
+async def admin_update_help_settings(body: dict, admin: dict = Depends(_require_super_admin)):
+    settings = await _help_settings()
+    if set(body) - set(settings): raise HTTPException(422, "Unsupported help settings")
+    # Reuse the same strict site-settings validator for a single source of truth.
+    update = PublicSiteSettingsUpdate(help_settings=body)
+    await update_public_site_settings(update, admin)
+    return await _help_settings()
+
+
+@app.get("/api/admin/help/requests")
+async def admin_help_requests(role: str = "all", kind: str = "all", admin: dict = Depends(_require_super_admin)):
+    if role not in {*HELP_ROLE_NAMES, "all"}: raise HTTPException(422, "Invalid role filter")
+    if kind not in {"all", "tickets", "callbacks"}: raise HTTPException(422, "Invalid request type filter")
+    role_query = {} if role == "all" else {"role": role}
+    tickets, callbacks = [], []
+    if kind in {"all", "tickets"}: tickets = await db.support_tickets.find(role_query, {"_id": 0}).sort("created_at", -1).to_list(500)
+    if kind in {"all", "callbacks"}: callbacks = await db.help_callbacks.find(role_query, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return jsonable_encoder({"tickets": tickets, "callbacks": callbacks})
+
+
+@app.post("/api/admin/help/ai-draft/{ticket_id}")
+async def admin_help_ai_draft(ticket_id: str, admin: dict = Depends(_require_super_admin)):
+    ticket = await db.support_tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    await _ensure_help_guides()
+    guides = await db.help_guides.find({"active": True, "role": {"$in": [ticket.get("role", "guest"), "all"]}}, {"_id": 0, "title": 1, "steps": 1}).to_list(8)
+    settings = await _help_settings()
+    prompt = json.dumps({"task": "Draft a kind, concise support response for an admin to review. Do not promise refunds or financial outcomes. Include next actionable steps and ask for only information necessary.", "role": ticket.get("role", "guest"), "category": ticket.get("issue_category", "General"), "subject": ticket.get("subject", ""), "message": ticket.get("message", ""), "guides": guides}, ensure_ascii=False)
+    draft = await _help_generate_text(prompt, settings)
+    if not draft: draft = f"Hi, thanks for contacting KapaGlobal Support about {ticket.get('subject', 'your request')}. We’re reviewing the details. Please check the related Help Center guide and reply here if you can share any additional non-sensitive context. Never share your password or OTP."
+    return {"draft_reply": draft, "ai_used": bool(settings.get("ai_enabled") and (os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY")))}
+
+
+@app.put("/api/admin/help/callbacks/{callback_id}")
+async def admin_update_help_callback(callback_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    status = str(body.get("status", ""))
+    if status not in {"Scheduled", "Calling", "Completed", "Cancelled"}: raise HTTPException(422, "Invalid callback status")
+    row = await db.help_callbacks.find_one({"id": callback_id}, {"_id": 0})
+    if not row: raise HTTPException(404, "Callback request not found")
+    await db.help_callbacks.update_one({"id": callback_id}, {"$set": {"status": status, "updated_at": datetime.now(timezone.utc), "updated_by": str(admin["id"])}})
+    return {"ok": True, "id": callback_id, "status": status}

@@ -40,6 +40,7 @@ import AdminCoins from "@/components/AdminCoins";
 import AdminCommerce from "@/components/AdminCommerce";
 import AdminTaxFilingCenter from "@/components/AdminTaxFilingCenter";
 import AdminTrustCenter from "@/components/AdminTrustCenter";
+import HelpSupportStudio from "@/components/admin/HelpSupportStudio";
 import AdminBatchStudio from "@/components/AdminBatchStudio";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 import SiteControlStudio from "@/components/admin/SiteControlStudio";
@@ -1868,7 +1869,7 @@ export default function Admin() {
       reels: "group-02", "reel-quiz-diagnostics": "group-02", "partner-teachers": "group-02", "affiliate-studio": "group-02",
       courses: "group-03", "batch-settlements": "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03",
       "theme-studio": "group-04", "brand-footer-app": "group-04", "brand-header": "group-04", "login-slider": "group-04", "footer-studio": "group-04", "exam-hero": "group-04", site: "group-04",
-      roles: "group-05", "auth-keys": "group-05", account: "group-05", "site-controls": "group-05",
+      roles: "group-05", "auth-keys": "group-05", account: "group-05", "site-controls": "group-05", "help-support": "group-05",
       "saas-tenants": "group-06", media: "group-06", "print-publish": "group-06",
     } as Record<string, string>)[activeSection];
     if (folder) setOpenFolders((current) => ({ ...current, [folder]: true }));
@@ -1884,7 +1885,7 @@ export default function Admin() {
     { id: "group-02", title: "02 · Reels, Partners & Affiliate Studio", items: [["reels", "Reels, Approvals & Channel Sync", "tests"], ["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"], ["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "Affiliate, Seller Sync & Settlement Studio", "partners"]] },
     { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["batch-settlements", "Teacher Course Sales & Settlements", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
     { id: "group-04", title: "04 · Branding, Appearance & Page Studio", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"]] },
-    { id: "group-05", title: "05 · Admin, Security & Access Controls", items: [["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["site-controls", "Dynamic Buttons & Partner Portal Permissions", "theme"], ["account", "Admin Password", "account"]] },
+    { id: "group-05", title: "05 · Admin, Security & Access Controls", items: [["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["site-controls", "Dynamic Buttons & Partner Portal Permissions", "theme"], ["help-support", "Help, Visual Guides, Tickets & Callbacks", "roles"], ["account", "Admin Password", "account"]] },
     { id: "group-06", title: "06 · Print & Publish, Tenants & Media", items: [["print-publish", "Print & Publish POD Studio", "theme"], ["saas-tenants", "Client Approvals & Domains", "saas"], ["media", "Media Library", "media"]] },
   ];
 
@@ -1941,6 +1942,7 @@ export default function Admin() {
         <TabsContent value="radar" className="mt-6"><Customer360 liveOnly /></TabsContent>
         <TabsContent value="customers" className="mt-6"><Customer360 /></TabsContent>
         <TabsContent value="gst" className="mt-6"><div className="space-y-5"><GstInvoiceStudio /><AdminTaxFilingCenter /><AdminTrustCenter /></div></TabsContent>
+        <TabsContent value="help-support" className="mt-6"><HelpSupportStudio /></TabsContent>
         <TabsContent value="roles" className="mt-6"><StaffRolesManager /></TabsContent>
         <TabsContent value="theme-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><ThemeStudio /></AdminActionGate></TabsContent>
         <TabsContent value="brand-footer-app" className="mt-6"><AdminActionGate module="theme" action="can_edit"><BrandFooterAppSyncStudio /></AdminActionGate></TabsContent>

@@ -10,6 +10,7 @@ import type { AuthResponse } from "@/lib/types";
 import type { PortalAcl } from "@/lib/siteControls";
 import TaxVaultPanel from "@/components/TaxVaultPanel";
 import AffiliateLeaderboard from "@/components/AffiliateLeaderboard";
+import HelpSupportLink from "@/components/HelpSupportLink";
 
 type AffiliateState = {
   joined: boolean;
@@ -214,6 +215,7 @@ export default function Affiliate() {
             ? <iframe title="KapaGlobal affiliate explainer" src={`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`} loading="lazy" allow="autoplay; encrypted-media; picture-in-picture" className="aspect-video w-full rounded-xl border-0"/>
             : <button type="button" onClick={() => videoId ? setPreviewVideo(true) : void setDemoPreview(true)} className="grid aspect-video w-full place-items-center rounded-xl bg-gradient-to-br from-emerald-500/30 to-indigo-500/30 text-sm font-bold text-white">{videoId ? "▶ Play explainer" : "1. Connect socials  →  2. Copy tracked link  →  3. Earn on verified orders"}</button>}
         </div>
+        <div className="flex justify-start md:justify-end"><HelpSupportLink forcedRole="affiliate" className="border border-white/20 bg-white/10 text-white hover:bg-white/20"/></div>
       </header>
       {me && <><TaxVaultPanel /><AffiliateLeaderboard /></>}
       {authStatus && <p role="status" className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">{authStatus === "retrying" ? "Reconnecting to the account service…" : "Connecting securely…"}</p>}

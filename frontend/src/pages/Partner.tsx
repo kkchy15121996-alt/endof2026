@@ -13,6 +13,7 @@ import SectionGuideDock from "@/components/SectionGuideDock";
 import TaxVaultPanel from "@/components/TaxVaultPanel";
 import AffiliateLeaderboard from "@/components/AffiliateLeaderboard";
 import AbandonedCheckoutLeads from "@/components/AbandonedCheckoutLeads";
+import HelpSupportLink from "@/components/HelpSupportLink";
 import type { PortalAcl, PortalRole } from "@/lib/siteControls";
 import CreatorFolderManager from "@/components/CreatorFolderManager";
 import CreatorChannelEditor from "@/components/CreatorChannelEditor";
@@ -79,7 +80,7 @@ export default function Partner() {
           <div className="flex min-w-0 items-center gap-4"><div className="grid size-16 shrink-0 place-items-center rounded-2xl bg-white/10 text-2xl font-black ring-1 ring-white/15">{me.name?.slice(0,1)||"C"}</div><div className="min-w-0"><p className="mb-1 text-xs font-bold uppercase tracking-[.18em] text-cyan-200">Creator command center</p><h1 className="truncate font-heading text-2xl font-black md:text-4xl">{me.name || "Partner Studio"}<BadgeCheck className="ml-2 inline size-6 text-cyan-300"/></h1><p className="mt-1 text-sm text-white/60">Your channel, learning products and audience — all in one studio.</p></div></div>
           <div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs font-bold text-emerald-200"><span className="size-2 animate-pulse rounded-full bg-emerald-400"/>Live • Synced</span><Link to={`/teacher/${creatorSlug}`} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-bold text-slate-900 hover:bg-cyan-50">View Public Channel <ArrowUpRight className="size-4"/></Link></div>
         </div>
-        <div className="relative mt-7 grid grid-cols-2 gap-3 md:max-w-2xl md:grid-cols-4">{[["Published reels",reels.length],["Audience actions",summary.views],["Quiz questions",summary.quizzes],["Verified quizzes",summary.verified]].map(([label,value])=><div key={label} className="rounded-2xl border border-white/10 bg-white/[.06] p-3"><p className="text-[11px] text-white/55">{label}</p><p className="mt-1 text-xl font-black">{value}</p></div>)}</div>
+        <div className="relative mt-7 flex flex-wrap items-center gap-3"><div className="grid flex-1 grid-cols-2 gap-3 md:max-w-2xl md:grid-cols-4">{[["Published reels",reels.length],["Audience actions",summary.views],["Quiz questions",summary.quizzes],["Verified quizzes",summary.verified]].map(([label,value])=><div key={label} className="rounded-2xl border border-white/10 bg-white/[.06] p-3"><p className="text-[11px] text-white/55">{label}</p><p className="mt-1 text-xl font-black">{value}</p></div>)}</div><HelpSupportLink className="border border-white/20 bg-white/10 text-white hover:bg-white/20"/></div>
       </header>
       <TaxVaultPanel />
       <AffiliateLeaderboard />

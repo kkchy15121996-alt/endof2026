@@ -12,6 +12,7 @@ import type { TestAttemptAnalytics, TestAttemptOut, TestResult } from "@/lib/typ
 import PostTestAnalytics from "@/components/PostTestAnalytics";
 import MyEnrolledBatches from "@/components/MyEnrolledBatches";
 import StudentReferralSquad from "@/components/StudentReferralSquad";
+import HelpSupportLink from "@/components/HelpSupportLink";
 
 interface TargetExam {
   exam_id: string;
@@ -277,6 +278,7 @@ export default function Dashboard() {
           <Link to="/wallet" data-testid="dashboard-kapacoins" className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] font-black text-amber-900 hover:bg-amber-100"><Coins className="size-3.5" />{wallet.data?.wallet.balance ?? 0} Coins<span className="hidden md:inline"> · ₹{(wallet.data?.analytics.rupees_saved ?? 0).toFixed(0)} saved</span></Link>
           <span className="rounded-xl bg-amber-50 px-2.5 py-2 text-[10px] font-black text-amber-800"><Trophy className="mr-1 inline size-3.5" />{latestDetail?.rank ? `AIR #${latestDetail.rank}` : "AIR —"}</span>
           <span className="rounded-xl bg-orange-50 px-2.5 py-2 text-[10px] font-black text-orange-700"><Flame className="mr-1 inline size-3.5" />{me?.streak_count || 0}</span>
+          <HelpSupportLink className="border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100" />
         </div>
         <div className="w-full overflow-hidden rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 sm:w-[min(100%,360px)]">
           <motion.div key={quoteIndex} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} className="truncate">{activeQuote}</motion.div>
