@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import importlib
 import inspect
 import logging
@@ -49,6 +50,51 @@ KEEP_ALIVE_LOG_LIMIT = 20
 _KEEP_ALIVE_LOGS: deque[dict] = deque(maxlen=KEEP_ALIVE_LOG_LIMIT)
 _SERVER_STARTED_AT = datetime.now(timezone.utc)
 _SERVER_STARTED_MONOTONIC = time.monotonic()
+_PUBLIC_CACHE_TTL_SECONDS = 180
+_PUBLIC_CACHE_MAX_ENTRIES = 256
+_PUBLIC_RESPONSE_CACHE: dict[str, tuple[float, Any]] = {}
+_PUBLIC_CACHE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+async def _cached_public_payload(key: str, loader):
+    if len(key) > 512:
+        return await loader()
+    now = time.monotonic()
+    cached = _PUBLIC_RESPONSE_CACHE.get(key)
+    if cached and cached[0] > now:
+        return copy.deepcopy(cached[1])
+    lock = _PUBLIC_CACHE_LOCKS.get(key)
+    if lock is None:
+        if len(_PUBLIC_CACHE_LOCKS) >= _PUBLIC_CACHE_MAX_ENTRIES:
+            for old_key, old_lock in tuple(_PUBLIC_CACHE_LOCKS.items()):
+                if not old_lock.locked():
+                    _PUBLIC_CACHE_LOCKS.pop(old_key, None)
+                    if len(_PUBLIC_CACHE_LOCKS) < _PUBLIC_CACHE_MAX_ENTRIES:
+                        break
+        lock = _PUBLIC_CACHE_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        now = time.monotonic()
+        cached = _PUBLIC_RESPONSE_CACHE.get(key)
+        if cached and cached[0] > now:
+            return copy.deepcopy(cached[1])
+        payload = await loader()
+        for expired_key, (expires_at, _) in tuple(_PUBLIC_RESPONSE_CACHE.items()):
+            if expires_at <= now:
+                _PUBLIC_RESPONSE_CACHE.pop(expired_key, None)
+        if len(_PUBLIC_RESPONSE_CACHE) >= _PUBLIC_CACHE_MAX_ENTRIES:
+            oldest_key = min(_PUBLIC_RESPONSE_CACHE, key=lambda cache_key: _PUBLIC_RESPONSE_CACHE[cache_key][0])
+            _PUBLIC_RESPONSE_CACHE.pop(oldest_key, None)
+        _PUBLIC_RESPONSE_CACHE[key] = (time.monotonic() + _PUBLIC_CACHE_TTL_SECONDS, copy.deepcopy(payload))
+        return copy.deepcopy(payload)
+
+
+def _invalidate_public_cache(*prefixes: str) -> None:
+    if not prefixes:
+        _PUBLIC_RESPONSE_CACHE.clear()
+        return
+    for key in tuple(_PUBLIC_RESPONSE_CACHE):
+        if any(key.startswith(prefix) for prefix in prefixes):
+            _PUBLIC_RESPONSE_CACHE.pop(key, None)
 
 
 def _public_backend_health_url() -> str:
@@ -106,6 +152,11 @@ async def _run_startup_action(action):
             await result
     except Exception as exc:
         logger.exception("Startup warning: %s", exc)
+
+
+async def _purge_visitor_telemetry_collections():
+    for collection_name in ("visitor_journeys", "raw_page_views"):
+        await db[collection_name].drop()
 
 
 async def _run_startup_function(module_name, function_name, *args):
@@ -181,6 +232,7 @@ async def _official_alert_sync_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.startup_tasks = []
+    await _run_startup_action(_purge_visitor_telemetry_collections)
     app.state.index_task = _start_background_task(
         app, "database indexes", ensure_indexes()
     )
@@ -490,6 +542,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     help_settings: dict | None = None
     ecosystem_hubs: dict | None = None
     footer_ecosystem_badges: dict | None = None
+    crm_google_webhook_url: str | None = Field(default=None, max_length=2048)
 
 
 PRINT_PUBLISH_DEFAULTS = {
@@ -551,31 +604,6 @@ class EcosystemLeadIn(BaseModel):
 class EcosystemLeadStatusIn(BaseModel):
     lead_id: str = Field(min_length=1, max_length=80)
     status: str = Field(pattern=r"^(New|Contacted|Approved|Partnered)$")
-
-
-class JourneyPageIn(BaseModel):
-    path: str = Field(min_length=1, max_length=300)
-    title: str = Field(default="", max_length=160)
-    entered_at: datetime
-    dwell_seconds: int = Field(default=0, ge=0, le=7200)
-    action_clicked: str = Field(default="", max_length=100)
-
-
-class JourneyBeaconIn(BaseModel):
-    session_id: str = Field(min_length=16, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
-    utm_source: str = Field(default="", max_length=100)
-    utm_campaign: str = Field(default="", max_length=120)
-    referrer_url: str = Field(default="", max_length=2000)
-    device_type: str = Field(pattern=r"^(Mobile|Tablet|Desktop)$")
-    page_timeline: list[JourneyPageIn] = Field(min_length=1, max_length=10)
-
-
-class CrmJourneyUpdateIn(BaseModel):
-    pipeline_stage: str | None = Field(default=None, pattern=r"^(New|Contacted|Quote/Demo Sent|KYC/Negotiation|Converted|Closed)$")
-    team_assignment: str | None = Field(default=None, max_length=100)
-    priority: str | None = Field(default=None, pattern=r"^(Hot|Warm|Normal)$")
-    next_follow_up_at: datetime | None = None
-    call_note: str | None = Field(default=None, max_length=2000)
 
 
 class PrintOrderIn(BaseModel):
@@ -909,6 +937,7 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "support_email": "citcbhiwadi@gmail.com",
     "android_apk_url": "/downloads/kapaglobal.apk",
     "play_store_url": "",
+    "crm_google_webhook_url": "",
     "motivational_quotes": [],
     "allow_pause_test_default": True,
     "allow_early_submit_default": True,
@@ -1252,6 +1281,28 @@ def _valid_https_url(value: object) -> bool:
         return parsed.scheme.lower() == "https" and bool(parsed.netloc)
     except (TypeError, ValueError):
         return False
+
+
+def _validated_google_script_webhook(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Google Sheets webhook URL must be text")
+    normalized = value.strip()
+    if not normalized:
+        return ""
+    try:
+        parsed = urlparse(normalized)
+        if (
+            parsed.scheme.lower() != "https"
+            or parsed.hostname != "script.google.com"
+            or parsed.username
+            or parsed.password
+            or not re.fullmatch(r"/macros/s/[A-Za-z0-9_-]+/exec/?", parsed.path)
+            or parsed.fragment
+        ):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Enter a deployed Google Apps Script Web App URL ending in /exec") from None
+    return normalized
 
 
 def _validate_footer_ecosystem_badges(value: object) -> dict:
@@ -1920,18 +1971,21 @@ async def _seed_pyq_pattern_sets():
 @app.get("/api/exams/catalog")
 async def public_exam_catalog():
     from fastapi.responses import JSONResponse
-    await _seed_exam_catalog()
-    await _seed_pyq_pattern_sets()
-    sliders = await db.exam_sliders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(50)
-    categories = await db.exam_categories.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(100)
-    folders = await db.exam_folders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(200)
-    subfolders = await db.test_subfolders.find({}, {"_id": 0}).sort("order", 1).to_list(500)
-    nodes = await db.exam_nodes.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(1000)
-    settings = await db.exam_settings.find({}, {"_id": 0}).to_list(500)
-    tests = await db.tests.find({"exam_id": {"$exists": True}}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    for test in tests:
-        test["question_count"] = len(test.get("question_ids", []))
-    return JSONResponse(jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "nodes": nodes, "settings": settings, "tests": tests}), headers={"Cache-Control": "no-store"})
+    async def load_catalog():
+        await _seed_exam_catalog()
+        await _seed_pyq_pattern_sets()
+        sliders = await db.exam_sliders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(50)
+        categories = await db.exam_categories.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(100)
+        folders = await db.exam_folders.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(200)
+        subfolders = await db.test_subfolders.find({}, {"_id": 0}).sort("order", 1).to_list(500)
+        nodes = await db.exam_nodes.find({"is_active": True}, {"_id": 0}).sort("order", 1).to_list(1000)
+        settings = await db.exam_settings.find({}, {"_id": 0}).to_list(500)
+        tests = await db.tests.find({"exam_id": {"$exists": True}}, {"_id": 0}).sort("created_at", -1).to_list(500)
+        for test in tests:
+            test["question_count"] = len(test.get("question_ids", []))
+        return jsonable_encoder({"sliders": sliders, "categories": categories, "folders": folders, "subfolders": subfolders, "nodes": nodes, "settings": settings, "tests": tests})
+    payload = await _cached_public_payload("exams:catalog", load_catalog)
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/admin/exams/{kind}")
@@ -2532,13 +2586,13 @@ async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, re
 @app.get("/api/site-settings")
 async def get_public_site_settings():
     from fastapi.responses import JSONResponse
-    doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
-    from auth_providers import get_auth_config
-    auth_config = await get_auth_config(db)
-    return JSONResponse(
-        content=_public_site_settings_response(doc, await _apk_download_count(), auth_config),
-        headers={"Cache-Control": "no-store"},
-    )
+    async def load_settings():
+        doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
+        from auth_providers import get_auth_config
+        auth_config = await get_auth_config(db)
+        return _public_site_settings_response(doc, await _apk_download_count(), auth_config)
+    payload = await _cached_public_payload("site-settings:main", load_settings)
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/ecosystem/leads")
@@ -2591,6 +2645,53 @@ async def update_ecosystem_lead_status(
     return {"ok": True, "lead_id": body.lead_id, "status": body.status}
 
 
+@app.get("/api/admin/crm/offline-export")
+async def admin_crm_offline_export(_admin: dict = Depends(_require_super_admin)):
+    limit = 10000
+    students = await db.users.find(
+        {"$or": [{"role": "student"}, {"role": {"$exists": False}, "partner_id": {"$exists": False}}]},
+        {"_id": 0, "id": 1, "name": 1, "email": 1, "phone": 1, "city": 1, "state": 1, "created_at": 1, "role": 1},
+    ).sort("created_at", -1).to_list(limit)
+    partners = await db.partner_teachers.find(
+        {},
+        {"_id": 0, "offer_sync_key_hash": 0, "payout_details": 0, "payout_details_enc": 0, "upi_id": 0, "bank_account_number": 0},
+    ).sort("created_at", -1).to_list(limit)
+    partner_applications = await db.partner_applications.find(
+        {},
+        {"_id": 0, "payout_details": 0},
+    ).sort("created_at", -1).to_list(limit)
+    print_orders = await db.print_publish_orders.find(
+        {},
+        {"_id": 0, "cloud_file_url": 0, "file_url": 0, "payment_signature": 0, "payment_id": 0, "razorpay_order_id": 0, "payment_amount_paise": 0, "quote.pincode": 0, "quote_input.pincode": 0, "quote_input.coins_to_redeem": 0},
+    ).sort("created_at", -1).to_list(limit)
+    print_partner_applications = await db.print_partner_applications.find(
+        {},
+        {"_id": 0, "payout_details": 0, "upi_id": 0, "bank_account_number": 0, "ifsc": 0},
+    ).sort("created_at", -1).to_list(limit)
+    ecosystem_leads = await db.ecosystem_leads.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    affiliates = await db.affiliate_profiles.find(
+        {},
+        {"_id": 0, "payout_details": 0, "payout_details_enc": 0, "tax_details": 0},
+    ).sort("created_at", -1).to_list(limit)
+    affiliate_payouts = await db.affiliate_payouts.find(
+        {},
+        {"_id": 0, "payout_details": 0, "payout_details_enc": 0, "bank_details": 0, "upi_id": 0},
+    ).sort("created_at", -1).to_list(limit)
+    payload = {
+        "exported_at": datetime.now(timezone.utc),
+        "per_section_limit": limit,
+        "students": students,
+        "partners": partners,
+        "partner_applications": partner_applications,
+        "print_orders": print_orders,
+        "print_partner_applications": print_partner_applications,
+        "ecosystem_leads": ecosystem_leads,
+        "affiliates": affiliates,
+        "affiliate_payouts": affiliate_payouts,
+    }
+    return jsonable_encoder(payload)
+
+
 async def _print_publish_settings() -> dict:
     saved = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "print_publish": 1}) or {}
     configured = saved.get("print_publish")
@@ -2619,20 +2720,22 @@ async def _print_catalog() -> dict:
 
 @app.get("/api/print/catalog")
 async def get_print_catalog():
-    catalog = await _print_catalog()
-    return {
-        "categories": [
-            {
-                **category,
-                "services": [
-                    service for service in category.get("services", [])
-                    if service.get("active", True)
-                ],
-            }
-            for category in catalog["categories"]
-            if category.get("active", True)
-        ]
-    }
+    async def load_catalog():
+        catalog = await _print_catalog()
+        return {
+            "categories": [
+                {
+                    **category,
+                    "services": [
+                        service for service in category.get("services", [])
+                        if service.get("active", True)
+                    ],
+                }
+                for category in catalog["categories"]
+                if category.get("active", True)
+            ]
+        }
+    return await _cached_public_payload("print:catalog", load_catalog)
 
 
 @app.get("/api/print/settings")
@@ -3566,6 +3669,14 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
+    if "crm_google_webhook_url" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for CRM integrations")
+        try:
+            updates["crm_google_webhook_url"] = _validated_google_script_webhook(updates["crm_google_webhook_url"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl", "help_settings", "ecosystem_hubs", "footer_ecosystem_badges")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
@@ -3934,6 +4045,7 @@ async def update_public_site_settings(
         {"$set": {**set_values, "key": "main"}},
         upsert=True,
     )
+    _invalidate_public_cache("site-settings:", "offers:")
     doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "key": 0}) or {}
     from auth_providers import get_auth_config
     auth_config = await get_auth_config(db)
@@ -4429,15 +4541,20 @@ async def _seed_reels():
 
 @app.get("/api/reels")
 async def get_reels(request: Request, category: str | None = None, exam: str | None = None, creator: str | None = None):
-    query: dict = {"status": "approved", "is_active": {"$ne": False}}
-    scope = await content_scope(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
-    if scope: query = {"$and": [query, scope]}
-    if category and category != "All": query["category"] = category
-    reels = await db.exam_reels.find(query, {"_id": 0}).sort([("is_featured", -1), ("featured", -1), ("created_at", -1)]).to_list(500)
-    if creator:
-        creator_key = creator.lower().strip()
-        reels = [item for item in reels if str(item.get("teacher_slug", "")).lower() == creator_key or _creator_slug(str(item.get("teacher_name", "Creator")), str(item.get("teacher_channel_url", ""))) == creator_key]
-    return JSONResponse(jsonable_encoder(reels), headers={"Cache-Control": "no-store, max-age=0"})
+    tenant_host = request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host") or ""
+    cache_key = f"reels:{tenant_host.lower()}:{category or ''}:{exam or ''}:{creator or ''}"
+    async def load_reels():
+        query: dict = {"status": "approved", "is_active": {"$ne": False}}
+        scope = await content_scope(tenant_host)
+        if scope: query = {"$and": [query, scope]}
+        if category and category != "All": query["category"] = category
+        reels = await db.exam_reels.find(query, {"_id": 0}).sort([("is_featured", -1), ("featured", -1), ("created_at", -1)]).to_list(500)
+        if creator:
+            creator_key = creator.lower().strip()
+            reels = [item for item in reels if str(item.get("teacher_slug", "")).lower() == creator_key or _creator_slug(str(item.get("teacher_name", "Creator")), str(item.get("teacher_channel_url", ""))) == creator_key]
+        return jsonable_encoder(reels)
+    payload = await _cached_public_payload(cache_key, load_reels)
+    return JSONResponse(payload, headers={"Cache-Control": "no-store, max-age=0"})
 
 
 async def _get_reel_in_request_scope(reel_id: str, request: Request) -> dict | None:
@@ -4677,302 +4794,9 @@ async def admin_activity_stream(admin: dict = Depends(_require_admin)):
     return JSONResponse({"events": jsonable_encoder(events[:80])}, headers={"Cache-Control": "no-store, max-age=0"})
 
 
-VISITOR_SOURCE_CHANNELS = {
-    "instagram": "Instagram",
-    "youtube": "YouTube",
-    "indiamart": "IndiaMART",
-    "flipkart": "Flipkart",
-    "amazon": "Amazon",
-    "meesho": "Meesho",
-    "booksdom": "Booksdom",
-    "kapamart": "KapaMart",
-    "whatsapp": "WhatsApp",
-}
-
-
-def _journey_source(utm_source: str, referrer_url: str) -> tuple[str, str]:
-    source_key = re.sub(r"[^a-z0-9]", "", utm_source.lower())
-    if source_key in VISITOR_SOURCE_CHANNELS:
-        return VISITOR_SOURCE_CHANNELS[source_key], ""
-    try:
-        parsed = urlparse(referrer_url)
-        host = (parsed.hostname or "").lower().removeprefix("www.")
-    except (TypeError, ValueError):
-        host = ""
-    source_domains = (
-        (("instagram.com",), "Instagram"),
-        (("youtube.com", "youtu.be"), "YouTube"),
-        (("indiamart.com",), "IndiaMART"),
-        (("flipkart.com",), "Flipkart"),
-        (("amazon.in", "amazon.com"), "Amazon"),
-        (("meesho.com",), "Meesho"),
-        (("booksdom.com",), "Booksdom"),
-        (("kapamart.in",), "KapaMart"),
-        (("wa.me", "whatsapp.com"), "WhatsApp"),
-    )
-    for domains, label in source_domains:
-        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
-            return label, host
-    return ("Direct" if not host else "Organic Search"), host[:253]
-
-
-def _journey_intent(paths: list[str], actions: list[str]) -> tuple[str, int, str]:
-    content = " ".join(paths).lower()
-    clicked = len([action for action in actions if action])
-    rules = (
-        (("print", "publish"), "Print & Publish enquiry", "print_clients"),
-        (("franchise", "dark-store", "dark_store", "driver"), "Franchise or delivery partner interest", "franchise_delivery"),
-        (("seller", "vendor", "booksdom", "kapamart", "marketplace"), "Seller or marketplace interest", "vendors"),
-        (("partner", "teacher", "course", "batch", "creatorhub"), "Teacher or creator partnership interest", "teachers_creators"),
-        (("affiliate", "reel", "creator"), "Social creator or affiliate interest", "social_creators"),
-        (("test", "exam", "student", "dashboard", "current-affairs"), "Student and exam preparation interest", "students"),
-    )
-    for tokens, reason, department in rules:
-        if any(token in content for token in tokens):
-            score = min(100, 25 + min(len(set(paths)), 8) * 5 + min(clicked, 5) * 5)
-            return reason, score, department
-    score = min(55, 10 + min(len(set(paths)), 5) * 5 + min(clicked, 3) * 5)
-    return "General site exploration", score, "students"
-
-
-def _journey_profile_city_state(user: dict | None) -> str:
-    if not user:
-        return "Unknown"
-    address = user.get("address") if isinstance(user.get("address"), dict) else {}
-    city = str(address.get("city") or user.get("city") or "").strip()
-    state = str(address.get("state") or user.get("state") or "").strip()
-    if not city and not state:
-        return "Unknown"
-    return ", ".join(part for part in (city, state) if part)[:120]
-
-
 @app.post("/api/analytics/journey-beacon")
-async def visitor_journey_beacon(
-    body: JourneyBeaconIn,
-    user: dict | None = Depends(_current_user_optional),
-):
-    now = datetime.now(timezone.utc)
-    timeline = []
-    for entry in body.page_timeline:
-        parsed_path = urlparse(entry.path)
-        path = parsed_path.path.strip()
-        if not path.startswith("/") or path.startswith("//") or len(path) > 300:
-            raise HTTPException(422, "Journey paths must be local site paths")
-        timeline.append({
-            "path": path,
-            "title": re.sub(r"[\x00-\x1f\x7f]", "", entry.title).strip()[:160],
-            "entered_at": entry.entered_at,
-            "dwell_seconds": entry.dwell_seconds,
-            "action_clicked": re.sub(r"[\x00-\x1f\x7f]", "", entry.action_clicked).strip()[:100],
-        })
-    source, referrer_domain = _journey_source(body.utm_source, body.referrer_url)
-    campaign = re.sub(r"[^A-Za-z0-9._-]", "", body.utm_campaign)[:120]
-    pages = [entry["path"] for entry in timeline]
-    actions = [entry["action_clicked"] for entry in timeline]
-    intent_reason, lead_score, department = _journey_intent(pages, actions)
-    user_id = str(user.get("id", "")) if user else ""
-    city_state = _journey_profile_city_state(user)
-    last_path = timeline[-1]["path"]
-    update = {
-        "user_id": user_id,
-        "source_channel": source,
-        "utm_campaign": campaign,
-        "referrer_domain": referrer_domain,
-        "city_state": city_state,
-        "device_type": body.device_type,
-        "inferred_intent_reason": intent_reason,
-        "lead_score_0_100": lead_score,
-        "department": department,
-        "exit_page": last_path,
-        "last_seen_at": now,
-        "updated_at": now,
-        "expires_at": now + timedelta(days=90),
-    }
-    await db.visitor_journeys.update_one(
-        {"session_id": body.session_id},
-        {
-            "$set": update,
-            "$push": {"page_timeline": {"$each": timeline, "$slice": -200}},
-            "$setOnInsert": {
-                "session_id": body.session_id,
-                "first_seen_at": now,
-                "pipeline_stage": "New",
-                "conversion_status": "Not recorded",
-                "priority": "Hot" if lead_score >= 75 else "Warm" if lead_score >= 45 else "Normal",
-                "team_assignment": "",
-                "next_follow_up_at": None,
-                "call_notes": [],
-            },
-        },
-        upsert=True,
-    )
-    return {"ok": True, "session_id": body.session_id}
-
-
-@app.get("/api/admin/crm/leads")
-async def admin_crm_leads(days: int = 30, _admin: dict = Depends(_require_super_admin)):
-    if days not in {-1, 0, 1, 7, 30}:
-        raise HTTPException(422, "days must be -1, 0, 1, 7 or 30")
-    now = datetime.now(timezone.utc)
-    if days == -1:
-        query = {"last_seen_at": {"$gte": now - timedelta(days=2), "$lt": now - timedelta(days=1)}}
-    else:
-        query = {} if days == 0 else {"last_seen_at": {"$gte": now - timedelta(days=days)}}
-    journeys = await db.visitor_journeys.find(query, {"_id": 0}).sort("last_seen_at", -1).to_list(3000)
-    user_ids = list({str(row.get("user_id")) for row in journeys if row.get("user_id")})
-    users = {}
-    if user_ids:
-        users = {
-            str(row.get("id")): row
-            async for row in db.users.find(
-                {"id": {"$in": user_ids}},
-                {"_id": 0, "id": 1, "name": 1, "email": 1, "mobile": 1, "phone": 1},
-            )
-        }
-    for journey in journeys:
-        user = users.get(str(journey.get("user_id", "")), {})
-        journey["name"] = user.get("name", "Guest visitor")
-        journey["email"] = user.get("email", "")
-        journey["phone"] = user.get("mobile") or user.get("phone") or ""
-        journey["conversion_status"] = journey.get("conversion_status", "Not recorded")
-        journey["page_timeline"] = journey.get("page_timeline", [])[-200:]
-    total = len(journeys)
-    active_sessions = 0
-    for row in journeys:
-        last_seen = row.get("last_seen_at")
-        if isinstance(last_seen, datetime):
-            last_seen = last_seen.replace(tzinfo=timezone.utc) if last_seen.tzinfo is None else last_seen.astimezone(timezone.utc)
-            active_sessions += int(now - last_seen <= timedelta(minutes=5))
-    sources: dict[str, int] = {}
-    departments: dict[str, int] = {}
-    cities: dict[str, int] = {}
-    exits: dict[str, int] = {}
-    pipeline_stages: dict[str, int] = {}
-    engagement: dict[str, dict[str, int]] = {}
-    activities = []
-    for row in journeys:
-        source = str(row.get("source_channel", "Direct"))
-        sources[source] = sources.get(source, 0) + 1
-        department = str(row.get("department", "students"))
-        departments[department] = departments.get(department, 0) + 1
-        stage = str(row.get("pipeline_stage", "New"))
-        pipeline_stages[stage] = pipeline_stages.get(stage, 0) + 1
-        city_state = str(row.get("city_state", "Unknown"))
-        cities[city_state] = cities.get(city_state, 0) + 1
-        exit_page = str(row.get("exit_page", "Unknown"))
-        exits[exit_page] = exits.get(exit_page, 0) + 1
-        for page in row.get("page_timeline", []):
-            if not isinstance(page, dict):
-                continue
-            path = str(page.get("path", "Unknown"))
-            entry = engagement.setdefault(path, {"visits": 0, "dwell_seconds": 0})
-            entry["visits"] += 1
-            entry["dwell_seconds"] += int(page.get("dwell_seconds", 0) or 0)
-        activities.append({
-            "id": row.get("session_id", ""),
-            "name": row.get("name", "Guest visitor"),
-            "source_channel": source,
-            "inferred_intent_reason": row.get("inferred_intent_reason", ""),
-            "lead_score_0_100": int(row.get("lead_score_0_100", 0) or 0),
-            "exit_page": exit_page,
-            "current_page": str((row.get("page_timeline") or [{}])[-1].get("path", exit_page)),
-            "dwell_seconds": int((row.get("page_timeline") or [{}])[-1].get("dwell_seconds", 0) or 0),
-            "last_seen_at": row.get("last_seen_at"),
-        })
-    top_engagement = [
-        {"path": path, **metrics, "avg_dwell_seconds": round(metrics["dwell_seconds"] / max(1, metrics["visits"]))}
-        for path, metrics in sorted(engagement.items(), key=lambda item: item[1]["dwell_seconds"], reverse=True)[:12]
-    ]
-    dropoffs = [{"path": path, "count": count} for path, count in sorted(exits.items(), key=lambda item: item[1], reverse=True)[:12]]
-    return jsonable_encoder({
-        "journeys": journeys,
-        "summary": {
-            "total_sessions": total,
-            "active_sessions": active_sessions,
-            "high_intent": sum(1 for row in journeys if int(row.get("lead_score_0_100", 0) or 0) >= 70),
-            "converted": pipeline_stages.get("Converted", 0),
-            "known_regions": sum(count for region, count in cities.items() if region != "Unknown"),
-            "sources": [{"source": key, "count": value} for key, value in sorted(sources.items(), key=lambda item: item[1], reverse=True)],
-            "departments": [{"department": key, "count": value} for key, value in sorted(departments.items(), key=lambda item: item[1], reverse=True)],
-            "pipeline_stages": [{"stage": key, "count": value} for key, value in sorted(pipeline_stages.items(), key=lambda item: item[1], reverse=True)],
-            "cities": [{"city_state": key, "count": value} for key, value in sorted(cities.items(), key=lambda item: item[1], reverse=True)[:20]],
-            "top_engagement_pages": top_engagement,
-            "dropoff_pages": dropoffs,
-            "recent_activity": sorted(activities, key=lambda row: str(row["last_seen_at"] or ""), reverse=True)[:12],
-        },
-    })
-
-
-@app.put("/api/admin/crm/leads/{lead_id}")
-async def update_crm_journey(
-    lead_id: str,
-    body: CrmJourneyUpdateIn,
-    admin: dict = Depends(_require_super_admin),
-):
-    current = await db.visitor_journeys.find_one({"session_id": lead_id}, {"_id": 0, "session_id": 1})
-    if not current:
-        raise HTTPException(404, "Visitor journey not found")
-    updates = body.model_dump(exclude_unset=True, exclude={"call_note"})
-    if "team_assignment" in updates:
-        updates["team_assignment"] = str(updates["team_assignment"] or "").strip()
-    if updates.get("pipeline_stage") == "Converted":
-        updates["conversion_status"] = "Converted"
-    if updates:
-        updates["updated_at"] = datetime.now(timezone.utc)
-    update_doc: dict[str, Any] = {}
-    if updates:
-        update_doc["$set"] = updates
-    if body.call_note and body.call_note.strip():
-        note = {
-            "id": str(uuid.uuid4()),
-            "text": body.call_note.strip(),
-            "author": str(admin.get("name") or admin.get("email") or "Admin")[:120],
-            "created_at": datetime.now(timezone.utc),
-        }
-        update_doc["$push"] = {"call_notes": {"$each": [note], "$slice": -100}}
-        update_doc.setdefault("$set", {})["updated_at"] = datetime.now(timezone.utc)
-    if update_doc:
-        await db.visitor_journeys.update_one({"session_id": lead_id}, update_doc)
-    return {"ok": True, "lead_id": lead_id}
-
-
-@app.get("/api/admin/crm/leads/{lead_id}")
-async def admin_crm_journey_detail(lead_id: str, _admin: dict = Depends(_require_super_admin)):
-    journey = await db.visitor_journeys.find_one({"session_id": lead_id}, {"_id": 0})
-    if not journey:
-        raise HTTPException(404, "Visitor journey not found")
-    user_id = str(journey.get("user_id") or "")
-    user = await db.users.find_one(
-        {"id": user_id},
-        {"_id": 0, "name": 1, "email": 1, "mobile": 1, "phone": 1},
-    ) if user_id else None
-    journey["name"] = (user or {}).get("name", "Guest visitor")
-    journey["email"] = (user or {}).get("email", "")
-    journey["phone"] = (user or {}).get("mobile") or (user or {}).get("phone") or ""
-    journey["page_timeline"] = journey.get("page_timeline", [])[-200:]
-    return jsonable_encoder(journey)
-
-
-@app.get("/api/admin/analytics/campaign-qr")
-async def admin_campaign_qr(url: str, _admin: dict = Depends(_require_super_admin)):
-    if len(url) > 2000:
-        raise HTTPException(422, "Campaign URL is too long")
-    try:
-        parsed = urlparse(url)
-        hostname = (parsed.hostname or "").lower().rstrip(".")
-        valid = parsed.scheme.lower() == "https" and hostname in {"kapaglobal.in", "www.kapaglobal.in"}
-    except (TypeError, ValueError):
-        valid = False
-    if not valid:
-        raise HTTPException(422, "QR codes may only target an HTTPS KapaGlobal link")
-    import qrcode
-    from qrcode.image.svg import SvgPathImage
-
-    image = qrcode.make(url, image_factory=SvgPathImage, box_size=6, border=2)
-    output = io.BytesIO()
-    image.save(output)
-    return Response(content=output.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "private, no-store"})
-
+async def visitor_journey_beacon():
+    return {"ok": True}
 
 def _normalized_quiz_items(items: list[dict], count: int) -> list[dict]:
     clean = []
@@ -6389,22 +6213,26 @@ async def _import_offer_url(url: str, partner_id: str = "", partner: dict | None
 
 @app.get("/api/offers")
 async def list_live_offers(marketplace: str = "", category: str = "", limit: int = 60):
-    query: dict = {"status": "approved"}
-    if marketplace:
-        query["marketplace"] = marketplace
-    if category:
-        query["category"] = category
-    now = datetime.now(timezone.utc)
-    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "offer_guardrails": 1}) or {}
-    guardrails = {**PUBLIC_SITE_SETTINGS_DEFAULTS["offer_guardrails"], **(settings.get("offer_guardrails") or {})}
-    if guardrails.get("auto_expire_past_dates", True):
-        query["$or"] = [{"valid_till": None}, {"valid_till": {"$gt": now}}]
-    offers = await db.marketplace_offers.find(query, {"_id": 0, "partner_id": 0}).sort([("discount_pct", -1), ("created_at", -1)]).to_list(max(1, min(limit, 100)))
-    for offer in offers:
-        offer["coupon_locked"] = bool(offer.get("coupon_coin_cost", 0) and offer.get("coupon_code"))
-        if offer["coupon_locked"]:
-            offer["coupon_code"] = ""
-    return jsonable_encoder({"offers": offers})
+    normalized_limit = max(1, min(limit, 100))
+    cache_key = f"offers:{marketplace}:{category}:{normalized_limit}"
+    async def load_offers():
+        query: dict = {"status": "approved"}
+        if marketplace:
+            query["marketplace"] = marketplace
+        if category:
+            query["category"] = category
+        now = datetime.now(timezone.utc)
+        settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "offer_guardrails": 1}) or {}
+        guardrails = {**PUBLIC_SITE_SETTINGS_DEFAULTS["offer_guardrails"], **(settings.get("offer_guardrails") or {})}
+        if guardrails.get("auto_expire_past_dates", True):
+            query["$or"] = [{"valid_till": None}, {"valid_till": {"$gt": now}}]
+        offers = await db.marketplace_offers.find(query, {"_id": 0, "partner_id": 0}).sort([("discount_pct", -1), ("created_at", -1)]).to_list(normalized_limit)
+        for offer in offers:
+            offer["coupon_locked"] = bool(offer.get("coupon_coin_cost", 0) and offer.get("coupon_code"))
+            if offer["coupon_locked"]:
+                offer["coupon_code"] = ""
+        return jsonable_encoder({"offers": offers})
+    return await _cached_public_payload(cache_key, load_offers)
 
 
 @app.post("/api/offers/impression")

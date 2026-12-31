@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useMe } from "@/hooks/useMe";
 import { usePublicSiteSettings } from "@/hooks/useSite";
 import { apiPost } from "@/lib/api";
+import { forwardCrmRow } from "@/lib/crmSheets";
 import { DEFAULT_ECOSYSTEM_HUBS, ecosystemReferralUrl, type EcosystemBrand, type EcosystemHubConfig, type EcosystemProduct } from "@/lib/ecosystem";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -87,12 +88,15 @@ function ProductCard({ product, brand, websiteUrl, userId }: { product: Ecosyste
   );
 }
 
-function LeadForm({ brand, leadType, label }: { brand: EcosystemBrand; leadType: LeadType; label: string }) {
+function LeadForm({ brand, leadType, label, webhookUrl }: { brand: EcosystemBrand; leadType: LeadType; label: string; webhookUrl?: string }) {
   const [form, setForm] = useState<LeadDraft>({ name: "", phone: "", email: "", city: "", organization: "", details: "" });
   const submit = useMutation({
     mutationFn: () => apiPost<{ ok: boolean }>("/ecosystem/leads", { brand, lead_type: leadType, ...form }),
     onSuccess: () => {
       toast.success("Thanks — your interest has been sent to our growth team.");
+      void forwardCrmRow(webhookUrl, { kind: "ecosystem_lead", brand, lead_type: leadType, ...form })
+        .then((sent) => { if (sent) toast.message("A copy was dispatched to the configured Google Sheet."); })
+        .catch(() => toast.warning("KapaGlobal received your request; Google Sheets forwarding could not be completed."));
       setForm({ name: "", phone: "", email: "", city: "", organization: "", details: "" });
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not submit your application"),
@@ -226,7 +230,7 @@ export default function EcosystemHub({ brand }: { brand: EcosystemBrand }) {
                   [<BadgeCheck className="size-4" />, "Site, investment and approval are reviewed with you"],
                 ]).map(([icon, text], index) => <div key={index} className="flex gap-3 rounded-xl bg-white/[0.045] p-3"><span className="mt-0.5 text-amber-300">{icon}</span><p className="text-xs leading-relaxed text-white/70">{text}</p></div>)}
               </div>
-              <LeadForm brand={brand} leadType={activeLead} label={activeLead === "seller" ? "seller / vendor" : "franchise"} />
+              <LeadForm brand={brand} leadType={activeLead} label={activeLead === "seller" ? "seller / vendor" : "franchise"} webhookUrl={siteSettings?.crm_google_webhook_url} />
             </div>
             <p className="mt-4 text-[10px] text-white/40">No commission, franchise fee, earnings or approval is guaranteed by this estimator. Final terms are shared by the company after review.</p>
           </div>

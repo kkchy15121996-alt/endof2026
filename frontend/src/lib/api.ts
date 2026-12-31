@@ -43,13 +43,107 @@ export type AuthRequestState = "connecting" | "retrying" | null;
 
 type JsonBody = unknown;
 const AUTH_TOKEN_STORAGE_KEY = "kr_auth_token";
+const PUBLIC_CACHE_PREFIX = "kg_public_cache_v1:";
+const PUBLIC_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const PUBLIC_CACHE_MAX_ENTRY_CHARS = 1_500_000;
+const PUBLIC_CACHE_MAX_ENTRIES = 64;
+const PUBLIC_CACHE_PATHS = new Set(["/site-settings", "/exams/catalog", "/offers", "/reels", "/print/catalog"]);
 const WAKE_PROBE_TIMEOUT_MS = 8_000;
 const AUTH_REQUEST_TIMEOUT_MS = 15_000;
 const AUTH_RETRY_COUNT = 3;
 let wakeInFlight: Promise<BackendWakeResult> | null = null;
+const publicRequestsInFlight = new Map<string, Promise<unknown>>();
 
 export type TokenGetter = () => Promise<string | null | undefined>;
 let getAuthToken: TokenGetter | null = null;
+
+type PublicCacheEnvelope = { version: 1; storedAt: number; value: unknown };
+
+function publicCacheDescriptor(path: string, headers: Record<string, string>): { key: string; canonicalPath: string } | null {
+  if (typeof window === "undefined") return null;
+  const url = new URL(path, window.location.origin);
+  if (!PUBLIC_CACHE_PATHS.has(url.pathname)) return null;
+  const params = Array.from(url.searchParams.entries()).sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv));
+  const canonicalPath = `${url.pathname}${params.length ? `?${new URLSearchParams(params).toString()}` : ""}`;
+  const tenant = headers["X-Tenant-Host"] || window.location.host;
+  return {
+    key: `${PUBLIC_CACHE_PREFIX}${encodeURIComponent(API_BASE)}:${encodeURIComponent(tenant)}:${encodeURIComponent(canonicalPath)}`,
+    canonicalPath,
+  };
+}
+
+function readPublicCache(key: string): PublicCacheEnvelope | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const envelope = parsed as Partial<PublicCacheEnvelope>;
+    if (envelope.version !== 1 || typeof envelope.storedAt !== "number" || !("value" in envelope)) return null;
+    if (Date.now() - envelope.storedAt > PUBLIC_CACHE_MAX_AGE_MS) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return envelope as PublicCacheEnvelope;
+  } catch {
+    return null;
+  }
+}
+
+function writePublicCache(key: string, value: unknown): void {
+  try {
+    const serialized = JSON.stringify({ version: 1, storedAt: Date.now(), value } satisfies PublicCacheEnvelope);
+    if (serialized.length > PUBLIC_CACHE_MAX_ENTRY_CHARS) return;
+    const entries: { key: string; storedAt: number }[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const currentKey = window.localStorage.key(index);
+      if (!currentKey?.startsWith(PUBLIC_CACHE_PREFIX)) continue;
+      const raw = window.localStorage.getItem(currentKey);
+      if (!raw) continue;
+      try {
+        const current = JSON.parse(raw) as Partial<PublicCacheEnvelope>;
+        entries.push({ key: currentKey, storedAt: typeof current.storedAt === "number" ? current.storedAt : 0 });
+      } catch {
+        window.localStorage.removeItem(currentKey);
+      }
+    }
+    entries.sort((a, b) => a.storedAt - b.storedAt);
+    while (entries.length >= PUBLIC_CACHE_MAX_ENTRIES) {
+      const oldest = entries.shift();
+      if (oldest && oldest.key !== key) window.localStorage.removeItem(oldest.key);
+    }
+    try {
+      window.localStorage.setItem(key, serialized);
+    } catch {
+      for (const entry of entries) {
+        if (entry.key === key) continue;
+        window.localStorage.removeItem(entry.key);
+        try {
+          window.localStorage.setItem(key, serialized);
+          return;
+        } catch {
+          // Keep evicting old public snapshots until the browser accepts this one.
+        }
+      }
+      console.warn("Could not save the public response to browser storage");
+    }
+  } catch {
+    console.warn("Public response caching is unavailable in this browser");
+  }
+}
+
+function invalidatePublicCache(): void {
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key?.startsWith(PUBLIC_CACHE_PREFIX)) keys.push(key);
+    }
+    keys.forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    // Cache invalidation must not block a successful admin save.
+  }
+}
 export function setAuthTokenGetter(getter: TokenGetter | null): void {
   getAuthToken = getter;
 }
@@ -137,6 +231,7 @@ async function request<T>(
   const headers = await getAuthHeaders();
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const requestPath = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_t=${Date.now()}` : path;
+  const cacheDescriptor = method === "GET" ? publicCacheDescriptor(path, headers) : null;
   const init: RequestInit = {
     method,
     headers,
@@ -144,18 +239,47 @@ async function request<T>(
     cache: method === "GET" ? "no-store" : "default",
     body: body === undefined ? undefined : JSON.stringify(body),
   };
-  const res = timeoutMs
-    ? await fetchWithTimeout(`${API_BASE}${requestPath}`, init, timeoutMs)
-    : await fetch(`${API_BASE}${requestPath}`, init);
-
-  // FastAPI reports request-validation failures as 422 with a {detail: [...]} body.
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => null);
-    throw new ApiError(res.status, errBody);
+  const send = async (targetPath: string): Promise<T> => {
+    const res = timeoutMs
+      ? await fetchWithTimeout(`${API_BASE}${targetPath}`, init, timeoutMs)
+      : await fetch(`${API_BASE}${targetPath}`, init);
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      throw new ApiError(res.status, errBody);
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  };
+  if (cacheDescriptor) {
+    const cached = readPublicCache(cacheDescriptor.key);
+    const refresh = () => {
+      const pending = publicRequestsInFlight.get(cacheDescriptor.key);
+      if (pending) return pending as Promise<T>;
+      let requestPromise: Promise<T>;
+      requestPromise = send(requestPath)
+        .then((fresh) => {
+          writePublicCache(cacheDescriptor.key, fresh);
+          return fresh;
+        })
+        .finally(() => {
+          if (publicRequestsInFlight.get(cacheDescriptor.key) === requestPromise) {
+            publicRequestsInFlight.delete(cacheDescriptor.key);
+          }
+        });
+      publicRequestsInFlight.set(cacheDescriptor.key, requestPromise);
+      return requestPromise;
+    };
+    if (cached) {
+      void refresh().catch((error: unknown) => {
+        console.warn("Background refresh for a cached public response failed", error);
+      });
+      return cached.value as T;
+    }
+    return refresh();
   }
-
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  const response = await send(requestPath);
+  if (method === "PUT" && path === "/admin/site-settings") invalidatePublicCache();
+  return response;
 }
 
 function isRetryableAuthError(error: unknown): boolean {

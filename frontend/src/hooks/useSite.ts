@@ -18,6 +18,7 @@ export interface PublicSiteSettings {
   support_email: string;
   android_apk_url: string;
   play_store_url: string;
+  crm_google_webhook_url?: string;
   motivational_quotes?: string[];
   news_desk_title?: string;
   news_desk_subtitle?: string;
@@ -47,9 +48,8 @@ export function usePublicSiteSettings() {
   return useQuery({
     queryKey: ["site-settings"],
     queryFn: () => apiGet<PublicSiteSettings>("/site-settings"),
-    staleTime: 0,
+    staleTime: 60_000,
     refetchOnWindowFocus: true,
-    refetchInterval: 30_000,
     retry: false,
   });
 }

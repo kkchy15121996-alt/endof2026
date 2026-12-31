@@ -49,7 +49,7 @@ import ExamRulePresetEditor from "@/components/ExamRulePresetEditor";
 import { EXAM_PRESETS, type ExamRules } from "@/lib/examPresets";
 import EcosystemHubAdmin from "@/components/admin/EcosystemHubAdmin";
 import FooterEcosystemBadgeStudio from "@/components/admin/FooterEcosystemBadgeStudio";
-import VisitorJourneyCommandCenter from "@/components/admin/VisitorJourneyCommandCenter";
+import LightweightCrmTools from "@/components/admin/LightweightCrmTools";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1888,7 +1888,7 @@ export default function Admin() {
   const [adminSearch, setAdminSearch] = useState("");
   useEffect(() => {
     const folder = ({
-      overview: "group-00", business: "group-00", radar: "group-00", customers: "group-00", gst: "group-00", "journey-crm": "group-00",
+      overview: "group-00", business: "group-00", customers: "group-00", gst: "group-00", "crm-tools": "group-00",
       tests: "group-01", questions: "group-01", mains: "group-01", materials: "group-01", pdf: "group-01", "nta-engine": "group-01", ca: "group-01", desks: "group-01", desk_posts: "group-01", "eligibility-rules": "group-01", "official-alerts": "group-01",
       reels: "group-02", "reel-quiz-diagnostics": "group-02", "partner-teachers": "group-02", "affiliate-studio": "group-02",
       courses: "group-03", "batch-settlements": "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03", "ecosystem-growth": "group-03",
@@ -1904,7 +1904,7 @@ export default function Admin() {
     return <div className={card + " text-center"} data-testid="admin-forbidden"><p className="font-heading text-xl">Admin access only.</p><p className="mt-1 text-sm text-slate-500">This account is not an admin.</p></div>;
   }
   const folders: { id: string; title: string; items: [string, string, string][] }[] = [
-    { id: "group-00", title: "00 · Overview & Live Analytics", items: [["overview", "Live KPI Workspace", "overview"], ["business", "Business & Revenue Analytics", "analytics"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["journey-crm", "Visitor Journey & Departmental CRM", "customer-360"], ["gst", "GST & Invoice Settings", "gst"]] },
+    { id: "group-00", title: "00 · Overview & Analytics", items: [["overview", "Live KPI Workspace", "overview"], ["business", "Business & Revenue Analytics", "analytics"], ["customers", "Customer 360° Profiles", "customer-360"], ["crm-tools", "CRM & Leads · Sheets / Offline Export", "customer-360"], ["gst", "GST & Invoice Settings", "gst"]] },
     { id: "group-01", title: "01 · Learning, Folders & Official Alerts", items: [["tests", "Categories, Sub-Exams & Folders", "tests"], ["questions", "Master Question Bank", "tests"], ["mains", "Mains Questions", "mains-material"], ["materials", "Study Materials", "mains-material"], ["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"], ["nta-engine", "CBT Templates, Timers & Rules", "tests"], ["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
     { id: "group-02", title: "02 · Reels, Partners & Affiliate Studio", items: [["reels", "Reels, Approvals & Channel Sync", "tests"], ["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"], ["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "Affiliate, Seller Sync & Settlement Studio", "partners"]] },
     { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["batch-settlements", "Teacher Course Sales & Settlements", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"], ["ecosystem-growth", "Booksdom & KapaMart Growth / Franchise Hub", "saas"]] },
@@ -1963,9 +1963,8 @@ export default function Admin() {
           <div id={`admin-content-${activeSection}`} className="min-w-0 max-w-full overflow-x-hidden">
         <TabsContent value="overview" className="mt-6"><Overview /></TabsContent>
         <TabsContent value="business" className="mt-6"><BusinessAnalytics /></TabsContent>
-        <TabsContent value="radar" className="mt-6"><Customer360 liveOnly /></TabsContent>
         <TabsContent value="customers" className="mt-6"><Customer360 /></TabsContent>
-        <TabsContent value="journey-crm" className="mt-6">{me.email.toLowerCase() === "kkchy15121996@gmail.com" ? <VisitorJourneyCommandCenter /> : <div className={card + " text-sm text-slate-500"}>Super Admin access is required for journey and CRM data.</div>}</TabsContent>
+        <TabsContent value="crm-tools" className="mt-6">{me.email.toLowerCase() === "kkchy15121996@gmail.com" ? <LightweightCrmTools /> : <div className={card + " text-sm text-slate-500"}>Super Admin access is required for CRM integrations and offline exports.</div>}</TabsContent>
         <TabsContent value="gst" className="mt-6"><div className="space-y-5"><GstInvoiceStudio /><AdminTaxFilingCenter /><AdminTrustCenter /></div></TabsContent>
         <TabsContent value="help-support" className="mt-6"><HelpSupportStudio /></TabsContent>
         <TabsContent value="roles" className="mt-6"><StaffRolesManager /></TabsContent>

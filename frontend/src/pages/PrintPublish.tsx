@@ -5,6 +5,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
+import { usePublicSiteSettings } from "@/hooks/useSite";
+import { forwardCrmRow } from "@/lib/crmSheets";
 import { openRazorpay } from "@/lib/checkout";
 import type { PrintCatalog, PrintService } from "@/lib/printCatalog";
 
@@ -57,6 +59,7 @@ const inputClass = "mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white
 
 export default function PrintPublish() {
   const { data: me } = useMe();
+  const { data: siteSettings } = usePublicSiteSettings();
   const [searchParams] = useSearchParams();
   const requestedService = searchParams.get("service") ?? "";
   const [form, setForm] = useState<QuoteInput>(() => ({ ...DEFAULT_QUOTE, service_slug: requestedService }));
@@ -85,6 +88,17 @@ export default function PrintPublish() {
     mutationFn: () => apiPost<{ order_id: string; whatsapp_url: string; status: string; payment_mode: string }>("/print/orders", { quote: form, ...customer }),
     onSuccess: (result) => {
       setOrderResponse(result);
+      void forwardCrmRow(siteSettings?.crm_google_webhook_url, {
+        kind: "print_order",
+        order_id: result.order_id,
+        name: customer.customer_name,
+        phone: customer.phone,
+        organization: customer.institute_name,
+        details: `${form.service_slug || "general"} · ${form.quantity} copies · ${form.pages} pages`,
+        status: result.status,
+        payment_mode: result.payment_mode,
+      }).then((sent) => { if (sent) toast.message("A copy was dispatched to the configured Google Sheet."); })
+        .catch(() => toast.warning("KapaGlobal received your print request; Google Sheets forwarding could not be completed."));
       if (result.payment_mode === "razorpay") payOrder.mutate(result.order_id);
       else toast.success(`Bulk invoice request ${result.order_id} submitted`);
     },

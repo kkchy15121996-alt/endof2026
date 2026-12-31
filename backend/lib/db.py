@@ -41,12 +41,6 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("student_referral_code", ASCENDING)], name="student_referral_code_unique", unique=True, sparse=True),
     ],
     "user_activities": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_activity_recent")],
-    "visitor_journeys": [
-        IndexModel([("session_id", ASCENDING)], name="visitor_journey_session", unique=True),
-        IndexModel([("updated_at", DESCENDING)], name="visitor_journey_recent"),
-        IndexModel([("expires_at", ASCENDING)], name="visitor_journey_ttl", expireAfterSeconds=0),
-        IndexModel([("pipeline_stage", ASCENDING), ("next_follow_up_at", ASCENDING)], name="visitor_journey_followups"),
-    ],
     "staff_users": [IndexModel([("user_id", ASCENDING)], name="staff_user", unique=True),
                     IndexModel([("email", ASCENDING)], name="staff_email", unique=True)],
     "admin_roles": [IndexModel([("id", ASCENDING)], name="role_id", unique=True)],

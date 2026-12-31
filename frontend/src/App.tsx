@@ -1,206 +1,53 @@
 import { Navigate, Routes, Route, useLocation, useSearchParams } from "react-router-dom";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import AppShell, { PageLoader } from "@/components/AppShell";
 import RequireAuth, { RequireAdmin, RequirePartner } from "@/components/RequireAuth";
-import Landing from "@/pages/Landing";
-import ResetPassword from "@/pages/ResetPassword";
-import Login from "@/pages/Login";
-import Dashboard from "@/pages/Dashboard";
 import CurrentAffairs from "@/pages/CurrentAffairs";
-import PyqPractice from "@/pages/PyqPractice";
-import TestSeries from "@/pages/TestSeries";
-import TestTake from "@/pages/TestTake";
-import Reels from "@/pages/Reels";
-import CreatorHub from "@/pages/CreatorHub";
-import Partner from "@/pages/Partner";
-import Saas from "@/pages/Saas";
-import MainsEvaluator from "@/pages/MainsEvaluator";
-import AiExaminer from "@/pages/AiExaminer";
-import Mentor from "@/pages/Mentor";
-import Admin from "@/pages/Admin";
-import StudyMaterial from "@/pages/StudyMaterial";
-import Analytics from "@/pages/Analytics";
-import CaArticle from "@/pages/CaArticle";
-import { Desk, DeskPost } from "@/pages/Desk";
-import { Courses } from "@/pages/Courses";
-import MyCourses from "@/pages/MyCourses";
-import Alerts from "@/pages/Alerts";
-import Store from "@/pages/Store";
-import Offers, { OfferRedirect } from "@/pages/Offers";
-import Affiliate from "@/pages/Affiliate";
-import AffiliateStorefront from "@/pages/AffiliateStorefront";
-import Checkout from "@/pages/Checkout";
-import Wallet from "@/pages/Wallet";
-import BrandStorefront from "@/pages/BrandStorefront";
-import PartnerApply from "@/pages/PartnerApply";
-import PrintPublish from "@/pages/PrintPublish";
-import PrintPartner from "@/pages/PrintPartner";
-import PrintOrderTrack from "@/pages/PrintOrderTrack";
-import HelpCenter from "@/pages/HelpCenter";
-import { DemoHub } from "@/pages/Demo";
-import { MyOrders, OrderTracking } from "@/pages/Orders";
-import EcosystemHub from "@/pages/EcosystemHub";
-import { API_BASE, apiPost, getAuthHeaders, wakeBackend } from "@/lib/api";
-import { useMe } from "@/hooks/useMe";
-import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { useMe } from "@/hooks/useMe";
+
+const ResetPassword = lazy(() => import("@/pages/ResetPassword"));
+const Login = lazy(() => import("@/pages/Login"));
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const PyqPractice = lazy(() => import("@/pages/PyqPractice"));
+const TestSeries = lazy(() => import("@/pages/TestSeries"));
+const TestTake = lazy(() => import("@/pages/TestTake"));
+const Reels = lazy(() => import("@/pages/Reels"));
+const CreatorHub = lazy(() => import("@/pages/CreatorHub"));
+const Partner = lazy(() => import("@/pages/Partner"));
+const Saas = lazy(() => import("@/pages/Saas"));
+const MainsEvaluator = lazy(() => import("@/pages/MainsEvaluator"));
+const AiExaminer = lazy(() => import("@/pages/AiExaminer"));
+const Mentor = lazy(() => import("@/pages/Mentor"));
+const Admin = lazy(() => import("@/pages/Admin"));
+const StudyMaterial = lazy(() => import("@/pages/StudyMaterial"));
+const Analytics = lazy(() => import("@/pages/Analytics"));
+const CaArticle = lazy(() => import("@/pages/CaArticle"));
+const Desk = lazy(() => import("@/pages/Desk").then((module) => ({ default: module.Desk })));
+const DeskPost = lazy(() => import("@/pages/Desk").then((module) => ({ default: module.DeskPost })));
+const Courses = lazy(() => import("@/pages/Courses").then((module) => ({ default: module.Courses })));
+const MyCourses = lazy(() => import("@/pages/MyCourses"));
+const Alerts = lazy(() => import("@/pages/Alerts"));
+const Store = lazy(() => import("@/pages/Store"));
+const Offers = lazy(() => import("@/pages/Offers"));
+const OfferRedirect = lazy(() => import("@/pages/Offers").then((module) => ({ default: module.OfferRedirect })));
+const Affiliate = lazy(() => import("@/pages/Affiliate"));
+const AffiliateStorefront = lazy(() => import("@/pages/AffiliateStorefront"));
+const Checkout = lazy(() => import("@/pages/Checkout"));
+const Wallet = lazy(() => import("@/pages/Wallet"));
+const BrandStorefront = lazy(() => import("@/pages/BrandStorefront"));
+const PartnerApply = lazy(() => import("@/pages/PartnerApply"));
+const PrintPublish = lazy(() => import("@/pages/PrintPublish"));
+const PrintPartner = lazy(() => import("@/pages/PrintPartner"));
+const PrintOrderTrack = lazy(() => import("@/pages/PrintOrderTrack"));
+const HelpCenter = lazy(() => import("@/pages/HelpCenter"));
+const DemoHub = lazy(() => import("@/pages/Demo").then((module) => ({ default: module.DemoHub })));
+const MyOrders = lazy(() => import("@/pages/Orders").then((module) => ({ default: module.MyOrders })));
+const OrderTracking = lazy(() => import("@/pages/Orders").then((module) => ({ default: module.OrderTracking })));
+const EcosystemHub = lazy(() => import("@/pages/EcosystemHub"));
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
-function PageActivityTracker() {
-  const location = useLocation();
-  const { data: me } = useMe();
-  useEffect(() => {
-    if (!me) return;
-    const started = Date.now();
-    const page = location.pathname.slice(0, 300);
-    let sent = false;
-    const finish = () => {
-      if (sent) return;
-      sent = true;
-      const duration_seconds = Math.min(7200, Math.floor((Date.now() - started) / 1000));
-      void apiPost("/track/event", { event_type: "page_visit", page, duration_seconds }).catch((error: unknown) => {
-        console.warn("Could not save customer activity", error);
-      });
-    };
-    void apiPost("/track/event", { event_type: "page_view", page }).catch((error: unknown) => {
-      console.warn("Could not save customer activity", error);
-    });
-    window.addEventListener("pagehide", finish);
-    return () => {
-      window.removeEventListener("pagehide", finish);
-      finish();
-    };
-  }, [location.key, location.pathname, me]);
-  return null;
-}
-
-type JourneyPage = {
-  path: string;
-  title: string;
-  entered_at: string;
-  dwell_seconds: number;
-  action_clicked: string;
-};
-
-let fallbackJourneySessionId = "";
-function journeySessionId(): string {
-  try {
-    const stored = sessionStorage.getItem("kg_journey_session");
-    if (stored) return stored;
-    const created = crypto.randomUUID().replace(/-/g, "");
-    sessionStorage.setItem("kg_journey_session", created);
-    return created;
-  } catch {
-    fallbackJourneySessionId ||= crypto.randomUUID().replace(/-/g, "");
-    return fallbackJourneySessionId;
-  }
-}
-
-function VisitorJourneyTracker() {
-  const location = useLocation();
-  useEffect(() => {
-    if (navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true) return;
-    if (/^\/(admin|login|super-admin-login|reset-password|checkout|orders|wallet)(\/|$)/i.test(location.pathname)) return;
-
-    const params = new URLSearchParams(location.search);
-    const safeCampaign = (value: string | null) => (value || "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 120);
-    let utmSource = "";
-    let utmCampaign = "";
-    try {
-      utmSource = sessionStorage.getItem("kg_utm_source") || "";
-      utmCampaign = sessionStorage.getItem("kg_utm_campaign") || "";
-      if (params.has("utm_source")) {
-        utmSource = safeCampaign(params.get("utm_source"));
-        sessionStorage.setItem("kg_utm_source", utmSource);
-      }
-      if (params.has("utm_campaign")) {
-        utmCampaign = safeCampaign(params.get("utm_campaign"));
-        sessionStorage.setItem("kg_utm_campaign", utmCampaign);
-      }
-    } catch (error) {
-      console.warn("Could not retain campaign attribution for this tab", error);
-    }
-
-    const path = location.pathname.slice(0, 300) || "/";
-    const now = Date.now();
-    const current: { path: string; title: string; enteredAt: number; action: string } = {
-      path,
-      title: document.title.slice(0, 160),
-      enteredAt: now,
-      action: "",
-    };
-    const queue: JourneyPage[] = [];
-    let lastAddedEntryAt = -1;
-    const addCurrent = () => {
-      if (lastAddedEntryAt === current.enteredAt) return;
-      const dwell = Math.min(7200, Math.max(0, Math.floor((Date.now() - current.enteredAt) / 1000)));
-      queue.push({
-        path: current.path,
-        title: current.title,
-        entered_at: new Date(current.enteredAt).toISOString(),
-        dwell_seconds: dwell,
-        action_clicked: current.action,
-      });
-      lastAddedEntryAt = current.enteredAt;
-      if (queue.length > 200) queue.splice(0, queue.length - 200);
-    };
-    const flush = async () => {
-      if (!queue.length) return;
-      const page_timeline = queue.splice(0, 10);
-      try {
-        const headers = await getAuthHeaders();
-        const response = await fetch(`${API_BASE}/analytics/journey-beacon`, {
-          method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: journeySessionId(),
-            utm_source: utmSource,
-            utm_campaign: utmCampaign,
-            referrer_url: document.referrer,
-            device_type: window.matchMedia("(max-width: 767px)").matches ? "Mobile" : window.matchMedia("(pointer: coarse)").matches ? "Tablet" : "Desktop",
-            page_timeline,
-          }),
-          keepalive: true,
-        });
-        if (!response.ok) throw new Error(`Journey beacon returned ${response.status}`);
-      } catch (error) {
-        queue.unshift(...page_timeline);
-        console.warn("Could not save visitor journey", error);
-      }
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        addCurrent();
-        void flush();
-      } else {
-        current.enteredAt = Date.now();
-        lastAddedEntryAt = -1;
-      }
-    };
-    const onPageHide = () => {
-      addCurrent();
-      void flush();
-    };
-    const onClick = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target.closest("a,button") : null;
-      if (!target) return;
-      const anchor = target instanceof HTMLAnchorElement ? target : null;
-      current.action = anchor ? `link:${new URL(anchor.href, window.location.href).pathname}` : "button";
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      addCurrent();
-      void flush();
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", onPageHide);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [location.key, location.pathname, location.search]);
-  return null;
-}
-
 function ScrollToTop() {
   const { pathname, search } = useLocation();
   useEffect(() => {
@@ -238,31 +85,11 @@ function HomeRoute() {
 }
 
 export default function App() {
-  useEffect(() => {
-    void wakeBackend();
-    const pingBackend = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const response = await fetch(`${API_BASE}/health`, {
-          credentials: "omit",
-          cache: "no-store",
-          mode: "cors",
-        });
-        if (!response.ok) throw new Error(`Health check returned ${response.status}`);
-      } catch (error) {
-        console.warn("Active-site backend keep-alive failed", error);
-      }
-    };
-    const interval = window.setInterval(() => void pingBackend(), 4 * 60 * 1000);
-    return () => window.clearInterval(interval);
-  }, []);
-
   return (
     <>
     <ScrollToTop />
-    <PageActivityTracker />
-    <VisitorJourneyTracker />
     <TenantStatusGate />
+    <Suspense fallback={<PageLoader label="Loading page" />}>
     <Routes>
       <Route path="/" element={<HomeRoute />} />
       <Route path="/login" element={<Login />} />
@@ -313,6 +140,7 @@ export default function App() {
       <Route path="/admin" element={<AppShell><RequireAdmin><Admin /></RequireAdmin></AppShell>} />
       <Route path="*" element={<AppShell><div /></AppShell>} />
     </Routes>
+    </Suspense>
     </>
   );
 }
