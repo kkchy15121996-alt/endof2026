@@ -73,7 +73,7 @@ function ProductCard({ product, brand, websiteUrl, userId }: { product: Ecosyste
         <div className="relative aspect-[4/3] overflow-hidden bg-gradient-to-br from-white/10 to-white/[0.02]">
           {product.image_url ? <img src={product.image_url} alt={product.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-105" /> : <div className="grid size-full place-items-center text-white/25"><PackageCheck className="size-12" /></div>}
           <span className="absolute left-3 top-3 rounded-full bg-slate-950/75 px-3 py-1 text-[10px] font-black uppercase tracking-wide text-white backdrop-blur">{product.category || "Featured"}</span>
-          <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-amber-300 px-2.5 py-1 text-[10px] font-black text-slate-950"><Coins className="size-3" /> +{product.coin_reward} KapaCoins</span>
+          <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-amber-300 px-2.5 py-1 text-[10px] font-black text-slate-950"><Coins className="size-3" /> {product.coin_reward > 0 ? `+${product.coin_reward} KapaCoins` : "KapaCoins offers"}</span>
         </div>
         <div className="p-4">
           <h3 className="line-clamp-2 min-h-11 font-heading text-base font-black text-white">{product.title}</h3>
@@ -191,7 +191,7 @@ export default function EcosystemHub({ brand }: { brand: EcosystemBrand }) {
       </section>
 
       <section className="mx-auto max-w-7xl px-4 py-10 sm:px-7">
-        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-black uppercase tracking-[.18em] text-amber-300">Featured catalog</p><h2 className="mt-2 font-heading text-3xl font-black sm:text-4xl">{brand === "booksdom" ? "Best sellers & new arrivals" : "Categories, deals & daily essentials"}</h2><p className="mt-2 text-sm text-white/60">Product details and checkout are managed on the official {meta.name} store.</p></div><a href={outboundUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-black hover:bg-white/10">Browse all <ArrowUpRight className="size-4" /></a></div>
+        <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-black uppercase tracking-[.18em] text-amber-300">Featured catalog</p><h2 className="mt-2 font-heading text-3xl font-black sm:text-4xl">{brand === "booksdom" ? "Best sellers & new arrivals" : "Categories, deals & daily essentials"}</h2><p className="mt-2 max-w-2xl text-sm text-white/60">Featured cards are curated in Admin. Check the official store for current inventory, prices and active KapaCoin offers.</p></div><a href={outboundUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-black hover:bg-white/10">Browse all <ArrowUpRight className="size-4" /></a></div>
         <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{config.products.map((product, index) => <ProductCard key={`${product.title}-${index}`} product={product} brand={brand} websiteUrl={config.website_url} userId={me?.id} />)}</div>
       </section>
 

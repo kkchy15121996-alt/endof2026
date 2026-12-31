@@ -50,9 +50,9 @@ export const DEFAULT_ECOSYSTEM_HUBS: EcosystemHubs = {
       { title: "Seller payouts", youtube_id: "", caption: "A walkthrough for publishers and sellers." },
     ],
     products: [
-      { title: "Competitive Exam Starter Set", category: "Exam Books", price: 499, image_url: "", url: "https://booksdom.com/", coin_reward: 25 },
-      { title: "Classroom & Coaching Bulk Pack", category: "Wholesale", price: 1499, image_url: "", url: "https://booksdom.com/", coin_reward: 50 },
-      { title: "New Arrivals Collection", category: "New Arrivals", price: 299, image_url: "", url: "https://booksdom.com/", coin_reward: 15 },
+      { title: "Books & Study Supplies", category: "Books", price: 0, image_url: "", url: "https://booksdom.com/products", coin_reward: 0 },
+      { title: "Wholesale Cartons", category: "Wholesale", price: 0, image_url: "", url: "https://booksdom.com/products", coin_reward: 0 },
+      { title: "New Arrivals", category: "New Arrivals", price: 0, image_url: "", url: "https://booksdom.com/products", coin_reward: 0 },
     ],
   },
   kapamart: {
@@ -65,9 +65,9 @@ export const DEFAULT_ECOSYSTEM_HUBS: EcosystemHubs = {
       { title: "Dark-store operations", youtube_id: "", caption: "Explore picking and dispatch workflows." },
     ],
     products: [
-      { title: "Grocery & Fresh Essentials", category: "Grocery", price: 399, image_url: "", url: "https://kapamart.in/", coin_reward: 20 },
-      { title: "Student Hostel Pack", category: "Student Packs", price: 699, image_url: "", url: "https://kapamart.in/", coin_reward: 35 },
-      { title: "Daily Essentials Deal", category: "Best Sellers", price: 249, image_url: "", url: "https://kapamart.in/", coin_reward: 15 },
+      { title: "Grocery & Daily Essentials", category: "Grocery", price: 0, image_url: "", url: "https://kapamart.in/products", coin_reward: 0 },
+      { title: "Student Hostel Packs", category: "Student Packs", price: 0, image_url: "", url: "https://kapamart.in/products", coin_reward: 0 },
+      { title: "Local Best Sellers", category: "Best Sellers", price: 0, image_url: "", url: "https://kapamart.in/products", coin_reward: 0 },
     ],
   },
 };
