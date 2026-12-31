@@ -23,6 +23,7 @@ import csv
 import io
 import urllib.request
 import hashlib
+import hmac
 import ipaddress
 import socket
 import re
@@ -32,6 +33,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin
 import httpx
 import re
+from print_catalog import clone_print_catalog
 
 
 logging.basicConfig(
@@ -530,6 +532,7 @@ PRINT_PUBLISH_DEFAULTS = {
 
 
 class PrintQuoteIn(BaseModel):
+    service_slug: str = Field(default="", max_length=120, pattern=r"^[a-z0-9-]*$")
     size: str = Field(default="A5", pattern=r"^(A5|B5|A4)$")
     pages: int = Field(default=100, ge=1, le=2000)
     quantity: int = Field(default=1, ge=1, le=5000)
@@ -2252,6 +2255,38 @@ async def _print_publish_settings() -> dict:
     return settings
 
 
+async def _print_catalog() -> dict:
+    saved = await db.print_catalog.find_one({"key": "main"}, {"_id": 0, "categories": 1})
+    if not saved:
+        catalog = clone_print_catalog()
+        await db.print_catalog.update_one(
+            {"key": "main"},
+            {"$setOnInsert": {**catalog, "key": "main", "updated_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
+        saved = await db.print_catalog.find_one({"key": "main"}, {"_id": 0, "categories": 1})
+    categories = saved.get("categories", []) if saved else []
+    return {"categories": categories if isinstance(categories, list) else []}
+
+
+@app.get("/api/print/catalog")
+async def get_print_catalog():
+    catalog = await _print_catalog()
+    return {
+        "categories": [
+            {
+                **category,
+                "services": [
+                    service for service in category.get("services", [])
+                    if service.get("active", True)
+                ],
+            }
+            for category in catalog["categories"]
+            if category.get("active", True)
+        ]
+    }
+
+
 @app.get("/api/print/settings")
 async def get_print_publish_settings():
     return await _print_publish_settings()
@@ -2262,11 +2297,37 @@ def _calculate_print_quote(body: PrintQuoteIn, settings: dict) -> dict:
         raise HTTPException(422, "paper_gsm must be 70, 80, 90, 100 or 300")
     if body.pincode and not re.fullmatch(r"\d{6}", body.pincode):
         raise HTTPException(422, "pincode must be a 6-digit Indian PIN code")
-    size_rates = settings["rates"].get(body.size) or {}
+    service = None
+    if body.service_slug:
+        service = next(
+            (
+                service
+                for category in settings.get("catalog", {}).get("categories", [])
+                for service in category.get("services", [])
+                if service.get("slug") == body.service_slug and service.get("active", True)
+            ),
+            None,
+        )
+        if not service:
+            raise HTTPException(422, "Choose an active print service")
     rate_key = "colour_per_page" if body.print_mode == "colour" else "bw_per_page"
-    page_rate = float(size_rates.get(rate_key, 0))
-    gsm_multiplier = float(settings["gsm_multipliers"].get(str(body.paper_gsm), 1))
-    printing = page_rate * body.pages * gsm_multiplier * body.quantity
+    if service and service.get("rate_unit") == "item":
+        page_rate = float(service.get("base_rate", 0))
+        gsm_multiplier = 1.0
+        printing = page_rate * body.quantity
+    else:
+        if service:
+            configured_rate = service.get(rate_key)
+            page_rate = float(
+                configured_rate
+                if configured_rate is not None
+                else service.get("base_rate", 0)
+            )
+        else:
+            size_rates = settings["rates"].get(body.size) or {}
+            page_rate = float(size_rates.get(rate_key, 0))
+        gsm_multiplier = float(settings["gsm_multipliers"].get(str(body.paper_gsm), 1))
+        printing = page_rate * body.pages * gsm_multiplier * body.quantity
     finishing_per_copy = (
         float(settings["binding_cost"].get(body.binding, 0))
         + float(settings["lamination_cost"].get(body.lamination, 0))
@@ -2300,6 +2361,9 @@ def _calculate_print_quote(body: PrintQuoteIn, settings: dict) -> dict:
     total = round(taxable + gst, 2)
     return {
         "size": body.size,
+        "service_slug": body.service_slug,
+        "service_name": str(service.get("name", "")) if service else "",
+        "rate_unit": str(service.get("rate_unit", "page")) if service else "page",
         "pages": body.pages,
         "quantity": body.quantity,
         "print_mode": body.print_mode,
@@ -2329,7 +2393,9 @@ async def calculate_print_quote(body: PrintQuoteIn, user: dict | None = Depends(
         wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}, {"_id": 0, "balance": 1}) or {}
         if body.coins_to_redeem > int(wallet.get("balance", 0)):
             raise HTTPException(400, "Not enough KapaCoins")
-    return _calculate_print_quote(body, await _print_publish_settings())
+    settings = await _print_publish_settings()
+    settings["catalog"] = await _print_catalog()
+    return _calculate_print_quote(body, settings)
 
 
 def _is_allowed_print_file_url(value: str) -> bool:
@@ -2361,7 +2427,9 @@ async def create_print_order(body: PrintOrderIn, request: Request, user: dict | 
         wallet = await db.coin_wallets.find_one({"user_id": str(user["id"])}, {"_id": 0, "balance": 1}) or {}
         if body.quote.coins_to_redeem > int(wallet.get("balance", 0)):
             raise HTTPException(400, "Not enough KapaCoins")
-    quote = _calculate_print_quote(body.quote, await _print_publish_settings())
+    settings = await _print_publish_settings()
+    settings["catalog"] = await _print_catalog()
+    quote = _calculate_print_quote(body.quote, settings)
     order_id = f"KGPRINT-{datetime.now(timezone.utc):%y%m%d}-{uuid.uuid4().hex[:8].upper()}"
     order = {
         "id": str(uuid.uuid4()),
@@ -2391,6 +2459,28 @@ async def create_print_order(body: PrintOrderIn, request: Request, user: dict | 
         "payment_mode": body.payment_mode,
         "quote": quote,
         "whatsapp_url": f"https://wa.me/{whatsapp_number}?text={message}" if whatsapp_number else "",
+    }
+
+
+@app.get("/api/print/orders/track")
+async def track_print_order(order_id: str, phone: str):
+    normalized_order_id = order_id.strip().upper()
+    normalized_phone = re.sub(r"\D", "", phone)
+    if not re.fullmatch(r"KGPRINT-\d{6}-[A-F0-9]{8}", normalized_order_id) or not 8 <= len(normalized_phone) <= 15:
+        raise HTTPException(404, "Print order not found")
+    order = await db.print_publish_orders.find_one(
+        {"order_id": normalized_order_id},
+        {"_id": 0, "phone": 1, "status": 1, "created_at": 1, "quote.quantity": 1, "quote.total": 1},
+    )
+    saved_phone = re.sub(r"\D", "", str((order or {}).get("phone", "")))
+    if not order or not hmac.compare_digest(saved_phone, normalized_phone):
+        raise HTTPException(404, "Print order not found")
+    return {
+        "order_id": normalized_order_id,
+        "status": str(order.get("status", "pending_review")),
+        "created_at": order.get("created_at"),
+        "quantity": int(order.get("quote", {}).get("quantity", 0)),
+        "total": float(order.get("quote", {}).get("total", 0)),
     }
 
 
@@ -2739,6 +2829,102 @@ async def update_print_publish_settings(updates: dict, admin: dict = Depends(_re
         merged["categories"] = [{"name": str(item["name"]).strip(), "tag": str(item.get("tag", ""))[:80]} for item in categories]
     await db.site_settings.update_one({"key": "main"}, {"$set": {"print_publish": merged}}, upsert=True)
     return merged
+
+
+def _validate_print_catalog(payload: dict) -> dict:
+    categories = payload.get("categories")
+    if not isinstance(categories, list) or not categories or len(categories) > 100:
+        raise HTTPException(422, "Catalog must contain 1–100 categories")
+    category_ids: set[str] = set()
+    service_ids: set[str] = set()
+    validated_categories = []
+    for category in categories:
+        if not isinstance(category, dict):
+            raise HTTPException(422, "Each catalog category must be an object")
+        name = str(category.get("name", "")).strip()
+        category_id = str(category.get("slug") or category.get("id") or "").strip().lower()
+        if not name or len(name) > 120 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", category_id):
+            raise HTTPException(422, "Each category needs a name and a valid unique slug")
+        if category_id in category_ids:
+            raise HTTPException(422, "Catalog category slugs must be unique")
+        category_ids.add(category_id)
+        services = category.get("services")
+        if not isinstance(services, list) or len(services) > 1000:
+            raise HTTPException(422, "Each category must contain at most 1000 services")
+        icon = str(category.get("icon", "FileText")).strip()[:48] or "FileText"
+        thumbnail_url = str(category.get("thumbnail_url", "")).strip()
+        if thumbnail_url and not thumbnail_url.lower().startswith("https://"):
+            raise HTTPException(422, "Catalog thumbnails must use HTTPS URLs")
+        validated_services = []
+        for service in services:
+            if not isinstance(service, dict):
+                raise HTTPException(422, "Each print service must be an object")
+            service_name = str(service.get("name", "")).strip()
+            service_id = str(service.get("slug") or service.get("id") or "").strip().lower()
+            if not service_name or len(service_name) > 160 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", service_id):
+                raise HTTPException(422, "Each service needs a name and a valid unique slug")
+            if service_id in service_ids:
+                raise HTTPException(422, "Print service slugs must be unique")
+            service_ids.add(service_id)
+            rate_unit = str(service.get("rate_unit", "page"))
+            if rate_unit not in {"page", "item"}:
+                raise HTTPException(422, "Service rate_unit must be page or item")
+            try:
+                base_rate = float(service.get("base_rate", 0))
+                bw_per_page = float(service.get("bw_per_page", 0))
+                colour_per_page = float(service.get("colour_per_page", 0))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, "Service rates must be numeric") from exc
+            if not 0 <= base_rate <= 100000 or not 0 <= bw_per_page <= 10000 or not 0 <= colour_per_page <= 10000:
+                raise HTTPException(422, "Service rates are outside allowed limits")
+            service_thumbnail = str(service.get("thumbnail_url", "")).strip()
+            if service_thumbnail and not service_thumbnail.lower().startswith("https://"):
+                raise HTTPException(422, "Catalog thumbnails must use HTTPS URLs")
+            validated_services.append({
+                "id": service_id,
+                "slug": service_id,
+                "name": service_name,
+                "icon": str(service.get("icon") or icon).strip()[:48] or icon,
+                "thumbnail_url": service_thumbnail[:2000],
+                "rate_unit": rate_unit,
+                "base_rate": base_rate,
+                "bw_per_page": bw_per_page,
+                "colour_per_page": colour_per_page,
+                "tag": str(service.get("tag", ""))[:100],
+                "active": service.get("active") is not False,
+            })
+        try:
+            category_rate = float(category.get("base_rate", 0))
+        except (TypeError, ValueError):
+            category_rate = 0
+        validated_categories.append({
+            "id": category_id,
+            "slug": category_id,
+            "name": name,
+            "icon": icon,
+            "thumbnail_url": thumbnail_url[:2000],
+            "tag": str(category.get("tag", ""))[:100],
+            "base_rate": min(max(category_rate, 0), 100000),
+            "active": category.get("active") is not False,
+            "services": validated_services,
+        })
+    return {"categories": validated_categories}
+
+
+@app.get("/api/admin/print-publish/catalog")
+async def admin_print_catalog(_admin: dict = Depends(_require_super_admin)):
+    return await _print_catalog()
+
+
+@app.put("/api/admin/print-publish/catalog")
+async def update_print_catalog(payload: dict, _admin: dict = Depends(_require_super_admin)):
+    catalog = _validate_print_catalog(payload)
+    await db.print_catalog.update_one(
+        {"key": "main"},
+        {"$set": {**catalog, "updated_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return catalog
 
 
 @app.get("/api/admin/print-publish/orders")

@@ -2,6 +2,48 @@ import pytest
 from fastapi import HTTPException
 
 import server
+from print_catalog import clone_print_catalog
+
+
+def test_default_print_catalog_has_seven_categories_and_55_services():
+    catalog = clone_print_catalog()
+
+    assert len(catalog["categories"]) == 7
+    assert sum(len(category["services"]) for category in catalog["categories"]) == 55
+    assert len({
+        service["slug"]
+        for category in catalog["categories"]
+        for service in category["services"]
+    }) == 55
+
+
+def test_print_quote_uses_selected_catalog_service_rate_and_unit():
+    catalog = clone_print_catalog()
+    settings = {**server.PRINT_PUBLISH_DEFAULTS, "catalog": catalog}
+    quote = server.PrintQuoteIn(
+        service_slug="custom-printed-mugs",
+        quantity=2,
+        pages=100,
+    )
+
+    result = server._calculate_print_quote(quote, settings)
+
+    assert result["rate_unit"] == "item"
+    assert result["printing_cost"] == 150
+
+
+def test_print_quote_rejects_inactive_catalog_service():
+    catalog = clone_print_catalog()
+    catalog["categories"][0]["services"][0]["active"] = False
+    settings = {**server.PRINT_PUBLISH_DEFAULTS, "catalog": catalog}
+
+    with pytest.raises(HTTPException) as error:
+        server._calculate_print_quote(
+            server.PrintQuoteIn(service_slug="pdf-printing"),
+            settings,
+        )
+
+    assert error.value.status_code == 422
 
 
 def test_print_quote_applies_bulk_discount_shipping_and_gst():

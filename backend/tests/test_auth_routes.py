@@ -52,6 +52,26 @@ class MemorySessions:
         self.deleted_user_ids.append(query["user_id"])
 
 
+class MemoryCollection:
+    def __init__(self):
+        self.documents = []
+
+    async def find_one(self, query, *_args, **_kwargs):
+        return next((doc for doc in self.documents if all(doc.get(key) == value for key, value in query.items())), None)
+
+    async def insert_one(self, document):
+        self.documents.append(dict(document))
+
+    async def update_one(self, query, update, upsert=False, **_kwargs):
+        document = await self.find_one(query)
+        if not document and upsert:
+            document = dict(query)
+            document.update(update.get("$setOnInsert", {}))
+            self.documents.append(document)
+        if document:
+            document.update(update.get("$set", {}))
+
+
 def _request() -> Request:
     return Request({
         "type": "http",
@@ -197,6 +217,27 @@ async def test_demo_login_creates_only_a_student_account(monkeypatch) -> None:
     assert users.document["role"] == "student"
     assert users.document["is_admin"] is False
     assert users.document["is_active"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["student", "teacher", "youtuber", "seller", "print_partner", "affiliate"])
+async def test_demo_login_creates_isolated_role_session(monkeypatch, role) -> None:
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    users = MemoryCollection()
+    _patch_auth_dependencies(monkeypatch, users)
+    auth_routes.db.partner_teachers = MemoryCollection()
+    auth_routes.db.print_partner_applications = MemoryCollection()
+
+    result = await auth_routes.demo_login(_request(), Response(), auth_routes.DemoLoginIn(role=role))
+
+    assert result.token == "test-session-token"
+    assert result.user.demo_role == role
+    assert result.user.is_admin is False
+    assert result.user.role == ("student" if role == "student" else "partner")
+    assert users.documents[0]["is_demo"] is True
+    assert users.documents[0]["is_admin"] is False
+    if role == "print_partner":
+        assert auth_routes.db.print_partner_applications.documents[0]["status"] == "approved"
 
 
 @pytest.mark.asyncio

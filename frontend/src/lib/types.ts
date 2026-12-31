@@ -10,6 +10,7 @@ export interface UserOut {
   xp: number;
   role: "student" | "admin" | "manager" | "partner";
   portal_role?: "partner" | "seller" | "vendor" | "affiliate" | null;
+  demo_role?: "student" | "teacher" | "youtuber" | "seller" | "print_partner" | "affiliate" | null;
   is_admin?: boolean;
   created_at: string;
 }

@@ -39,6 +39,7 @@ class UserOut(BaseModel):
     xp: int = 0
     role: str = "student"  # student | admin | partner
     portal_role: str | None = None
+    demo_role: str | None = None
     is_admin: bool = False
     created_at: datetime
 

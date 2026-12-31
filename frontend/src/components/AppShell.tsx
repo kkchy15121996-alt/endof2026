@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, BarChart3, Bell, BellRing, BookOpen, BrainCircuit, ChevronDown, ChevronRight, FileText, GraduationCap, KeyRound, Layers, LayoutDashboard, LogOut, Menu, Palette, ShieldCheck,
   MessageCircle, Newspaper, PenLine, Settings, Target, Zap, ClipboardList, Bot, Megaphone,
-  Package, ShoppingBag, Sparkles, SquarePlay, Coins, Printer,
+  Package, ShoppingBag, Sparkles, SquarePlay, Coins, Printer, Gift, Image as ImageIcon, IdCard,
 } from "lucide-react";
 import { Facebook, Instagram, Send, Youtube } from "lucide-react";
 import { useMe } from "@/hooks/useMe";
@@ -16,15 +16,20 @@ import { useAlertFeed } from "@/hooks/useAccess";
 import { apiGet, apiPost } from "@/lib/api";
 import type { Board, BrandHeaderConfig, NavItem, SiteSettings } from "@/lib/types";
 import { endSession } from "@/lib/session";
+import { beginSession } from "@/lib/session";
+import { DEMO_ROLES, type DemoRole } from "@/lib/demoRoles";
+import type { AuthResponse } from "@/lib/types";
 import { applyAppearanceTheme, APPEARANCE_THEMES, getAppearanceTheme, getEnabledAppearanceThemes } from "@/lib/appearanceThemes";
 import type { AppearanceTheme } from "@/lib/appearanceThemes";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import { isUiControlEnabled, uiControlLabel } from "@/lib/siteControls";
+import type { PrintCatalog, PrintCategory, PrintService } from "@/lib/printCatalog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { toast } from "sonner";
 
 export function Accent({ text, className = "text-sky-500" }: { text: string; className?: string }) {
   return <>{text.split(/(\*[^*]+\*)/g).map((p, i) => (p.startsWith("*") && p.endsWith("*") && p.length > 2 ? <span key={i} className={className}>{p.slice(1, -1)}</span> : p))}</>;
@@ -68,6 +73,7 @@ function FooterPartnerLinks({ controls, highlighted }: { controls?: SiteSettings
     {isUiControlEnabled(controls, "footer_partner_login") && <Link to="/partner?tab=login" onClick={scrollToTop} data-testid="footer-partner-login" className={`rounded-full font-semibold text-sky-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_partner_login")}</Link>}
     {isUiControlEnabled(controls, "footer_print_partner") && <Link to="/print-publish/partner" onClick={scrollToTop} data-testid="footer-print-partner" className={`rounded-full font-semibold text-violet-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_print_partner")}</Link>}
     {isUiControlEnabled(controls, "footer_affiliate") && <Link to="/affiliate" onClick={scrollToTop} data-testid="footer-affiliate" className={`rounded-full font-semibold text-emerald-300 transition-shadow ${highlightClass}`}>{uiControlLabel(controls, "footer_affiliate")}</Link>}
+    {isUiControlEnabled(controls, "footer_print_tracking") && <Link to="/print-publish/track" onClick={scrollToTop} data-testid="footer-print-tracking" className={`rounded-full font-semibold text-sky-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_print_tracking")}</Link>}
     {isUiControlEnabled(controls, "footer_live_demo") && <Link to="/demo" onClick={scrollToTop} data-testid="footer-live-demo" className={`rounded-full font-semibold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_live_demo")}</Link>}
   </>;
 }
@@ -76,12 +82,50 @@ type OfferNavCategory = { id:string; name:string; parent_id:string };
 type OfferNavItem = { id:string; title:string; brand_name?:string; category_id:string; coins_earned?:number; coins_required?:number };
 type OfferBrandNav = { id:string; brand_name:string; slug:string; vertical:string; product_count:number };
 type OfferProductNav = { id:string; title:string; category:string; subcategory:string; price_inr:number; discount_pct:number };
-function PrintPublishMenu({ label }: { label: string }) {
+const PRINT_ICONS: Record<string, typeof Printer> = {
+  FileText, BookOpen, GraduationCap, IdCard, Megaphone, Image: ImageIcon, Gift, Printer,
+};
+const printIcon = (name: string) => PRINT_ICONS[name] ?? Printer;
+function PrintPublishMenu({ label, mobile = false, onNavigate = () => undefined }: { label: string; mobile?: boolean; onNavigate?: () => void }) {
   const [open, setOpen] = useState(false);
-  const { data } = useQuery({ queryKey: ["print-publish", "settings", "navbar"], queryFn: () => apiGet<{ categories: { name: string; tag: string }[] }>("/print/settings"), staleTime: 60_000 });
+  const [activeCategory, setActiveCategory] = useState("");
+  const { data, isError } = useQuery({ queryKey: ["print-publish", "catalog"], queryFn: () => apiGet<PrintCatalog>("/print/catalog"), staleTime: 60_000 });
+  const categories = data?.categories ?? [];
+  const selected = categories.find((category) => category.id === activeCategory) ?? categories[0];
+  const serviceLink = (service: PrintService) => `/print-publish?service=${encodeURIComponent(service.slug)}`;
+  const categoryButton = (category: PrintCategory) => {
+    const Icon = printIcon(category.icon);
+    return <button key={category.id} type="button" onMouseEnter={() => setActiveCategory(category.id)} onClick={() => setActiveCategory(category.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-xs font-bold ${selected?.id === category.id ? "bg-emerald-50 text-emerald-900" : "text-slate-700 hover:bg-slate-50"}`}>
+    {category.thumbnail_url ? <img src={category.thumbnail_url} alt="" className="size-9 shrink-0 rounded-lg object-cover"/> : <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-800"><Icon className="size-4"/></span>}
+    <span className="min-w-0 flex-1">{category.name}<span className="mt-0.5 block text-[10px] font-medium text-slate-500">{category.services.length} services</span></span><ChevronRight className="size-4 shrink-0"/>
+  </button>;
+  };
+  const services = selected?.services ?? [];
+  if (mobile) return <div className="contents">
+    <button type="button" onClick={() => setOpen((value) => !value)} aria-label="Open Print & Publish menu" aria-expanded={open} data-testid="mobile-nav-print-publish" className="flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-3 text-left text-xs font-bold text-emerald-900 shadow-sm">
+      <span className="grid size-9 place-items-center rounded-xl bg-emerald-100"><Printer className="size-5"/></span><span className="flex w-full items-center justify-between">{label}<ChevronDown className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`}/></span>
+    </button>
+    {open && <div className="col-span-2 rounded-2xl border border-emerald-200 bg-white p-3">
+      <div className="flex gap-2 overflow-x-auto pb-2">{categories.map((category) => <button key={category.id} type="button" onClick={() => setActiveCategory(category.id)} className={`shrink-0 rounded-full px-3 py-2 text-[10px] font-bold ${selected?.id === category.id ? "bg-emerald-700 text-white" : "bg-slate-100 text-slate-700"}`}>{category.name}</button>)}</div>
+      {selected && <div className="grid gap-2 sm:grid-cols-2">{services.map((service) => { const Icon = printIcon(service.icon); return <Link key={service.id} to={serviceLink(service)} onClick={onNavigate} className="flex items-center gap-3 rounded-xl border p-2.5 hover:border-emerald-300 hover:bg-emerald-50/50">
+        {service.thumbnail_url ? <img src={service.thumbnail_url} alt="" className="size-10 shrink-0 rounded-lg object-cover"/> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-700"><Icon className="size-4"/></span>}
+        <span className="min-w-0 flex-1"><span className="block text-xs font-bold text-slate-800">{service.name}</span><span className="text-[10px] text-slate-500">{service.tag || `From ₹${service.base_rate}/${service.rate_unit === "page" ? "page" : "item"}`}</span></span>
+      </Link>; })}</div>}
+      {isError && <p role="alert" className="mt-2 text-xs text-rose-700">Print catalog could not be loaded.</p>}
+      <Link to="/print-publish" onClick={onNavigate} className="mt-3 flex items-center justify-between rounded-xl bg-slate-950 px-3 py-2.5 text-xs font-black text-white">Browse print & publish<ArrowUpRight className="size-4"/></Link>
+    </div>}
+  </div>;
   return <div className="order-7 relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-    <div className="flex items-center"><Link to="/print-publish" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-emerald-50">{label}</Link><button type="button" onClick={() => setOpen((value) => !value)} aria-label="Open Print & Publish menu" aria-expanded={open} className="rounded-full p-2 text-slate-700 hover:bg-emerald-50"><ChevronDown className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`}/></button></div>
-    {open && <div className="absolute right-0 top-full z-[70] mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"><p className="px-2 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Print services</p>{(data?.categories ?? []).map((item) => <Link key={item.name} to={`/print-publish#service-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`} className="mt-1 flex items-center justify-between gap-2 rounded-xl p-3 text-xs font-bold text-slate-700 hover:bg-emerald-50"><span>{item.name}</span><span className="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-black text-emerald-700">{item.tag}</span></Link>)}<Link to="/print-publish" className="mt-2 flex items-center justify-between rounded-xl bg-slate-950 px-3 py-2.5 text-xs font-black text-white">Live rate calculator<ArrowUpRight className="size-4"/></Link></div>}
+    <div className="flex items-center"><Link to="/print-publish" className="rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-emerald-50">{label}</Link><button type="button" onClick={() => setOpen((value) => !value)} aria-label="Open Print & Publish menu" aria-expanded={open} data-testid="nav-print-publish-dropdown" className="rounded-full p-2 text-slate-700 hover:bg-emerald-50"><ChevronDown className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`}/></button></div>
+    {open && <div className="fixed left-1/2 top-16 z-[70] w-[940px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_28px_80px_-24px_rgba(15,23,42,.45)]" data-testid="print-publish-mega-dropdown"><div className="grid min-h-64 grid-cols-[280px_1fr]">
+      <div className="border-r border-slate-100 p-3"><p className="px-3 py-2 text-[10px] font-black uppercase tracking-[.18em] text-slate-400">Print categories</p>{categories.map(categoryButton)}</div>
+      <div className="p-5"><div className="mb-4 flex items-center justify-between"><div><p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Services</p><h3 className="mt-1 font-heading text-xl font-black">{selected?.name ?? "Print & Publish"}</h3></div><Link to="/print-publish" onClick={() => setOpen(false)} className="text-xs font-black text-indigo-700">Live calculator →</Link></div>
+        {services.length ? <div className="grid max-h-[60vh] grid-cols-2 gap-2 overflow-y-auto">{services.map((service) => { const Icon = printIcon(service.icon); return <Link key={service.id} to={serviceLink(service)} onClick={() => setOpen(false)} className="group flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-emerald-300 hover:bg-emerald-50/50">
+          {service.thumbnail_url ? <img src={service.thumbnail_url} alt="" className="size-10 shrink-0 rounded-lg object-cover"/> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-700"><Icon className="size-4"/></span>}
+          <span className="min-w-0 flex-1"><span className="block text-xs font-bold text-slate-800">{service.name}</span><span className="text-[10px] text-slate-500">{service.tag || `From ₹${service.base_rate}/${service.rate_unit === "page" ? "page" : "item"}`}</span></span><ChevronRight className="size-4 shrink-0 text-slate-400 group-hover:text-emerald-700"/>
+        </Link>; })}</div> : <p className="rounded-xl bg-slate-50 p-5 text-xs text-slate-500">{isError ? "Print catalog could not be loaded." : "No active services in this category yet."}</p>}
+      </div>
+    </div></div>}
   </div>;
 }
 
@@ -345,7 +389,6 @@ function DesktopNav() {
       {isUiControlEnabled(controls, "nav_offers") && <NavLink to="/offers" className="order-6 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_offers")}</NavLink>}
       {isUiControlEnabled(controls, "nav_print_publish") && <PrintPublishMenu label={uiControlLabel(controls, "nav_print_publish")} />}
       {isUiControlEnabled(controls, "nav_partners") && <button type="button" onClick={scrollToFooterPartnerHub} data-testid="nav-link-partners" className="order-8 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-sky-50">{uiControlLabel(controls, "nav_partners")}</button>}
-      {isUiControlEnabled(controls, "nav_live_demo") && <button type="button" onClick={scrollToFooterPartnerHub} data-testid="nav-link-live-demo" className="order-9 rounded-full px-3 py-2 text-[13px] font-semibold text-slate-700 hover:bg-amber-50">{uiControlLabel(controls, "nav_live_demo")}</button>}
       {isUiControlEnabled(controls, "nav_exams") && <div className="order-2 relative" onMouseEnter={() => setExamsOpen(true)} onMouseLeave={() => {
         if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
         hoverTimer.current = window.setTimeout(() => {
@@ -423,7 +466,6 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     { key: "nav_reels", label: uiControlLabel(controls, "nav_reels"), to: "/reels", Icon: SquarePlay, iconStyle: "bg-fuchsia-50 text-fuchsia-600" },
     { key: "nav_offers", label: uiControlLabel(controls, "nav_offers"), to: "/offers", Icon: ShoppingBag, iconStyle: "bg-amber-50 text-amber-700" },
     { key: "nav_print_publish", label: uiControlLabel(controls, "nav_print_publish"), to: "/print-publish", Icon: Printer, iconStyle: "bg-emerald-50 text-emerald-700" },
-    { key: "nav_live_demo", label: uiControlLabel(controls, "nav_live_demo"), to: "/demo", Icon: Zap, iconStyle: "bg-amber-50 text-amber-700" },
     { key: "nav_mains_pyq", label: uiControlLabel(controls, "nav_mains_pyq"), to: "/pyq-practice", Icon: FileText, iconStyle: "bg-emerald-50 text-emerald-600" },
     { key: "nav_ai_examiner", label: uiControlLabel(controls, "nav_ai_examiner"), to: "/ai-examiner", Icon: Sparkles, iconStyle: "bg-violet-50 text-violet-600" },
     { key: "nav_ai_mentor", label: uiControlLabel(controls, "nav_ai_mentor"), to: "/ai-mentor", Icon: Bot, iconStyle: "bg-sky-50 text-sky-600" },
@@ -436,13 +478,11 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
     <nav className="mt-4 grid grid-cols-2 gap-2" data-testid="mobile-nav">
       {all.map((item) => {
         const Icon = item.Icon;
-        return item.to === "/offers" ? <OffersMenu key={item.to} mobile onNavigate={onNavigate} label={item.label} /> : item.to === "/test-series" ? (
+        return item.to === "/offers" ? <OffersMenu key={item.to} mobile onNavigate={onNavigate} label={item.label} /> : item.to === "/print-publish" ? <PrintPublishMenu key={item.to} label={item.label} mobile onNavigate={onNavigate}/> : item.to === "/test-series" ? (
           <button key={item.to} type="button" onClick={() => setExamsOpen((open) => !open)} aria-expanded={examsOpen} data-testid="mobile-nav-test-series" className={tileClass}>
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
             <span className="flex w-full items-center justify-between">{item.label} <ChevronDown className={`size-3.5 transition-transform ${examsOpen ? "rotate-180" : ""}`} /></span>
           </button>
-        ) : item.key === "nav_live_demo" ? (
-          <button key={item.to} type="button" onClick={() => { onNavigate(); scrollToFooterPartnerHub(); }} data-testid="mobile-nav-live-demo" className={tileClass}><span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5"/></span><span>{item.label}</span></button>
         ) : item.to === "/partner" ? (
           <button key={item.to} type="button" onClick={() => { onNavigate(); scrollToFooterPartnerHub(); }} data-testid="mobile-nav-partner" className={tileClass}>
             <span className={`flex size-9 items-center justify-center rounded-xl ${item.iconStyle}`}><Icon className="size-5" /></span>
@@ -741,11 +781,38 @@ export function SiteFooter() {
   );
 }
 
+function DemoSessionBar() {
+  const { data: me } = useMe();
+  const navigate = useNavigate();
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const switchRole = useMutation({
+    mutationFn: (role: DemoRole) => apiPost<AuthResponse>("/auth/demo-login", { role }),
+    onSuccess: (session, role) => {
+      beginSession(session);
+      setSwitchOpen(false);
+      navigate(DEMO_ROLES.find((item) => item.id === role)?.target ?? "/demo");
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not switch demo role"),
+  });
+  if (!me?.demo_role) return null;
+  const currentLabel = DEMO_ROLES.find((item) => item.id === me.demo_role)?.label ?? me.demo_role;
+  return <section className="relative z-40 border-y border-amber-300/30 bg-slate-950 px-3 py-2 text-white shadow-md" data-testid="demo-session-bar">
+    <div className="mx-auto flex max-w-[1320px] flex-wrap items-center gap-2">
+      <span className="text-xs font-black text-amber-200">Demo Session: {currentLabel}</span>
+      <button type="button" onClick={() => setSwitchOpen((open) => !open)} aria-expanded={switchOpen} className="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold hover:bg-white/20">Switch Role ▾</button>
+      <Link to="/login" className="ml-auto rounded-full bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white">Create Free Account →</Link>
+      <button type="button" onClick={() => void endSession("/demo")} className="rounded-full border border-white/20 px-3 py-1.5 text-[11px] font-bold hover:bg-white/10">Exit Demo</button>
+    </div>
+    {switchOpen && <div className="mx-auto mt-2 flex max-w-[1320px] flex-wrap gap-2 border-t border-white/10 pt-2">{DEMO_ROLES.map((role) => <button key={role.id} type="button" disabled={switchRole.isPending || role.id === me.demo_role} onClick={() => switchRole.mutate(role.id)} className={`rounded-full px-3 py-1.5 text-[10px] font-bold disabled:opacity-50 ${role.id === me.demo_role ? "bg-amber-300 text-slate-950" : "bg-white/10 text-white hover:bg-white/20"}`}>{role.label}</button>)}</div>}
+  </section>;
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   return (
     <div className={`min-h-svh w-full min-w-0 overflow-x-hidden text-slate-900 ${pathname.startsWith("/teacher/") ? "bg-transparent" : ""}`} style={pathname.startsWith("/teacher/") ? undefined : { backgroundColor: "var(--appearance-background, #F8FAFC)", color: "var(--appearance-text, #0F172A)" }}>
       <SiteHeader />
+      <DemoSessionBar />
       <main className="mx-auto w-full max-w-[1320px] min-w-0 overflow-x-hidden px-4 py-8 sm:px-6">{children}</main>
       <SiteFooter />
     </div>

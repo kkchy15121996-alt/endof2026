@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, BadgeCheck, BookOpen, Calculator, Cloud, Printer, Send } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ArrowUpRight, BadgeCheck, Calculator, Cloud, Printer, Send } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { openRazorpay } from "@/lib/checkout";
+import type { PrintCatalog, PrintService } from "@/lib/printCatalog";
 
 type PrintSettings = {
   categories: { name: string; tag: string }[];
@@ -23,6 +24,7 @@ type PrintSettings = {
 };
 
 type QuoteInput = {
+  service_slug: string;
   size: string;
   pages: number;
   quantity: number;
@@ -35,6 +37,8 @@ type QuoteInput = {
 };
 
 type Quote = {
+  service_name?: string;
+  rate_unit?: string;
   printing_cost: number;
   finishing_cost: number;
   bulk_discount: number;
@@ -46,22 +50,32 @@ type Quote = {
 };
 
 const DEFAULT_QUOTE: QuoteInput = {
-  size: "A5", pages: 100, quantity: 1, print_mode: "bw", paper_gsm: 70,
+  service_slug: "", size: "A5", pages: 100, quantity: 1, print_mode: "bw", paper_gsm: 70,
   binding: "none", lamination: "none", pincode: "", coins_to_redeem: 0,
 };
 const inputClass = "mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100";
 
 export default function PrintPublish() {
   const { data: me } = useMe();
-  const [form, setForm] = useState<QuoteInput>(DEFAULT_QUOTE);
+  const [searchParams] = useSearchParams();
+  const requestedService = searchParams.get("service") ?? "";
+  const [form, setForm] = useState<QuoteInput>(() => ({ ...DEFAULT_QUOTE, service_slug: requestedService }));
   const [quote, setQuote] = useState<Quote | null>(null);
   const [customer, setCustomer] = useState({ customer_name: "", phone: "", institute_name: "", cloud_file_url: "", payment_mode: "bulk_invoice" });
   const [orderResponse, setOrderResponse] = useState<{ order_id: string; whatsapp_url: string; status: string; payment_mode: string } | null>(null);
   const settingsQuery = useQuery({ queryKey: ["print-publish", "settings"], queryFn: () => apiGet<PrintSettings>("/print/settings"), staleTime: 60_000 });
+  const catalogQuery = useQuery({ queryKey: ["print-publish", "catalog"], queryFn: () => apiGet<PrintCatalog>("/print/catalog"), staleTime: 60_000 });
   const settings = settingsQuery.data;
-  const startingPageRate = settings
-    ? Math.min(...Object.values(settings.rates).map((rate) => Number(rate.bw_per_page)).filter((rate) => Number.isFinite(rate) && rate > 0))
-    : Number.NaN;
+  const catalog = catalogQuery.data?.categories ?? [];
+  const allServices = catalog.flatMap((category) => category.services);
+  const selectedService = allServices.find((service) => service.slug === form.service_slug);
+  const startingPageRate = selectedService
+    ? selectedService.rate_unit === "item" ? selectedService.base_rate : selectedService.bw_per_page
+    : settings ? Math.min(...Object.values(settings.rates).map((rate) => Number(rate.bw_per_page)).filter((rate) => Number.isFinite(rate) && rate > 0)) : Number.NaN;
+  useEffect(() => {
+    setForm((current) => current.service_slug === requestedService ? current : { ...current, service_slug: requestedService });
+    setQuote(null);
+  }, [requestedService]);
   const calculate = useMutation({
     mutationFn: () => apiPost<Quote>("/print/calculate-quote", form),
     onSuccess: (result) => { setQuote(result); setOrderResponse(null); },
@@ -125,7 +139,7 @@ export default function PrintPublish() {
     <header className="overflow-hidden rounded-[2rem] bg-gradient-to-br from-slate-950 via-indigo-950 to-emerald-900 p-7 text-white shadow-xl md:p-10">
       <p className="flex items-center gap-2 text-xs font-black uppercase tracking-[.18em] text-emerald-200"><Printer className="size-4"/>Print & Publish</p>
       <h1 className="mt-3 max-w-3xl font-heading text-3xl font-black tracking-tight md:text-5xl">Print one copy or publish your next big batch.</h1>
-      <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/75">White-label books, study modules, notebooks, certificates and coaching merchandise. Rates and services are managed by KapaGlobal Admin.</p>
+      <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/75">{selectedService ? `Configure a live ${selectedService.name} quote using Admin-managed rates.` : "White-label books, study modules, notebooks, certificates and coaching merchandise. Rates and services are managed by KapaGlobal Admin."}</p>
       <div className="mt-5 flex flex-wrap gap-2"><span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold">{Number.isFinite(startingPageRate) ? `From ₹${startingPageRate.toFixed(2)}/page` : "Live rates"}</span><span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold">White-label</span><span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold">1-copy POD</span></div>
     </header>
 
@@ -133,11 +147,12 @@ export default function PrintPublish() {
       <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
         <div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><Calculator className="size-5"/></span><div><h2 className="font-heading text-xl font-black">Live POD price calculator</h2><p className="text-xs text-slate-500">Quote uses the latest Admin rates and quantity slabs.</p></div></div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="text-xs font-bold">Print size<select className={inputClass} value={form.size} onChange={(e) => setField("size", e.target.value)}>{["A5", "B5", "A4"].map((size) => <option key={size}>{size}</option>)}</select></label>
-          <label className="text-xs font-bold">Pages<input type="number" min={1} max={2000} className={inputClass} value={form.pages} onChange={(e) => setField("pages", Number(e.target.value))}/></label>
+          <label className="text-xs font-bold sm:col-span-2 lg:col-span-3">Print service<select className={inputClass} value={form.service_slug} onChange={(e) => { setField("service_slug", e.target.value); setQuote(null); }}><option value="">General print quote</option>{catalog.map((category) => <optgroup key={category.id} label={category.name}>{category.services.map((service) => <option key={service.id} value={service.slug}>{service.name} · {service.tag || `₹${service.base_rate}/${service.rate_unit}`}</option>)}</optgroup>)}</select></label>
+          {selectedService?.rate_unit !== "item" && <><label className="text-xs font-bold">Print size<select className={inputClass} value={form.size} onChange={(e) => setField("size", e.target.value)}>{["A5", "B5", "A4"].map((size) => <option key={size}>{size}</option>)}</select></label>
+          <label className="text-xs font-bold">Pages<input type="number" min={1} max={2000} className={inputClass} value={form.pages} onChange={(e) => setField("pages", Number(e.target.value))}/></label></>}
           <label className="text-xs font-bold">Quantity<input type="number" min={1} max={5000} className={inputClass} value={form.quantity} onChange={(e) => setField("quantity", Number(e.target.value))}/></label>
-          <label className="text-xs font-bold">Print<select className={inputClass} value={form.print_mode} onChange={(e) => setField("print_mode", e.target.value)}><option value="bw">Black & white</option><option value="colour">Colour</option></select></label>
-          <label className="text-xs font-bold">Paper GSM<select className={inputClass} value={form.paper_gsm} onChange={(e) => setField("paper_gsm", Number(e.target.value))}>{[70, 80, 90, 100, 300].map((gsm) => <option key={gsm} value={gsm}>{gsm} GSM</option>)}</select></label>
+          {selectedService?.rate_unit !== "item" && <><label className="text-xs font-bold">Print<select className={inputClass} value={form.print_mode} onChange={(e) => setField("print_mode", e.target.value)}><option value="bw">Black & white</option><option value="colour">Colour</option></select></label>
+          <label className="text-xs font-bold">Paper GSM<select className={inputClass} value={form.paper_gsm} onChange={(e) => setField("paper_gsm", Number(e.target.value))}>{[70, 80, 90, 100, 300].map((gsm) => <option key={gsm} value={gsm}>{gsm} GSM</option>)}</select></label></>}
           <label className="text-xs font-bold">Binding<select className={inputClass} value={form.binding} onChange={(e) => setField("binding", e.target.value)}><option value="none">No binding</option><option value="staple">Staple</option><option value="perfect">Perfect binding</option><option value="spiral">Spiral</option></select></label>
           <label className="text-xs font-bold">Lamination<select className={inputClass} value={form.lamination} onChange={(e) => setField("lamination", e.target.value)}><option value="none">None</option><option value="cover">Cover</option><option value="both_sides">Both sides</option></select></label>
           <label className="text-xs font-bold">Delivery PIN code<input inputMode="numeric" maxLength={6} className={inputClass} value={form.pincode} onChange={(e) => setField("pincode", e.target.value.replace(/\D/g, ""))} placeholder="Optional"/></label>
@@ -148,7 +163,7 @@ export default function PrintPublish() {
         {settingsQuery.isError && <p role="alert" className="mt-3 text-sm text-rose-700">Print pricing could not be loaded. Please retry shortly.</p>}
         {quote && <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
           <div className="flex items-center justify-between"><div><p className="text-xs font-black uppercase tracking-wider text-emerald-800">Estimated total incl. GST</p><p className="mt-1 font-heading text-3xl font-black text-slate-950">₹{quote.total.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p></div><BadgeCheck className="size-7 text-emerald-700"/></div>
-          <p className="mt-2 text-xs text-slate-600">Printing ₹{quote.printing_cost} · finishing ₹{quote.finishing_cost} · bulk saving ₹{quote.bulk_discount} · {quote.shipping_rule} shipping ₹{quote.shipping} · coin discount ₹{quote.coins_discount} · GST ₹{quote.gst}</p>
+          <p className="mt-2 text-xs text-slate-600">{quote.service_name ? `${quote.service_name} · ` : ""}Printing ₹{quote.printing_cost} · finishing ₹{quote.finishing_cost} · bulk saving ₹{quote.bulk_discount} · {quote.shipping_rule} shipping ₹{quote.shipping} · coin discount ₹{quote.coins_discount} · GST ₹{quote.gst}</p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">Your name<input className={inputClass} value={customer.customer_name} onChange={(e) => setCustomer({ ...customer, customer_name: e.target.value })}/></label><label className="text-xs font-bold">Phone<input type="tel" className={inputClass} value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })}/></label><label className="text-xs font-bold sm:col-span-2">School / institute<input className={inputClass} value={customer.institute_name} onChange={(e) => setCustomer({ ...customer, institute_name: e.target.value })}/></label><label className="text-xs font-bold sm:col-span-2">Shareable PDF / artwork link<input type="url" className={inputClass} value={customer.cloud_file_url} onChange={(e) => setCustomer({ ...customer, cloud_file_url: e.target.value })} placeholder="https://drive.google.com/..."/></label></div>
           <p className="mt-2 flex items-start gap-2 text-[11px] leading-relaxed text-slate-600"><Cloud className="mt-0.5 size-4 shrink-0 text-sky-700"/>Upload your PDF to Google Drive, Dropbox or OneDrive, set “Anyone with the link”, then paste the link here. Files are sent directly from your cloud—KapaGlobal does not store uploaded media.</p>
           <button type="button" onClick={submitOrder} disabled={placeOrder.isPending || payOrder.isPending} className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-emerald-700 px-5 text-sm font-black text-white disabled:opacity-60">{placeOrder.isPending || payOrder.isPending ? "Processing…" : customer.payment_mode === "razorpay" ? "Submit & pay securely" : "Request bulk invoice"}<Send className="size-4"/></button>
@@ -156,7 +171,9 @@ export default function PrintPublish() {
         </div>}
       </div>
       <aside className="space-y-4">
-        <div className="rounded-3xl border bg-white p-5 shadow-sm"><h2 className="font-heading text-lg font-black">Print services</h2><div className="mt-3 space-y-2">{(settings?.categories ?? []).map((category) => <div id={`service-${category.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`} key={category.name} className="flex scroll-mt-28 items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><span className="flex items-center gap-2 text-xs font-bold"><BookOpen className="size-4 text-indigo-600"/>{category.name}</span><span className="shrink-0 rounded-full bg-white px-2 py-1 text-[10px] font-black text-emerald-700">{category.tag}</span></div>)}</div></div>
+        <div className="rounded-3xl border bg-white p-5 shadow-sm"><h2 className="font-heading text-lg font-black">Browse print services</h2><div className="mt-3 space-y-3">{catalog.map((category) => <div key={category.id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><span className="text-xs font-black">{category.name}</span><span className="rounded-full bg-white px-2 py-1 text-[10px] font-black text-emerald-700">{category.tag}</span></div><div className="mt-2 flex flex-wrap gap-1">{category.services.map((service: PrintService) => <Link key={service.id} to={`/print-publish?service=${encodeURIComponent(service.slug)}`} className={`rounded-full border px-2 py-1 text-[10px] font-semibold ${selectedService?.slug === service.slug ? "border-emerald-500 bg-emerald-100 text-emerald-900" : "border-slate-200 bg-white text-slate-600 hover:border-emerald-300"}`}>{service.name} · {service.tag || `₹${service.base_rate}/${service.rate_unit}`}</Link>)}</div></div>)}
+          {catalogQuery.isError && <p role="alert" className="text-xs text-rose-700">Print catalog could not be loaded.</p>}
+        </div></div>
         <div className="rounded-3xl bg-amber-50 p-5"><h2 className="font-heading text-lg font-black">Print & Publish Partner</h2><p className="mt-2 text-sm text-slate-600">For schools, coaching centres, teachers, authors and presses. Apply to offer white-label products and manage print requests.</p><Link to="/print-publish/partner" className="mt-4 inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-2.5 text-xs font-black text-white">Partner studio <ArrowUpRight className="size-4"/></Link></div>
       </aside>
     </section>

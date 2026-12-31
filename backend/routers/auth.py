@@ -63,8 +63,23 @@ class AdminQuickResetIn(BaseModel):
     recovery_pin: str = Field(min_length=1, max_length=256)
 
 
+class DemoLoginIn(BaseModel):
+    role: str = Field(
+        default="student",
+        pattern=r"^(student|teacher|youtuber|seller|print_partner|affiliate)$",
+    )
+
+
 DEMO_STUDENT_EMAIL = "demo@kapaglobal.in"
 DEMO_STUDENT_NAME = "Shivam Sharma"
+DEMO_ROLE_CONFIG = {
+    "student": {"name": DEMO_STUDENT_NAME, "email": DEMO_STUDENT_EMAIL, "partner_type": ""},
+    "teacher": {"name": "Dr. R.K. Sharma Academy", "email": "demo-teacher@demo.kapaglobal.in", "partner_type": "partner"},
+    "youtuber": {"name": "Exam Crackers Official", "email": "demo-youtuber@demo.kapaglobal.in", "partner_type": "partner"},
+    "seller": {"name": "BooksDum Demo Seller", "email": "demo-seller@demo.kapaglobal.in", "partner_type": "seller"},
+    "print_partner": {"name": "Apex Coaching & Publication Press", "email": "demo-print@demo.kapaglobal.in", "partner_type": "partner"},
+    "affiliate": {"name": "Priya Study Vlogs", "email": "demo-creator@demo.kapaglobal.in", "partner_type": "affiliate"},
+}
 
 
 async def _record_auth_event(user: dict, event_type: str, request: Request) -> None:
@@ -286,6 +301,7 @@ def _out(doc: dict) -> UserOut:
         xp=doc.get("xp", 0),
         role=role,
         portal_role=portal_role or None,
+        demo_role=doc.get("demo_role") if doc.get("is_demo") else None,
         is_admin=role == "admin",
         created_at=doc.get("created_at") or datetime.now(timezone.utc),
     )
@@ -397,20 +413,85 @@ async def login(input: UserLogin, request: Request, response: Response):
 
 @router.post("/demo-login", response_model=AuthResponse)
 @router.post("/demo", response_model=AuthResponse, include_in_schema=False)
-async def demo_login(request: Request, response: Response):
-    if DEMO_STUDENT_EMAIL in admin_emails():
-        raise HTTPException(status_code=503, detail="Demo account is not configured as a student")
-    doc = await ensure_demo_student()
+async def demo_login(request: Request, response: Response, body: DemoLoginIn | None = None):
+    role = body.role if body else "student"
+    config = DEMO_ROLE_CONFIG[role]
+    if config["email"] in admin_emails():
+        raise HTTPException(status_code=503, detail="Demo account is not configured for public access")
+    if role == "student":
+        doc = await ensure_demo_student()
+    else:
+        doc = await db.users.find_one({"email": config["email"]})
+        if doc and (not doc.get("is_demo") or doc.get("demo_role") != role):
+            raise HTTPException(status_code=503, detail="Demo account is not configured for public access")
+        if not doc:
+            doc = {
+                "id": str(uuid.uuid4()),
+                "name": config["name"],
+                "email": config["email"],
+                "password_hash": hash_password(secrets.token_urlsafe(32)),
+                "created_at": datetime.now(timezone.utc),
+            }
+    partner_id = f"demo-{role}" if role != "student" else ""
     fields = {
-        "name": DEMO_STUDENT_NAME,
-        "role": "student",
+        "name": config["name"],
+        "role": "partner" if partner_id else "student",
+        "partner_id": partner_id,
+        "partner_type": config["partner_type"],
+        "portal_role": config["partner_type"],
+        "demo_role": role,
+        "is_demo": True,
         "is_admin": False,
         "is_active": True,
         "is_verified": True,
         "email_verified": True,
     }
-    await db.users.update_one({"id": doc["id"]}, {"$set": fields})
+    if partner_id:
+        await db.partner_teachers.update_one(
+            {"id": partner_id},
+            {"$setOnInsert": {
+                "id": partner_id,
+                "email": config["email"],
+                "teacher_name": config["name"],
+                "brand_name": config["name"],
+                "vertical": {"teacher": "Educator", "youtuber": "YouTube / Education", "seller": "Books & Publishing", "print_partner": "Print & Publish", "affiliate": "Social Creator"}[role],
+                "trusted_partner": True,
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc),
+            }},
+            upsert=True,
+        )
+    await db.users.update_one(
+        {"id": doc["id"]},
+        {"$set": fields, "$setOnInsert": {
+            "id": doc["id"],
+            "email": config["email"],
+            "password_hash": doc.get("password_hash", hash_password(secrets.token_urlsafe(32))),
+            "created_at": doc.get("created_at", datetime.now(timezone.utc)),
+            "streak_count": 0,
+            "xp": 0,
+        }},
+        upsert=True,
+    )
     doc.update(fields)
+    if role == "print_partner":
+        await db.print_partner_applications.update_one(
+            {"id": "demo-print-partner"},
+            {"$setOnInsert": {
+                "id": "demo-print-partner",
+                "user_id": doc["id"],
+                "email": config["email"],
+                "institute_name": config["name"],
+                "contact_name": config["name"],
+                "phone": "9000000000",
+                "services": ["Books & Study Modules", "Notebooks & Custom Copies"],
+                "storefront_url": "",
+                "upi_id": "",
+                "status": "approved",
+                "created_at": datetime.now(timezone.utc),
+            }},
+            upsert=True,
+        )
     await _touch_auth_activity(doc)
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
