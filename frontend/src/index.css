@@ -320,6 +320,42 @@ html.night-dim .text-slate-800 {
 .brand-logo-face-top { transform: rotateX(90deg) translateZ(20px); }
 .brand-logo-face-bottom { transform: rotateX(-90deg) translateZ(20px); }
 
+.header-brand-logo-scene {
+  width: 28px;
+  height: 28px;
+}
+
+.header-brand-logo-cube {
+  width: 24px;
+  height: 24px;
+}
+
+.header-brand-logo-face-front { transform: translateZ(12px); }
+.header-brand-logo-face-back { transform: rotateY(180deg) translateZ(12px); }
+.header-brand-logo-face-right { transform: rotateY(90deg) translateZ(12px); }
+.header-brand-logo-face-left { transform: rotateY(-90deg) translateZ(12px); }
+.header-brand-logo-face-top { transform: rotateX(90deg) translateZ(12px); }
+.header-brand-logo-face-bottom { transform: rotateX(-90deg) translateZ(12px); }
+
+@media (min-width: 640px) {
+  .header-brand-logo-scene {
+    width: 32px;
+    height: 32px;
+  }
+
+  .header-brand-logo-cube {
+    width: 28px;
+    height: 28px;
+  }
+
+  .header-brand-logo-face-front { transform: translateZ(14px); }
+  .header-brand-logo-face-back { transform: rotateY(180deg) translateZ(14px); }
+  .header-brand-logo-face-right { transform: rotateY(90deg) translateZ(14px); }
+  .header-brand-logo-face-left { transform: rotateY(-90deg) translateZ(14px); }
+  .header-brand-logo-face-top { transform: rotateX(90deg) translateZ(14px); }
+  .header-brand-logo-face-bottom { transform: rotateX(-90deg) translateZ(14px); }
+}
+
 .brand-logo-rotating-cube { animation: brandCubeRotate linear infinite; }
 .brand-logo-continuous-spin { animation: brandContinuousSpin linear infinite; }
 .brand-logo-floating-orbit { animation: brandFloatingOrbit ease-in-out infinite; }

@@ -140,8 +140,9 @@ export function useNavItems(): NavItem[] {
   return [...DEFAULT_NAV.slice(0, 2), ...desks, ...DEFAULT_NAV.slice(2)].filter((n) => !["/courses", "/store"].includes(n.to));
 }
 
-function BrandSpotlightText({ text, color, glow, effect, testid }: {
+function BrandSpotlightText({ text, color, glow, effect, testid, className = "" }: {
   text: string; color: string; glow: string; effect: BrandHeaderConfig["text_hover_animation"]; testid: string;
+  className?: string;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [spot, setSpot] = useState({ x: 50, y: 50 });
@@ -157,7 +158,7 @@ function BrandSpotlightText({ text, color, glow, effect, testid }: {
       onMouseMove={onMove}
       onMouseEnter={() => setActive(true)}
       onMouseLeave={() => setActive(false)}
-      className={`brand-hover-text brand-hover-${effect}`}
+      className={`brand-hover-text brand-hover-${effect} ${className}`}
       style={{ color, textShadow: `0 2px 0 ${glow}22` }}
       data-testid={testid}
     >
@@ -178,7 +179,7 @@ function BrandSpotlightText({ text, color, glow, effect, testid }: {
   );
 }
 
-export function Logo({ light = false, preview }: { light?: boolean; preview?: Pick<SiteSettings, "brand_name" | "brand_tag" | "logo_url" | "brand_header_config"> }) {
+export function Logo({ light = false, compact = false, preview }: { light?: boolean; compact?: boolean; preview?: Pick<SiteSettings, "brand_name" | "brand_tag" | "logo_url" | "brand_header_config"> }) {
   const { data: site } = useSite();
   const { data: publicSettings } = usePublicSiteSettings();
   const { data: tenant } = useQuery({ queryKey: ["tenant-resolve", window.location.host, new URLSearchParams(window.location.search).get("tenant")], queryFn: () => apiGet<{status:string;brand_name?:string;logo_url?:string;primary_color?:string}>(`/tenant/resolve${new URLSearchParams(window.location.search).get("tenant")?`?tenant=${encodeURIComponent(new URLSearchParams(window.location.search).get("tenant")!)}`:""}`), staleTime: 60_000 });
@@ -204,32 +205,33 @@ export function Logo({ light = false, preview }: { light?: boolean; preview?: Pi
   };
   const faces = ["front", "back", "right", "left", "top", "bottom"];
   return (
-    <Link to="/" className="group flex min-w-0 items-center gap-3" data-testid="brand-logo" aria-label={`${name}${tagline ? ` — ${tagline}` : ""}`}>
+    <Link to="/" className={`group flex min-w-0 items-center ${compact ? "gap-2 sm:gap-3" : "gap-3"}`} data-testid="brand-logo" aria-label={`${name}${tagline ? ` — ${tagline}` : ""}`}>
       <div
-        className="brand-logo-scene shrink-0"
+        className={`brand-logo-scene shrink-0 ${compact ? "header-brand-logo-scene" : ""}`}
         onMouseMove={onLogoMove}
         onMouseLeave={() => setTilt({ x: 0, y: 0 })}
         style={{ transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)` }}
         data-animation-style={animation}
         aria-hidden="true"
       >
-        <div className={`brand-logo-cube brand-logo-${animation}`} style={{ animationDuration: `${9 / Math.max(0.3, speed)}s` }}>
+        <div className={`brand-logo-cube brand-logo-${animation} ${compact ? "header-brand-logo-cube" : ""}`} style={{ animationDuration: `${9 / Math.max(0.3, speed)}s` }}>
           {faces.map((face, index) => (
-            <span key={face} className={`brand-logo-face brand-logo-face-${face}`} style={{ backgroundImage: `linear-gradient(145deg, ${gradient1}E8, ${gradient2}D8)` }}>
+            <span key={face} className={`brand-logo-face brand-logo-face-${face} ${compact ? `header-brand-logo-face-${face}` : ""}`} style={{ backgroundImage: `linear-gradient(145deg, ${gradient1}E8, ${gradient2}D8)` }}>
               {image
-                ? <img src={image} alt="" className="size-7 rounded-lg object-contain" loading={index === 0 ? "eager" : "lazy"} />
-                : <span className="font-heading text-lg font-black text-white drop-shadow-lg">{monogram}</span>}
+                ? <img src={image} alt="" className={`${compact ? "size-5 sm:size-6" : "size-7"} rounded-lg object-contain`} loading={index === 0 ? "eager" : "lazy"} />
+                : <span className={`font-heading font-black text-white drop-shadow-lg ${compact ? "text-sm sm:text-base" : "text-lg"}`}>{monogram}</span>}
             </span>
           ))}
         </div>
       </div>
-      <span className="flex min-w-0 flex-col justify-center gap-1">
+      <span className={`flex min-w-0 flex-col justify-center gap-1 ${compact ? "max-w-[calc(100vw-11rem)] sm:max-w-[360px]" : ""}`}>
         <BrandSpotlightText
           text={name}
           color={header?.title_color || (light ? "#FFFFFF" : "#0F172A")}
           glow={header?.spotlight_color || "#22D3EE"}
           effect={header?.text_hover_animation || "cursor-spotlight"}
           testid="brand-name"
+          className={compact ? "block truncate text-sm font-bold sm:text-xl" : ""}
         />
         {tagline && <BrandSpotlightText
           text={tagline}
@@ -237,6 +239,7 @@ export function Logo({ light = false, preview }: { light?: boolean; preview?: Pi
           glow={header?.spotlight_color || "#22D3EE"}
           effect={header?.text_hover_animation || "cursor-spotlight"}
           testid="brand-tag"
+          className={compact ? "hidden sm:block" : ""}
         />}
       </span>
     </Link>
@@ -513,19 +516,20 @@ function UserArea() {
   }
   const hasAdminPanel = isControlPanelUser(me);
   return (
-    <div className="flex items-center gap-2">
-      {hasAdminPanel && <Link to="/admin" data-testid="header-admin-panel" aria-label="Open Admin Panel" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-800 bg-gradient-to-r from-indigo-700 to-violet-700 px-2 py-2 text-[10px] font-black text-white shadow-md shadow-indigo-900/20 transition hover:-translate-y-0.5 hover:shadow-lg sm:gap-1.5 sm:px-3 sm:text-[11px]"><ShieldCheck className="size-4"/><span>Admin Panel</span></Link>}
-      {isUiControlEnabled(siteSettings?.ui_controls, "header_coin_wallet") && <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2.5 py-2 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3"><Coins className="size-4 text-amber-500" /><span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"} {uiControlLabel(siteSettings?.ui_controls, "header_coin_wallet")}</span></Link>}
-      <AlertBell />
+    <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+      {hasAdminPanel && <Link to="/admin" data-testid="header-admin-panel" aria-label="Open Admin Panel" className="hidden shrink-0 items-center gap-1 rounded-full border border-indigo-800 bg-gradient-to-r from-indigo-700 to-violet-700 px-2 py-2 text-[10px] font-black text-white shadow-md shadow-indigo-900/20 transition hover:-translate-y-0.5 hover:shadow-lg sm:inline-flex sm:gap-1.5 sm:px-3 sm:text-[11px]"><ShieldCheck className="size-4"/><span>Admin Panel</span></Link>}
+      {isUiControlEnabled(siteSettings?.ui_controls, "header_coin_wallet") && <Link to="/wallet" data-testid="header-coin-pill" title="Open KapaCoins Wallet" className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 px-2 py-1 text-[11px] font-black text-amber-900 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:px-3 sm:py-2 sm:text-xs"><Coins className="size-4 shrink-0 text-amber-500 max-[430px]:hidden" /><span>{coinData?.wallet.balance?.toLocaleString("en-IN")??"0"}<span className="hidden sm:inline"> {uiControlLabel(siteSettings?.ui_controls, "header_coin_wallet")}</span></span></Link>}
+      <div className="hidden sm:block"><AlertBell /></div>
       <DropdownMenu>
-        <DropdownMenuTrigger data-testid="header-user-menu" className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">
+        <DropdownMenuTrigger data-testid="header-user-menu" aria-label="Open user profile menu" className="grid size-8 shrink-0 place-items-center rounded-full border border-slate-200 bg-white p-0 outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-sky-200">
           <span className="flex size-8 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-emerald-500 font-heading text-sm font-bold text-white">{me.name.slice(0, 1).toUpperCase()}</span>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuContent align="end" collisionPadding={8} className="w-72 max-w-[calc(100vw-1rem)]">
           <div className="px-3 py-2"><p className="text-sm font-semibold text-slate-900">{hasAdminPanel ? "Super Admin" : me.name}</p><p className="truncate text-xs text-slate-500">{me.email}</p></div>
           {hasAdminPanel && <DropdownMenuItem className="my-1 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-violet-50 p-0 text-indigo-950 focus:bg-indigo-100 focus:text-indigo-950" render={<Link to="/admin" data-testid="menu-admin-control-panel" className="flex w-full items-center gap-3 px-3 py-3 font-black"><span className="grid size-9 place-items-center rounded-lg bg-indigo-700 text-white shadow-sm"><ShieldCheck className="size-5"/></span><span className="min-w-0 flex-1"><span className="block">Super Admin Control Panel</span><span className="mt-0.5 block text-[10px] font-semibold text-indigo-700">Manage the KapaGlobal platform</span></span><ArrowUpRight className="size-4"/></Link>} />}
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link to="/dashboard" data-testid="menu-workspace"><LayoutDashboard className="size-4" /> My Workspace (Dashboard &amp; Analytics)</Link>} />
+          <DropdownMenuItem render={<Link to="/wallet" data-testid="menu-wallet"><Coins className="size-4" /> Wallet</Link>} />
           <DropdownMenuItem data-testid="menu-change-password" onClick={() => setPwOpen(true)}><KeyRound className="size-4" /> Change Password</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem data-testid="header-logout-button" variant="destructive" onClick={() => void endSession("/")}><LogOut className="size-4" /> Log out</DropdownMenuItem>
@@ -540,7 +544,7 @@ function AppearanceStudio({ selectedId, themes, label, onSelect }: { selectedId:
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger aria-label={`Open ${label}`} title={label} className="grid size-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:text-sky-700">
+      <PopoverTrigger aria-label={`Open ${label}`} title={label} className="grid size-7 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:text-sky-700 sm:size-8">
         <Palette className="size-4" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-4">
@@ -598,17 +602,18 @@ export function SiteHeader() {
           </div>
         </div>
       )}
-      <header className="relative flex min-h-16 items-center justify-between gap-3 px-4 py-2 backdrop-blur-xl sm:px-6" style={{ background: `${appearance.navbar}D9` }}>
-        <div className="min-w-0 max-w-[42vw] shrink-0 lg:max-w-[360px]"><Logo /></div>
+      <header className="relative flex w-full max-w-full min-h-16 items-center justify-between gap-1 overflow-visible px-2 py-2 backdrop-blur-xl sm:gap-2 sm:px-4" style={{ background: `${appearance.navbar}D9` }}>
+        <div className="min-w-0 max-w-[38vw] shrink sm:max-w-[360px]"><Logo compact /></div>
         <DesktopNav />
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {isUiControlEnabled(publicSettings?.ui_controls ?? site?.ui_controls, "header_theme_wheel") && <AppearanceStudio selectedId={appearanceId} themes={themes} label={uiControlLabel(publicSettings?.ui_controls ?? site?.ui_controls, "header_theme_wheel")} onSelect={selectAppearance} />}
           <UserArea />
           <div className="hidden 2xl:block"><InstallAppButton compact /></div>
           <Sheet open={open} onOpenChange={setOpen}>
-            <SheetTrigger data-testid="header-mobile-menu" className="rounded-full border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="size-5" /></SheetTrigger>
+            <SheetTrigger data-testid="header-mobile-menu" aria-label="Open mobile menu" className="grid size-8 shrink-0 place-items-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="size-4" /></SheetTrigger>
             <SheetContent side="right" className="w-80 overflow-y-auto p-5">
               <SheetTitle><Logo /></SheetTitle>
+              <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2"><span className="text-sm font-bold text-slate-700">Notifications</span><AlertBell /></div>
               <MobileNav onNavigate={() => setOpen(false)} />
               <div className="mt-4"><InstallAppButton /></div>
             </SheetContent>
