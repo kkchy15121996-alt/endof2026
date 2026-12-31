@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
 import { APPEARANCE_THEMES, applyAppearanceTheme, applyPalette, getAppearanceTheme, getEnabledAppearanceThemes } from "@/lib/appearanceThemes";
 import type { SiteSettings } from "@/lib/types";
+import type { EcosystemHubs } from "@/lib/ecosystem";
 
 export function useSite() {
   return useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site"), staleTime: 60_000, retry: false });
@@ -24,6 +25,7 @@ export interface PublicSiteSettings {
   ui_controls?: Record<string, boolean | string | undefined>;
   theme_presets?: SiteSettings["theme_presets"];
   portal_acl?: SiteSettings["portal_acl"];
+  ecosystem_hubs?: EcosystemHubs;
   ui_studio?: {
     preset: string;
     primary_accent: string;

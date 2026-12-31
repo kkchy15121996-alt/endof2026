@@ -47,6 +47,7 @@ import SiteControlStudio from "@/components/admin/SiteControlStudio";
 import PrintPublishStudio from "@/components/admin/PrintPublishStudio";
 import ExamRulePresetEditor from "@/components/ExamRulePresetEditor";
 import { EXAM_PRESETS, type ExamRules } from "@/lib/examPresets";
+import EcosystemHubAdmin from "@/components/admin/EcosystemHubAdmin";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -1888,7 +1889,7 @@ export default function Admin() {
       overview: "group-00", business: "group-00", radar: "group-00", customers: "group-00", gst: "group-00",
       tests: "group-01", questions: "group-01", mains: "group-01", materials: "group-01", pdf: "group-01", "nta-engine": "group-01", ca: "group-01", desks: "group-01", desk_posts: "group-01", "eligibility-rules": "group-01", "official-alerts": "group-01",
       reels: "group-02", "reel-quiz-diagnostics": "group-02", "partner-teachers": "group-02", "affiliate-studio": "group-02",
-      courses: "group-03", "batch-settlements": "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03",
+      courses: "group-03", "batch-settlements": "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03", "ecosystem-growth": "group-03",
       "theme-studio": "group-04", "brand-footer-app": "group-04", "brand-header": "group-04", "login-slider": "group-04", "footer-studio": "group-04", "exam-hero": "group-04", site: "group-04",
       roles: "group-05", "auth-keys": "group-05", account: "group-05", "site-controls": "group-05", "help-support": "group-05",
       "saas-tenants": "group-06", media: "group-06", "print-publish": "group-06",
@@ -1904,7 +1905,7 @@ export default function Admin() {
     { id: "group-00", title: "00 · Overview & Live Analytics", items: [["overview", "Live KPI Workspace", "overview"], ["business", "Business & Revenue Analytics", "analytics"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["gst", "GST & Invoice Settings", "gst"]] },
     { id: "group-01", title: "01 · Learning, Folders & Official Alerts", items: [["tests", "Categories, Sub-Exams & Folders", "tests"], ["questions", "Master Question Bank", "tests"], ["mains", "Mains Questions", "mains-material"], ["materials", "Study Materials", "mains-material"], ["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"], ["nta-engine", "CBT Templates, Timers & Rules", "tests"], ["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
     { id: "group-02", title: "02 · Reels, Partners & Affiliate Studio", items: [["reels", "Reels, Approvals & Channel Sync", "tests"], ["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"], ["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "Affiliate, Seller Sync & Settlement Studio", "partners"]] },
-    { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["batch-settlements", "Teacher Course Sales & Settlements", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
+    { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["batch-settlements", "Teacher Course Sales & Settlements", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"], ["ecosystem-growth", "Booksdom & KapaMart Growth / Franchise Hub", "saas"]] },
     { id: "group-04", title: "04 · Branding, Appearance & Page Studio", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"]] },
     { id: "group-05", title: "05 · Admin, Security & Access Controls", items: [["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["site-controls", "Dynamic Buttons & Partner Portal Permissions", "theme"], ["help-support", "Help, Visual Guides, Tickets & Callbacks", "roles"], ["account", "Admin Password", "account"]] },
     { id: "group-06", title: "06 · Print & Publish, Tenants & Media", items: [["print-publish", "Print & Publish POD Studio", "theme"], ["saas-tenants", "Client Approvals & Domains", "saas"], ["media", "Media Library", "media"]] },
@@ -1936,7 +1937,7 @@ export default function Admin() {
         <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
           <TabsList className="flex h-auto w-full min-w-0 flex-col items-stretch justify-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-4" data-testid="admin-control-sidebar">
             {folders.map((folder) => {
-              const items = folder.items.filter(([, , module]) => canView(module));
+              const items = folder.items.filter(([id, , module]) => canView(module) && (id !== "ecosystem-growth" || me.email.toLowerCase() === "kkchy15121996@gmail.com"));
               if (!items.length && me.role !== "admin") return null;
               const expanded = Boolean(openFolders[folder.id]);
               const colors: Record<string, string> = {
@@ -1986,6 +1987,7 @@ export default function Admin() {
         <TabsContent value="saas-tenants" className="mt-6"><SaasTenantAdmin /></TabsContent>
         <TabsContent value="offers-coins" className="mt-6"><AdminCoins /></TabsContent>
         <TabsContent value="commerce" className="mt-6"><AdminCommerce /></TabsContent>
+        <TabsContent value="ecosystem-growth" className="mt-6">{me.email.toLowerCase() === "kkchy15121996@gmail.com" ? <EcosystemHubAdmin /> : <div className={card + " text-sm text-slate-500"}>Super Admin access is required for ecosystem hub settings and lead records.</div>}</TabsContent>
         <TabsContent value="official-alerts" className="mt-6"><OfficialAlertsAdmin /></TabsContent>
         <TabsContent value="mains" className="mt-6"><CrudSection collection="mains_questions" title="Mains Questions" fields={MAINS_FIELDS} display={(r) => ({ primary: String(r.question_text), secondary: `${r.date} · ${r.paper} · ${r.marks} marks` })} /></TabsContent>
         <TabsContent value="materials" className="mt-6"><CrudSection collection="materials" title="Study Material" fields={MAT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ${r.subject}` })}

@@ -19,6 +19,8 @@ export const SITE_UI_CONTROLS = [
   { key: "footer_print_tracking", label: "Track Print Order", area: "Site footer" },
   { key: "footer_live_demo", label: "Live Demo", area: "Site footer" },
   { key: "footer_help_support", label: "Help & Support", area: "Site footer" },
+  { key: "footer_booksdom", label: "Booksdom", area: "Site footer" },
+  { key: "footer_kapamart", label: "KapaMart", area: "Site footer" },
   { key: "login_demo_button", label: "1-Click Demo Student Login →", area: "Login page" },
   { key: "login_google_button", label: "Continue with Google", area: "Login page" },
 ] as const;

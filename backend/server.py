@@ -488,6 +488,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     print_publish: dict | None = None
     tax_rules: dict | None = None
     help_settings: dict | None = None
+    ecosystem_hubs: dict | None = None
 
 
 PRINT_PUBLISH_DEFAULTS = {
@@ -533,6 +534,22 @@ class PrintQuoteIn(BaseModel):
     lamination: str = Field(default="none", pattern=r"^(none|cover|both_sides)$")
     pincode: str = Field(default="", max_length=12)
     coins_to_redeem: int = Field(default=0, ge=0, le=100000)
+
+
+class EcosystemLeadIn(BaseModel):
+    brand: str = Field(pattern=r"^(booksdom|kapamart)$")
+    lead_type: str = Field(pattern=r"^(seller|franchise)$")
+    name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=8, max_length=24)
+    email: str = Field(default="", max_length=254)
+    city: str = Field(default="", max_length=100)
+    organization: str = Field(default="", max_length=160)
+    details: str = Field(default="", max_length=2000)
+
+
+class EcosystemLeadStatusIn(BaseModel):
+    lead_id: str = Field(min_length=1, max_length=80)
+    status: str = Field(pattern=r"^(New|Contacted|Approved|Partnered)$")
 
 
 class PrintOrderIn(BaseModel):
@@ -794,6 +811,8 @@ UI_CONTROL_LABELS = {
     "footer_print_partner": "Print & Publish Partner",
     "footer_live_demo": "Live Demo",
     "footer_help_support": "Help & Support",
+    "footer_booksdom": "Booksdom",
+    "footer_kapamart": "KapaMart",
     "login_demo_button": "1-Click Demo Student Login →",
     "login_google_button": "Continue with Google",
 }
@@ -909,6 +928,38 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
         "hero_headline": "Share good finds. Earn on verified orders.",
         "default_creator_commission_share_pct": 60,
         "minimum_payout_inr": 500,
+    },
+    "ecosystem_hubs": {
+        "booksdom": {
+            "headline": "Books, learning supplies and wholesale buying—made simple.",
+            "subheadline": "Shop trusted study essentials or grow your publishing and distribution business.",
+            "website_url": "https://booksdom.com/",
+            "reels": [
+                {"title": "Wholesale unboxing", "youtube_id": "", "caption": "See how bulk orders are prepared."},
+                {"title": "School & coaching supply", "youtube_id": "", "caption": "Plan a dependable institutional supply."},
+                {"title": "Seller payouts", "youtube_id": "", "caption": "A walkthrough for publishers and sellers."},
+            ],
+            "products": [
+                {"title": "Competitive Exam Starter Set", "category": "Exam Books", "price": 499, "image_url": "", "url": "https://booksdom.com/", "coin_reward": 25},
+                {"title": "Classroom & Coaching Bulk Pack", "category": "Wholesale", "price": 1499, "image_url": "", "url": "https://booksdom.com/", "coin_reward": 50},
+                {"title": "New Arrivals Collection", "category": "New Arrivals", "price": 299, "image_url": "", "url": "https://booksdom.com/", "coin_reward": 15},
+            ],
+        },
+        "kapamart": {
+            "headline": "Everyday essentials, closer and quicker.",
+            "subheadline": "Discover local grocery deals, student packs and neighborhood seller opportunities.",
+            "website_url": "https://kapamart.in/",
+            "reels": [
+                {"title": "Fast local delivery", "youtube_id": "", "caption": "A look at the neighborhood delivery journey."},
+                {"title": "Kirana partner onboarding", "youtube_id": "", "caption": "Bring a local store online."},
+                {"title": "Dark-store operations", "youtube_id": "", "caption": "Explore picking and dispatch workflows."},
+            ],
+            "products": [
+                {"title": "Grocery & Fresh Essentials", "category": "Grocery", "price": 399, "image_url": "", "url": "https://kapamart.in/", "coin_reward": 20},
+                {"title": "Student Hostel Pack", "category": "Student Packs", "price": 699, "image_url": "", "url": "https://kapamart.in/", "coin_reward": 35},
+                {"title": "Daily Essentials Deal", "category": "Best Sellers", "price": 249, "image_url": "", "url": "https://kapamart.in/", "coin_reward": 15},
+            ],
+        },
     },
     "ui_controls": {
         **{key: True for key in UI_CONTROL_LABELS},
@@ -1103,6 +1154,15 @@ def _public_site_settings_response(
     out["tax_rules"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(saved_tax if isinstance(saved_tax, dict) else {})}
     saved_help = values.get("help_settings")
     out["help_settings"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["help_settings"], **(saved_help if isinstance(saved_help, dict) else {})}
+    saved_ecosystem = values.get("ecosystem_hubs")
+    if isinstance(saved_ecosystem, dict):
+        out["ecosystem_hubs"] = {
+            brand: {
+                **PUBLIC_SITE_SETTINGS_DEFAULTS["ecosystem_hubs"][brand],
+                **(saved_ecosystem.get(brand) if isinstance(saved_ecosystem.get(brand), dict) else {}),
+            }
+            for brand in ("booksdom", "kapamart")
+        }
     out["apk_download_count"] = download_count
     return out
 
@@ -1115,6 +1175,97 @@ def _valid_https_url(value: object) -> bool:
         return parsed.scheme.lower() == "https" and bool(parsed.netloc)
     except (TypeError, ValueError):
         return False
+
+
+def _validate_ecosystem_hubs(value: object) -> dict:
+    if not isinstance(value, dict) or set(value) != {"booksdom", "kapamart"}:
+        raise HTTPException(422, "ecosystem_hubs must define booksdom and kapamart")
+    normalized: dict[str, dict] = {}
+    for brand, domain in (("booksdom", "booksdom.com"), ("kapamart", "kapamart.in")):
+        config = value[brand]
+        if not isinstance(config, dict):
+            raise HTTPException(422, f"ecosystem_hubs.{brand} must be an object")
+
+        def text(field: str, limit: int, default: str = "") -> str:
+            raw = config.get(field, default)
+            if not isinstance(raw, str) or len(raw) > limit:
+                raise HTTPException(422, f"Invalid ecosystem_hubs.{brand}.{field}")
+            return raw.strip()
+
+        website_url = text("website_url", 1000)
+        try:
+            parsed_website = urlparse(website_url)
+            hostname = (parsed_website.hostname or "").lower().rstrip(".")
+            valid_website = (
+                parsed_website.scheme.lower() == "https"
+                and hostname in {domain, f"www.{domain}"}
+                and not parsed_website.username
+                and not parsed_website.password
+                and parsed_website.port in (None, 443)
+            )
+        except (TypeError, ValueError):
+            valid_website = False
+        if not valid_website:
+            raise HTTPException(422, f"ecosystem_hubs.{brand}.website_url must use https://{domain}")
+
+        reels_in = config.get("reels", [])
+        if not isinstance(reels_in, list) or len(reels_in) > 12:
+            raise HTTPException(422, f"ecosystem_hubs.{brand}.reels must contain at most 12 items")
+        reels = []
+        for item in reels_in:
+            if not isinstance(item, dict):
+                raise HTTPException(422, "Each ecosystem reel must be an object")
+            title = item.get("title", "")
+            youtube_id = item.get("youtube_id", "")
+            caption = item.get("caption", "")
+            if not isinstance(title, str) or not title.strip() or len(title) > 120:
+                raise HTTPException(422, "Each ecosystem reel needs a title of at most 120 characters")
+            if not isinstance(youtube_id, str) or (youtube_id and not re.fullmatch(r"[A-Za-z0-9_-]{11}", youtube_id)):
+                raise HTTPException(422, "YouTube reel IDs must be 11-character video IDs")
+            if not isinstance(caption, str) or len(caption) > 500:
+                raise HTTPException(422, "Ecosystem reel captions must be at most 500 characters")
+            reels.append({"title": title.strip(), "youtube_id": youtube_id, "caption": caption.strip()})
+
+        products_in = config.get("products", [])
+        if not isinstance(products_in, list) or len(products_in) > 40:
+            raise HTTPException(422, f"ecosystem_hubs.{brand}.products must contain at most 40 items")
+        products = []
+        for item in products_in:
+            if not isinstance(item, dict):
+                raise HTTPException(422, "Each ecosystem product must be an object")
+            title = item.get("title", "")
+            category = item.get("category", "")
+            image_url = item.get("image_url", "")
+            product_url = item.get("url", website_url)
+            price = item.get("price", 0)
+            reward = item.get("coin_reward", 0)
+            if not isinstance(title, str) or not title.strip() or len(title) > 120:
+                raise HTTPException(422, "Each ecosystem product needs a title of at most 120 characters")
+            if not isinstance(category, str) or len(category) > 100:
+                raise HTTPException(422, "Ecosystem product category is too long")
+            for field, url_value in (("image_url", image_url), ("url", product_url)):
+                if not isinstance(url_value, str) or len(url_value) > 3000 or (url_value and not _valid_https_url(url_value)):
+                    raise HTTPException(422, f"Ecosystem product {field} must be an HTTPS URL")
+            if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 <= price <= 5_000_000:
+                raise HTTPException(422, "Ecosystem product price must be between 0 and 5,000,000")
+            if isinstance(reward, bool) or not isinstance(reward, int) or not 0 <= reward <= 100_000:
+                raise HTTPException(422, "Ecosystem product coin reward is invalid")
+            products.append({
+                "title": title.strip(),
+                "category": category.strip(),
+                "price": round(float(price), 2),
+                "image_url": image_url.strip(),
+                "url": product_url.strip(),
+                "coin_reward": reward,
+            })
+        normalized[brand] = {
+            "headline": text("headline", 180),
+            "subheadline": text("subheadline", 500),
+            "website_url": website_url,
+            "reels": reels,
+            "products": products,
+        }
+    return normalized
 
 
 def _validated_render_deploy_hook(value: object) -> str | None:
@@ -2254,6 +2405,56 @@ async def get_public_site_settings():
     )
 
 
+@app.post("/api/ecosystem/leads")
+async def create_ecosystem_lead(
+    body: EcosystemLeadIn,
+    user: dict | None = Depends(_current_user_optional),
+):
+    phone = body.phone.strip()
+    if not re.fullmatch(r"[0-9+() -]{8,24}", phone) or len(re.sub(r"\D", "", phone)) < 8:
+        raise HTTPException(422, "Enter a valid contact phone number")
+    email = body.email.strip().lower()
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(422, "Enter a valid email address")
+    lead = {
+        "id": str(uuid.uuid4()),
+        "brand": body.brand,
+        "lead_type": body.lead_type,
+        "name": body.name.strip(),
+        "phone": phone,
+        "email": email,
+        "city": body.city.strip(),
+        "organization": body.organization.strip(),
+        "details": body.details.strip(),
+        "status": "New",
+        "user_id": str(user.get("id", "")) if user else "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "source_page": f"/ecosystem/{body.brand}",
+    }
+    await db.ecosystem_leads.insert_one(lead)
+    return {"ok": True, "lead_id": lead["id"], "status": lead["status"]}
+
+
+@app.get("/api/admin/ecosystem/leads")
+async def admin_ecosystem_leads(_admin: dict = Depends(_require_super_admin)):
+    leads = await db.ecosystem_leads.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    return {"leads": jsonable_encoder(leads)}
+
+
+@app.put("/api/admin/ecosystem/leads")
+async def update_ecosystem_lead_status(
+    body: EcosystemLeadStatusIn,
+    _admin: dict = Depends(_require_super_admin),
+):
+    result = await db.ecosystem_leads.update_one(
+        {"id": body.lead_id},
+        {"$set": {"status": body.status, "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if not result.matched_count:
+        raise HTTPException(404, "Ecosystem lead not found")
+    return {"ok": True, "lead_id": body.lead_id, "status": body.status}
+
+
 async def _print_publish_settings() -> dict:
     saved = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "print_publish": 1}) or {}
     configured = saved.get("print_publish")
@@ -3229,10 +3430,12 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
-    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl", "help_settings")):
+    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl", "help_settings", "ecosystem_hubs")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
-            raise HTTPException(status_code=403, detail="super admin access only for marketplace and affiliate settings")
+            raise HTTPException(status_code=403, detail="super admin access only for marketplace, affiliate, and ecosystem hub settings")
+    if "ecosystem_hubs" in updates:
+        updates["ecosystem_hubs"] = _validate_ecosystem_hubs(updates["ecosystem_hubs"])
     if "help_settings" in updates:
         patch = updates["help_settings"]
         if not isinstance(patch, dict):

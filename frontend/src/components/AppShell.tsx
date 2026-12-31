@@ -77,6 +77,8 @@ function FooterPartnerLinks({ controls, highlighted, helpRole }: { controls?: Si
     {isUiControlEnabled(controls, "footer_print_tracking") && <Link to="/print-publish/track" onClick={scrollToTop} data-testid="footer-print-tracking" className={`rounded-full font-semibold text-sky-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_print_tracking")}</Link>}
     {isUiControlEnabled(controls, "footer_live_demo") && <Link to="/demo" onClick={scrollToTop} data-testid="footer-live-demo" className={`rounded-full font-semibold text-amber-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_live_demo")}</Link>}
     {isUiControlEnabled(controls, "footer_help_support") && <Link to={`/help?role=${helpRole}`} onClick={scrollToTop} data-testid="footer-help-support" className={`rounded-full font-black text-cyan-200 transition-shadow hover:text-white ${highlightClass}`}>{uiControlLabel(controls, "footer_help_support")}</Link>}
+    {isUiControlEnabled(controls, "footer_booksdom") && <Link to="/ecosystem/booksdom" onClick={scrollToTop} data-testid="footer-booksdom" className={`rounded-full bg-amber-300 px-3 py-1.5 font-black text-slate-950 shadow-md shadow-amber-300/20 transition hover:bg-amber-200 ${highlightClass}`}>{uiControlLabel(controls, "footer_booksdom")}</Link>}
+    {isUiControlEnabled(controls, "footer_kapamart") && <Link to="/ecosystem/kapamart" onClick={scrollToTop} data-testid="footer-kapamart" className={`rounded-full bg-lime-300 px-3 py-1.5 font-black text-slate-950 shadow-md shadow-lime-300/20 transition hover:bg-lime-200 ${highlightClass}`}>{uiControlLabel(controls, "footer_kapamart")}</Link>}
   </>;
 }
 

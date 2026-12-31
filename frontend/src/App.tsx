@@ -39,6 +39,7 @@ import PrintOrderTrack from "@/pages/PrintOrderTrack";
 import HelpCenter from "@/pages/HelpCenter";
 import { DemoHub } from "@/pages/Demo";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
+import EcosystemHub from "@/pages/EcosystemHub";
 import { API_BASE, apiPost, wakeBackend } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { useQuery } from "@tanstack/react-query";
@@ -161,6 +162,8 @@ export default function App() {
       <Route path="/print-publish" element={<AppShell><PrintPublish /></AppShell>} />
       <Route path="/print-publish/partner" element={<AppShell><PrintPartner /></AppShell>} />
       <Route path="/print-publish/track" element={<AppShell><PrintOrderTrack /></AppShell>} />
+      <Route path="/ecosystem/booksdom" element={<AppShell><EcosystemHub brand="booksdom" /></AppShell>} />
+      <Route path="/ecosystem/kapamart" element={<AppShell><EcosystemHub brand="kapamart" /></AppShell>} />
       <Route path="/demo" element={<AppShell><DemoHub /></AppShell>} />
       <Route path="/saas" element={<AppShell><Saas /></AppShell>} />
       <Route path="/mains-evaluator" element={<AppShell><MainsEvaluator /></AppShell>} />
