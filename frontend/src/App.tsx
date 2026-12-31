@@ -40,7 +40,7 @@ import HelpCenter from "@/pages/HelpCenter";
 import { DemoHub } from "@/pages/Demo";
 import { MyOrders, OrderTracking } from "@/pages/Orders";
 import EcosystemHub from "@/pages/EcosystemHub";
-import { API_BASE, apiPost, wakeBackend } from "@/lib/api";
+import { API_BASE, apiPost, getAuthHeaders, wakeBackend } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
@@ -52,7 +52,7 @@ function PageActivityTracker() {
   useEffect(() => {
     if (!me) return;
     const started = Date.now();
-    const page = `${location.pathname}${location.search}`.slice(0, 300);
+    const page = location.pathname.slice(0, 300);
     let sent = false;
     const finish = () => {
       if (sent) return;
@@ -70,7 +70,134 @@ function PageActivityTracker() {
       window.removeEventListener("pagehide", finish);
       finish();
     };
-  }, [location.key, location.pathname, location.search, me]);
+  }, [location.key, location.pathname, me]);
+  return null;
+}
+
+type JourneyPage = {
+  path: string;
+  title: string;
+  entered_at: string;
+  dwell_seconds: number;
+  action_clicked: string;
+};
+
+let fallbackJourneySessionId = "";
+function journeySessionId(): string {
+  try {
+    const stored = sessionStorage.getItem("kg_journey_session");
+    if (stored) return stored;
+    const created = crypto.randomUUID().replace(/-/g, "");
+    sessionStorage.setItem("kg_journey_session", created);
+    return created;
+  } catch {
+    fallbackJourneySessionId ||= crypto.randomUUID().replace(/-/g, "");
+    return fallbackJourneySessionId;
+  }
+}
+
+function VisitorJourneyTracker() {
+  const location = useLocation();
+  useEffect(() => {
+    if (navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true) return;
+    if (/^\/(admin|login|super-admin-login|reset-password|checkout|orders|wallet)(\/|$)/i.test(location.pathname)) return;
+
+    const params = new URLSearchParams(location.search);
+    const safeCampaign = (value: string | null) => (value || "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 120);
+    let utmSource = "";
+    let utmCampaign = "";
+    try {
+      utmSource = sessionStorage.getItem("kg_utm_source") || "";
+      utmCampaign = sessionStorage.getItem("kg_utm_campaign") || "";
+      if (params.has("utm_source")) {
+        utmSource = safeCampaign(params.get("utm_source"));
+        sessionStorage.setItem("kg_utm_source", utmSource);
+      }
+      if (params.has("utm_campaign")) {
+        utmCampaign = safeCampaign(params.get("utm_campaign"));
+        sessionStorage.setItem("kg_utm_campaign", utmCampaign);
+      }
+    } catch (error) {
+      console.warn("Could not retain campaign attribution for this tab", error);
+    }
+
+    const path = location.pathname.slice(0, 300) || "/";
+    const now = Date.now();
+    const current: { path: string; title: string; enteredAt: number; action: string } = {
+      path,
+      title: document.title.slice(0, 160),
+      enteredAt: now,
+      action: "",
+    };
+    const queue: JourneyPage[] = [];
+    let lastAddedEntryAt = -1;
+    const addCurrent = () => {
+      if (lastAddedEntryAt === current.enteredAt) return;
+      const dwell = Math.min(7200, Math.max(0, Math.floor((Date.now() - current.enteredAt) / 1000)));
+      queue.push({
+        path: current.path,
+        title: current.title,
+        entered_at: new Date(current.enteredAt).toISOString(),
+        dwell_seconds: dwell,
+        action_clicked: current.action,
+      });
+      lastAddedEntryAt = current.enteredAt;
+      if (queue.length > 200) queue.splice(0, queue.length - 200);
+    };
+    const flush = async () => {
+      if (!queue.length) return;
+      const page_timeline = queue.splice(0, 10);
+      try {
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${API_BASE}/analytics/journey-beacon`, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: journeySessionId(),
+            utm_source: utmSource,
+            utm_campaign: utmCampaign,
+            referrer_url: document.referrer,
+            device_type: window.matchMedia("(max-width: 767px)").matches ? "Mobile" : window.matchMedia("(pointer: coarse)").matches ? "Tablet" : "Desktop",
+            page_timeline,
+          }),
+          keepalive: true,
+        });
+        if (!response.ok) throw new Error(`Journey beacon returned ${response.status}`);
+      } catch (error) {
+        queue.unshift(...page_timeline);
+        console.warn("Could not save visitor journey", error);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        addCurrent();
+        void flush();
+      } else {
+        current.enteredAt = Date.now();
+        lastAddedEntryAt = -1;
+      }
+    };
+    const onPageHide = () => {
+      addCurrent();
+      void flush();
+    };
+    const onClick = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target.closest("a,button") : null;
+      if (!target) return;
+      const anchor = target instanceof HTMLAnchorElement ? target : null;
+      current.action = anchor ? `link:${new URL(anchor.href, window.location.href).pathname}` : "button";
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      addCurrent();
+      void flush();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [location.key, location.pathname, location.search]);
   return null;
 }
 
@@ -134,6 +261,7 @@ export default function App() {
     <>
     <ScrollToTop />
     <PageActivityTracker />
+    <VisitorJourneyTracker />
     <TenantStatusGate />
     <Routes>
       <Route path="/" element={<HomeRoute />} />

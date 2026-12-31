@@ -553,6 +553,31 @@ class EcosystemLeadStatusIn(BaseModel):
     status: str = Field(pattern=r"^(New|Contacted|Approved|Partnered)$")
 
 
+class JourneyPageIn(BaseModel):
+    path: str = Field(min_length=1, max_length=300)
+    title: str = Field(default="", max_length=160)
+    entered_at: datetime
+    dwell_seconds: int = Field(default=0, ge=0, le=7200)
+    action_clicked: str = Field(default="", max_length=100)
+
+
+class JourneyBeaconIn(BaseModel):
+    session_id: str = Field(min_length=16, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    utm_source: str = Field(default="", max_length=100)
+    utm_campaign: str = Field(default="", max_length=120)
+    referrer_url: str = Field(default="", max_length=2000)
+    device_type: str = Field(pattern=r"^(Mobile|Tablet|Desktop)$")
+    page_timeline: list[JourneyPageIn] = Field(min_length=1, max_length=10)
+
+
+class CrmJourneyUpdateIn(BaseModel):
+    pipeline_stage: str | None = Field(default=None, pattern=r"^(New|Contacted|Quote/Demo Sent|KYC/Negotiation|Converted|Closed)$")
+    team_assignment: str | None = Field(default=None, max_length=100)
+    priority: str | None = Field(default=None, pattern=r"^(Hot|Warm|Normal)$")
+    next_follow_up_at: datetime | None = None
+    call_note: str | None = Field(default=None, max_length=2000)
+
+
 class PrintOrderIn(BaseModel):
     quote: PrintQuoteIn
     customer_name: str = Field(min_length=2, max_length=120)
@@ -4650,6 +4675,303 @@ async def admin_activity_stream(admin: dict = Depends(_require_admin)):
             events.append({"id": f"{event_type}:{rid}", "event_type": event_type, "title": str(row.get(title_key) or row.get("teacher_name") or row.get("email") or "Activity"), "author_name": row.get("created_by_name") or row.get("author_name") or row.get("teacher_name") or row.get("name") or row.get("created_by") or ("Auto-Sync" if row.get("source") else "Platform"), "author_role": row.get("author_role") or ("Auto-Sync" if row.get("source") else event_type.replace("_", " ").title()), "target_url": prefix + str(row.get("slug") or rid), "folder_path": row.get("folder_path") or row.get("category") or row.get("exam_category") or "—", "created_at": when, "metrics": {"status": row.get("status") or row.get("state") or ("published" if row.get("published") else ""), "views": row.get("views", row.get("views_count", 0))}})
     events.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
     return JSONResponse({"events": jsonable_encoder(events[:80])}, headers={"Cache-Control": "no-store, max-age=0"})
+
+
+VISITOR_SOURCE_CHANNELS = {
+    "instagram": "Instagram",
+    "youtube": "YouTube",
+    "indiamart": "IndiaMART",
+    "flipkart": "Flipkart",
+    "amazon": "Amazon",
+    "meesho": "Meesho",
+    "booksdom": "Booksdom",
+    "kapamart": "KapaMart",
+    "whatsapp": "WhatsApp",
+}
+
+
+def _journey_source(utm_source: str, referrer_url: str) -> tuple[str, str]:
+    source_key = re.sub(r"[^a-z0-9]", "", utm_source.lower())
+    if source_key in VISITOR_SOURCE_CHANNELS:
+        return VISITOR_SOURCE_CHANNELS[source_key], ""
+    try:
+        parsed = urlparse(referrer_url)
+        host = (parsed.hostname or "").lower().removeprefix("www.")
+    except (TypeError, ValueError):
+        host = ""
+    source_domains = (
+        (("instagram.com",), "Instagram"),
+        (("youtube.com", "youtu.be"), "YouTube"),
+        (("indiamart.com",), "IndiaMART"),
+        (("flipkart.com",), "Flipkart"),
+        (("amazon.in", "amazon.com"), "Amazon"),
+        (("meesho.com",), "Meesho"),
+        (("booksdom.com",), "Booksdom"),
+        (("kapamart.in",), "KapaMart"),
+        (("wa.me", "whatsapp.com"), "WhatsApp"),
+    )
+    for domains, label in source_domains:
+        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
+            return label, host
+    return ("Direct" if not host else "Organic Search"), host[:253]
+
+
+def _journey_intent(paths: list[str], actions: list[str]) -> tuple[str, int, str]:
+    content = " ".join(paths).lower()
+    clicked = len([action for action in actions if action])
+    rules = (
+        (("print", "publish"), "Print & Publish enquiry", "print_clients"),
+        (("franchise", "dark-store", "dark_store", "driver"), "Franchise or delivery partner interest", "franchise_delivery"),
+        (("seller", "vendor", "booksdom", "kapamart", "marketplace"), "Seller or marketplace interest", "vendors"),
+        (("partner", "teacher", "course", "batch", "creatorhub"), "Teacher or creator partnership interest", "teachers_creators"),
+        (("affiliate", "reel", "creator"), "Social creator or affiliate interest", "social_creators"),
+        (("test", "exam", "student", "dashboard", "current-affairs"), "Student and exam preparation interest", "students"),
+    )
+    for tokens, reason, department in rules:
+        if any(token in content for token in tokens):
+            score = min(100, 25 + min(len(set(paths)), 8) * 5 + min(clicked, 5) * 5)
+            return reason, score, department
+    score = min(55, 10 + min(len(set(paths)), 5) * 5 + min(clicked, 3) * 5)
+    return "General site exploration", score, "students"
+
+
+def _journey_profile_city_state(user: dict | None) -> str:
+    if not user:
+        return "Unknown"
+    address = user.get("address") if isinstance(user.get("address"), dict) else {}
+    city = str(address.get("city") or user.get("city") or "").strip()
+    state = str(address.get("state") or user.get("state") or "").strip()
+    if not city and not state:
+        return "Unknown"
+    return ", ".join(part for part in (city, state) if part)[:120]
+
+
+@app.post("/api/analytics/journey-beacon")
+async def visitor_journey_beacon(
+    body: JourneyBeaconIn,
+    user: dict | None = Depends(_current_user_optional),
+):
+    now = datetime.now(timezone.utc)
+    timeline = []
+    for entry in body.page_timeline:
+        parsed_path = urlparse(entry.path)
+        path = parsed_path.path.strip()
+        if not path.startswith("/") or path.startswith("//") or len(path) > 300:
+            raise HTTPException(422, "Journey paths must be local site paths")
+        timeline.append({
+            "path": path,
+            "title": re.sub(r"[\x00-\x1f\x7f]", "", entry.title).strip()[:160],
+            "entered_at": entry.entered_at,
+            "dwell_seconds": entry.dwell_seconds,
+            "action_clicked": re.sub(r"[\x00-\x1f\x7f]", "", entry.action_clicked).strip()[:100],
+        })
+    source, referrer_domain = _journey_source(body.utm_source, body.referrer_url)
+    campaign = re.sub(r"[^A-Za-z0-9._-]", "", body.utm_campaign)[:120]
+    pages = [entry["path"] for entry in timeline]
+    actions = [entry["action_clicked"] for entry in timeline]
+    intent_reason, lead_score, department = _journey_intent(pages, actions)
+    user_id = str(user.get("id", "")) if user else ""
+    city_state = _journey_profile_city_state(user)
+    last_path = timeline[-1]["path"]
+    update = {
+        "user_id": user_id,
+        "source_channel": source,
+        "utm_campaign": campaign,
+        "referrer_domain": referrer_domain,
+        "city_state": city_state,
+        "device_type": body.device_type,
+        "inferred_intent_reason": intent_reason,
+        "lead_score_0_100": lead_score,
+        "department": department,
+        "exit_page": last_path,
+        "last_seen_at": now,
+        "updated_at": now,
+        "expires_at": now + timedelta(days=90),
+    }
+    await db.visitor_journeys.update_one(
+        {"session_id": body.session_id},
+        {
+            "$set": update,
+            "$push": {"page_timeline": {"$each": timeline, "$slice": -200}},
+            "$setOnInsert": {
+                "session_id": body.session_id,
+                "first_seen_at": now,
+                "pipeline_stage": "New",
+                "conversion_status": "Not recorded",
+                "priority": "Hot" if lead_score >= 75 else "Warm" if lead_score >= 45 else "Normal",
+                "team_assignment": "",
+                "next_follow_up_at": None,
+                "call_notes": [],
+            },
+        },
+        upsert=True,
+    )
+    return {"ok": True, "session_id": body.session_id}
+
+
+@app.get("/api/admin/crm/leads")
+async def admin_crm_leads(days: int = 30, _admin: dict = Depends(_require_super_admin)):
+    if days not in {-1, 0, 1, 7, 30}:
+        raise HTTPException(422, "days must be -1, 0, 1, 7 or 30")
+    now = datetime.now(timezone.utc)
+    if days == -1:
+        query = {"last_seen_at": {"$gte": now - timedelta(days=2), "$lt": now - timedelta(days=1)}}
+    else:
+        query = {} if days == 0 else {"last_seen_at": {"$gte": now - timedelta(days=days)}}
+    journeys = await db.visitor_journeys.find(query, {"_id": 0}).sort("last_seen_at", -1).to_list(3000)
+    user_ids = list({str(row.get("user_id")) for row in journeys if row.get("user_id")})
+    users = {}
+    if user_ids:
+        users = {
+            str(row.get("id")): row
+            async for row in db.users.find(
+                {"id": {"$in": user_ids}},
+                {"_id": 0, "id": 1, "name": 1, "email": 1, "mobile": 1, "phone": 1},
+            )
+        }
+    for journey in journeys:
+        user = users.get(str(journey.get("user_id", "")), {})
+        journey["name"] = user.get("name", "Guest visitor")
+        journey["email"] = user.get("email", "")
+        journey["phone"] = user.get("mobile") or user.get("phone") or ""
+        journey["conversion_status"] = journey.get("conversion_status", "Not recorded")
+        journey["page_timeline"] = journey.get("page_timeline", [])[-200:]
+    total = len(journeys)
+    active_sessions = 0
+    for row in journeys:
+        last_seen = row.get("last_seen_at")
+        if isinstance(last_seen, datetime):
+            last_seen = last_seen.replace(tzinfo=timezone.utc) if last_seen.tzinfo is None else last_seen.astimezone(timezone.utc)
+            active_sessions += int(now - last_seen <= timedelta(minutes=5))
+    sources: dict[str, int] = {}
+    departments: dict[str, int] = {}
+    cities: dict[str, int] = {}
+    exits: dict[str, int] = {}
+    pipeline_stages: dict[str, int] = {}
+    engagement: dict[str, dict[str, int]] = {}
+    activities = []
+    for row in journeys:
+        source = str(row.get("source_channel", "Direct"))
+        sources[source] = sources.get(source, 0) + 1
+        department = str(row.get("department", "students"))
+        departments[department] = departments.get(department, 0) + 1
+        stage = str(row.get("pipeline_stage", "New"))
+        pipeline_stages[stage] = pipeline_stages.get(stage, 0) + 1
+        city_state = str(row.get("city_state", "Unknown"))
+        cities[city_state] = cities.get(city_state, 0) + 1
+        exit_page = str(row.get("exit_page", "Unknown"))
+        exits[exit_page] = exits.get(exit_page, 0) + 1
+        for page in row.get("page_timeline", []):
+            if not isinstance(page, dict):
+                continue
+            path = str(page.get("path", "Unknown"))
+            entry = engagement.setdefault(path, {"visits": 0, "dwell_seconds": 0})
+            entry["visits"] += 1
+            entry["dwell_seconds"] += int(page.get("dwell_seconds", 0) or 0)
+        activities.append({
+            "id": row.get("session_id", ""),
+            "name": row.get("name", "Guest visitor"),
+            "source_channel": source,
+            "inferred_intent_reason": row.get("inferred_intent_reason", ""),
+            "lead_score_0_100": int(row.get("lead_score_0_100", 0) or 0),
+            "exit_page": exit_page,
+            "current_page": str((row.get("page_timeline") or [{}])[-1].get("path", exit_page)),
+            "dwell_seconds": int((row.get("page_timeline") or [{}])[-1].get("dwell_seconds", 0) or 0),
+            "last_seen_at": row.get("last_seen_at"),
+        })
+    top_engagement = [
+        {"path": path, **metrics, "avg_dwell_seconds": round(metrics["dwell_seconds"] / max(1, metrics["visits"]))}
+        for path, metrics in sorted(engagement.items(), key=lambda item: item[1]["dwell_seconds"], reverse=True)[:12]
+    ]
+    dropoffs = [{"path": path, "count": count} for path, count in sorted(exits.items(), key=lambda item: item[1], reverse=True)[:12]]
+    return jsonable_encoder({
+        "journeys": journeys,
+        "summary": {
+            "total_sessions": total,
+            "active_sessions": active_sessions,
+            "high_intent": sum(1 for row in journeys if int(row.get("lead_score_0_100", 0) or 0) >= 70),
+            "converted": pipeline_stages.get("Converted", 0),
+            "known_regions": sum(count for region, count in cities.items() if region != "Unknown"),
+            "sources": [{"source": key, "count": value} for key, value in sorted(sources.items(), key=lambda item: item[1], reverse=True)],
+            "departments": [{"department": key, "count": value} for key, value in sorted(departments.items(), key=lambda item: item[1], reverse=True)],
+            "pipeline_stages": [{"stage": key, "count": value} for key, value in sorted(pipeline_stages.items(), key=lambda item: item[1], reverse=True)],
+            "cities": [{"city_state": key, "count": value} for key, value in sorted(cities.items(), key=lambda item: item[1], reverse=True)[:20]],
+            "top_engagement_pages": top_engagement,
+            "dropoff_pages": dropoffs,
+            "recent_activity": sorted(activities, key=lambda row: str(row["last_seen_at"] or ""), reverse=True)[:12],
+        },
+    })
+
+
+@app.put("/api/admin/crm/leads/{lead_id}")
+async def update_crm_journey(
+    lead_id: str,
+    body: CrmJourneyUpdateIn,
+    admin: dict = Depends(_require_super_admin),
+):
+    current = await db.visitor_journeys.find_one({"session_id": lead_id}, {"_id": 0, "session_id": 1})
+    if not current:
+        raise HTTPException(404, "Visitor journey not found")
+    updates = body.model_dump(exclude_unset=True, exclude={"call_note"})
+    if "team_assignment" in updates:
+        updates["team_assignment"] = str(updates["team_assignment"] or "").strip()
+    if updates.get("pipeline_stage") == "Converted":
+        updates["conversion_status"] = "Converted"
+    if updates:
+        updates["updated_at"] = datetime.now(timezone.utc)
+    update_doc: dict[str, Any] = {}
+    if updates:
+        update_doc["$set"] = updates
+    if body.call_note and body.call_note.strip():
+        note = {
+            "id": str(uuid.uuid4()),
+            "text": body.call_note.strip(),
+            "author": str(admin.get("name") or admin.get("email") or "Admin")[:120],
+            "created_at": datetime.now(timezone.utc),
+        }
+        update_doc["$push"] = {"call_notes": {"$each": [note], "$slice": -100}}
+        update_doc.setdefault("$set", {})["updated_at"] = datetime.now(timezone.utc)
+    if update_doc:
+        await db.visitor_journeys.update_one({"session_id": lead_id}, update_doc)
+    return {"ok": True, "lead_id": lead_id}
+
+
+@app.get("/api/admin/crm/leads/{lead_id}")
+async def admin_crm_journey_detail(lead_id: str, _admin: dict = Depends(_require_super_admin)):
+    journey = await db.visitor_journeys.find_one({"session_id": lead_id}, {"_id": 0})
+    if not journey:
+        raise HTTPException(404, "Visitor journey not found")
+    user_id = str(journey.get("user_id") or "")
+    user = await db.users.find_one(
+        {"id": user_id},
+        {"_id": 0, "name": 1, "email": 1, "mobile": 1, "phone": 1},
+    ) if user_id else None
+    journey["name"] = (user or {}).get("name", "Guest visitor")
+    journey["email"] = (user or {}).get("email", "")
+    journey["phone"] = (user or {}).get("mobile") or (user or {}).get("phone") or ""
+    journey["page_timeline"] = journey.get("page_timeline", [])[-200:]
+    return jsonable_encoder(journey)
+
+
+@app.get("/api/admin/analytics/campaign-qr")
+async def admin_campaign_qr(url: str, _admin: dict = Depends(_require_super_admin)):
+    if len(url) > 2000:
+        raise HTTPException(422, "Campaign URL is too long")
+    try:
+        parsed = urlparse(url)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        valid = parsed.scheme.lower() == "https" and hostname in {"kapaglobal.in", "www.kapaglobal.in"}
+    except (TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise HTTPException(422, "QR codes may only target an HTTPS KapaGlobal link")
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+
+    image = qrcode.make(url, image_factory=SvgPathImage, box_size=6, border=2)
+    output = io.BytesIO()
+    image.save(output)
+    return Response(content=output.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "private, no-store"})
 
 
 def _normalized_quiz_items(items: list[dict], count: int) -> list[dict]:
