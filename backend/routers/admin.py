@@ -100,11 +100,20 @@ class BulkTestImport(BaseModel):
     exam_category: str = "UPSC CSE (IAS/IPS)"
     kind: str = "sectional"
     difficulty: str = "medium"
-    duration_mins: int = Field(default=30, ge=1, le=600)
+    duration_mins: int = Field(default=30, ge=0, le=600)
     marks_per_q: float = Field(default=2.0, ge=0, le=100)
     negative: float = Field(default=0.66, ge=0, le=100)
     coverage_year_start: int | None = Field(default=None, ge=2011, le=2025)
     coverage_year_end: int | None = Field(default=None, ge=2011, le=2025)
+    exam_preset: str = "custom"
+    exam_template: str = "NTA_JEE_NEET"
+    timer_mode: str = "overall"
+    sectional_timer_enabled: bool = False
+    sectional_lock: bool = False
+    sectional_switching_allowed: bool = True
+    sections: list[str] = Field(default_factory=lambda: ["PART-A", "PART-B", "PART-C", "PART-D"])
+    section_durations: dict[str, int] = Field(default_factory=dict)
+    allow_pause_test: bool = True
     questions: list[BulkTestQuestion] = Field(min_length=1, max_length=100)
 
 
@@ -115,11 +124,20 @@ class TestGenerationRequest(BaseModel):
     subject: str = "Mixed"
     difficulty: str = "medium"
     question_count: int = Field(default=25, ge=25, le=100)
-    duration_mins: int = Field(default=30, ge=1, le=600)
+    duration_mins: int = Field(default=30, ge=0, le=600)
     marks_per_q: float = Field(default=2.0, ge=0, le=100)
     negative: float = Field(default=0.66, ge=0, le=100)
     year_from: int = Field(default=2011, ge=2011, le=2025)
     year_to: int = Field(default=2025, ge=2011, le=2025)
+    exam_preset: str = "custom"
+    exam_template: str = "NTA_JEE_NEET"
+    timer_mode: str = "overall"
+    sectional_timer_enabled: bool = False
+    sectional_lock: bool = False
+    sectional_switching_allowed: bool = True
+    sections: list[str] = Field(default_factory=lambda: ["PART-A", "PART-B", "PART-C", "PART-D"])
+    section_durations: dict[str, int] = Field(default_factory=dict)
+    allow_pause_test: bool = True
 
     @model_validator(mode="after")
     def validate_year_range(self) -> "TestGenerationRequest":
@@ -390,6 +408,17 @@ async def _store_imported_test(body: BulkTestImport, admin_id: str) -> TestSerie
         duration_mins=body.duration_mins,
         marks_per_q=body.marks_per_q,
         negative=body.negative,
+        exam_preset=body.exam_preset,
+        exam_template=body.exam_template,
+        timer_mode=body.timer_mode,
+        sectional_timer_enabled=body.sectional_timer_enabled,
+        sectional_lock=body.sectional_lock,
+        sectional_switching_allowed=body.sectional_switching_allowed,
+        sections=body.sections,
+        section_durations=body.section_durations,
+        allow_pause_test=body.allow_pause_test,
+        marks_correct=body.marks_per_q,
+        marks_wrong=body.negative,
         coverage_year_start=body.coverage_year_start,
         coverage_year_end=body.coverage_year_end,
         content_provenance="authorized_import" if body.kind == "pyq" else "original_practice",
@@ -473,6 +502,17 @@ async def _generate_test_draft(body: TestGenerationRequest) -> BulkTestImport:
         duration_mins=body.duration_mins,
         marks_per_q=body.marks_per_q,
         negative=body.negative,
+        exam_preset=body.exam_preset,
+        exam_template=body.exam_template,
+        timer_mode=body.timer_mode,
+        sectional_timer_enabled=body.sectional_timer_enabled,
+        sectional_lock=body.sectional_lock,
+        sectional_switching_allowed=body.sectional_switching_allowed,
+        sections=body.sections,
+        section_durations=body.section_durations,
+        allow_pause_test=body.allow_pause_test,
+        marks_correct=body.marks_per_q,
+        marks_wrong=body.negative,
         coverage_year_start=body.year_from,
         coverage_year_end=body.year_to,
         questions=questions,

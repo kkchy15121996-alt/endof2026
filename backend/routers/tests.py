@@ -4,11 +4,13 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pymongo.errors import DuplicateKeyError
 
 from lib.access import active_course_ids
 from lib.auth import add_xp, current_user, require_user, touch_activity
 from lib.activity import record_activity
 from lib.db import db
+from lib.exam_presets import EXAM_RULE_PRESETS
 from lib.tenant import content_scope
 from lib.i18n import translate_docs
 from models.content import (
@@ -28,6 +30,17 @@ from models.content import (
 )
 
 router = APIRouter(prefix="/tests")
+
+
+def _resolve_answer_key(selected: str | None, answer_key_map: dict[str, str]) -> str | None:
+    if selected is None:
+        return None
+    return answer_key_map.get(selected, selected)
+
+
+@router.get("/rule-presets")
+async def rule_presets():
+    return {"presets": EXAM_RULE_PRESETS}
 
 
 def _out(doc: dict) -> TestSeriesOut:
@@ -50,6 +63,11 @@ def _out(doc: dict) -> TestSeriesOut:
         node_id=doc.get("node_id", ""),
         sections=doc.get("sections", []),
         exam_template=doc.get("exam_template", "NTA_JEE_NEET"),
+        exam_preset=doc.get("exam_preset", "custom"),
+        timer_mode=doc.get("timer_mode", "overall"),
+        sectional_lock=doc.get("sectional_lock", False),
+        teacher_id=doc.get("teacher_id", ""),
+        creator_slug=doc.get("creator_slug", ""),
         marks_correct=doc.get("marks_correct", doc.get("marks_per_q", 2.0)),
         marks_wrong=doc.get("marks_wrong", doc.get("negative", 0.5)),
         sectional_timer_enabled=doc.get("sectional_timer_enabled", False),
@@ -197,6 +215,11 @@ async def submit_test(test_id: str, input: TestSubmit, request: Request, user: d
     if not test:
         raise HTTPException(status_code=404, detail="test not found")
     await _require_unlocked(test, user)
+    idempotency_key = f"{user['id']}:{test_id}:{input.client_attempt_id}" if input.client_attempt_id else ""
+    if idempotency_key:
+        existing = await db.test_attempts.find_one({"idempotency_key": idempotency_key}, {"_id": 0, "id": 1})
+        if existing:
+            return await get_attempt_analysis(test_id, existing["id"], user)
     questions = await db.questions.find({"id": {"$in": test["question_ids"]}}).to_list(200)
     by_id = {q["id"]: q for q in questions}
 
@@ -210,7 +233,7 @@ async def submit_test(test_id: str, input: TestSubmit, request: Request, user: d
             continue
         subject_stats = subjects.setdefault(q.get("subject", "Other"), [0, 0])
         selected = (input.answers.get(qid) or "").strip().upper() or None
-        original_selected = input.answer_key_map.get(qid, {}).get(selected or "", selected or "")
+        original_selected = _resolve_answer_key(selected, input.answer_key_map.get(qid, {}))
         if selected is None:
             unattempted += 1
             is_correct = False
@@ -219,13 +242,13 @@ async def submit_test(test_id: str, input: TestSubmit, request: Request, user: d
             subject_stats[0] += 1
             subject_stats[1] += 1
             is_correct = True
-            score += test.get("marks_per_q", 2.0)
+            score += test.get("marks_correct", test.get("marks_per_q", 2.0))
         else:
             wrong += 1
             subject_stats[0] += 1
             is_correct = False
-            score -= test.get("negative", 0.66)
-        review.append(ReviewItem(question=Question(**q), selected=selected, correct=is_correct))
+            score -= test.get("marks_wrong", test.get("negative", 0.66))
+        review.append(ReviewItem(question=Question(**q), selected=original_selected, correct=is_correct))
 
     subject_analysis = [
         TestSubjectResult(
@@ -238,7 +261,7 @@ async def submit_test(test_id: str, input: TestSubmit, request: Request, user: d
         test_id=test_id,
         test_title=test["title"],
         score=round(score, 2),
-        max_score=round(test.get("marks_per_q", 2.0) * len(test["question_ids"]), 2),
+        max_score=round(test.get("marks_correct", test.get("marks_per_q", 2.0)) * len(test["question_ids"]), 2),
         correct=correct, wrong=wrong, unattempted=unattempted,
         accuracy=round(correct * 100 / max(1, correct + wrong), 1),
         time_taken_seconds=input.time_taken_seconds,
@@ -246,16 +269,24 @@ async def submit_test(test_id: str, input: TestSubmit, request: Request, user: d
         review=review,
         submitted_at=datetime.now(timezone.utc),
     )
-    await db.test_attempts.insert_one({
+    try:
+        await db.test_attempts.insert_one({
         "id": result.id, "user_id": user["id"], "test_id": test_id,
+        **({"idempotency_key": idempotency_key} if idempotency_key else {}),
         "score": result.score, "max_score": result.max_score,
         "correct": correct, "wrong": wrong, "unattempted": unattempted,
         "accuracy": result.accuracy,
         "time_taken_seconds": result.time_taken_seconds,
         "subject_analysis": [item.model_dump() for item in subject_analysis],
         "review": [item.model_dump(mode="json") for item in review],
-        "submitted_at": result.submitted_at,
-    })
+            "submitted_at": result.submitted_at,
+        })
+    except DuplicateKeyError:
+        if idempotency_key:
+            existing = await db.test_attempts.find_one({"idempotency_key": idempotency_key}, {"_id": 0, "id": 1})
+            if existing:
+                return await get_attempt_analysis(test_id, existing["id"], user)
+        raise
     await record_activity(user["id"], "test_completed", f"/test-series/{test_id}", {
         "score": result.score, "max_score": result.max_score, "correct": correct,
     })

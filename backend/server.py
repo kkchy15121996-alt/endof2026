@@ -568,6 +568,7 @@ class TestAnalyticsSubmit(BaseModel):
     time_taken_seconds: int = Field(default=0, ge=0, le=36000)
     question_time_seconds: dict[str, int] = Field(default_factory=dict)
     answer_key_map: dict[str, dict[str, str]] = Field(default_factory=dict)
+    client_attempt_id: str = Field(default="", max_length=120)
 
 
 class ExamSliderIn(BaseModel):
@@ -1996,19 +1997,19 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
             "allocated_seconds": 0,
         })
         section["total"] += 1
-        section["max_score"] += float(test.get("marks_per_q", 2.0))
+        section["max_score"] += float(test.get("marks_correct", test.get("marks_per_q", 2.0)))
         section["time_seconds"] += spent
         section["allocated_seconds"] += max_time / max(1, total_questions)
         if status != "skipped":
             section["attempted"] += 1
         if status == "correct":
             section["correct"] += 1
-            section["score"] += float(test.get("marks_per_q", 2.0))
-            cumulative_score += float(test.get("marks_per_q", 2.0))
+            section["score"] += float(test.get("marks_correct", test.get("marks_per_q", 2.0)))
+            cumulative_score += float(test.get("marks_correct", test.get("marks_per_q", 2.0)))
         elif status == "wrong":
             section["wrong"] += 1
-            section["score"] -= float(test.get("negative", 0.66))
-            cumulative_score -= float(test.get("negative", 0.66))
+            section["score"] -= float(test.get("marks_wrong", test.get("negative", 0.66)))
+            cumulative_score -= float(test.get("marks_wrong", test.get("negative", 0.66)))
         chapter = str(q.get("chapter") or q.get("topic") or q.get("topic_tag") or "Uncategorized")
         stat = chapter_stats.setdefault(chapter, {
             "name": chapter, "correct": 0, "attempted": 0, "total": 0,
@@ -2084,7 +2085,7 @@ async def _build_test_attempt_analytics(attempt: dict, user_id: str) -> dict[str
         {"axis": "Stamina", "value": round(sum(x["rolling_accuracy"] for x in stamina[-max(1, len(stamina)//3):]) / max(1, len(stamina[-max(1, len(stamina)//3):])), 1)},
         {"axis": "Cutoff Margin", "value": round(100 * min(1, max(0, score - cutoffs["UR"]) / max(1, cutoffs["UR"])), 1)},
     ]
-    no_negative_score = score + wrong * float(test.get("negative", 0.66))
+    no_negative_score = score + wrong * float(test.get("marks_wrong", test.get("negative", 0.66)))
     what_if = {
         "score": round(no_negative_score, 2),
         "score_gain": round(no_negative_score - score, 2),
@@ -2223,7 +2224,7 @@ async def submit_test_with_analytics(test_id: str, body: TestAnalyticsSubmit, re
         raise HTTPException(404, "test not found")
     from routers.tests import submit_test
     from models.content import TestSubmit
-    old_result = await submit_test(test_id, TestSubmit(answers=body.answers, time_taken_seconds=body.time_taken_seconds, answer_key_map=body.answer_key_map), request, user)
+    old_result = await submit_test(test_id, TestSubmit(answers=body.answers, time_taken_seconds=body.time_taken_seconds, answer_key_map=body.answer_key_map, client_attempt_id=body.client_attempt_id), request, user)
     if body.question_time_seconds:
         await db.test_attempts.update_one(
             {"id": old_result.id, "test_id": test_id, "user_id": user["id"]},
@@ -4649,7 +4650,7 @@ async def partner_my_reels(user: dict = Depends(_require_partner)):
     return {"reels": reels}
 
 
-CREATOR_PROFILE_FIELDS = {"name", "brand_name", "bio", "tagline", "accent_color", "card_style", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_id", "featured_video_title", "glass_opacity", "ambient_motion_enabled", "handle", "youtube_playlists"}
+CREATOR_PROFILE_FIELDS = {"name", "brand_name", "bio", "tagline", "accent_color", "card_style", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_id", "featured_video_title", "glass_opacity", "ambient_motion_enabled", "ambient_motion", "section_visibility", "handle", "youtube_playlists"}
 
 
 def _creator_profile_values(body: dict) -> dict:
@@ -4668,6 +4669,17 @@ def _creator_profile_values(body: dict) -> dict:
         updates["card_style"] = style
     if "glass_opacity" in updates: updates["glass_opacity"] = max(0.55, min(0.95, float(updates["glass_opacity"])))
     if "ambient_motion_enabled" in updates: updates["ambient_motion_enabled"] = bool(updates["ambient_motion_enabled"])
+    if "ambient_motion" in updates:
+        motion = str(updates["ambient_motion"])
+        if motion not in {"aurora", "particles", "off"}:
+            raise HTTPException(422, "ambient_motion must be aurora, particles, or off")
+        updates["ambient_motion"] = motion
+        updates["ambient_motion_enabled"] = motion != "off"
+    if "section_visibility" in updates:
+        visibility = updates["section_visibility"]
+        allowed_sections = {"Home", "Shorts", "Videos", "Folders & CBT Tests", "Posts", "Posts & Blog", "Store"}
+        if not isinstance(visibility, dict) or set(visibility) - allowed_sections or any(not isinstance(value, bool) for value in visibility.values()):
+            raise HTTPException(422, "section_visibility must map supported channel sections to booleans")
     video_id = _youtube_id(str(updates.get("featured_video_url", "")))
     if video_id: updates["featured_video_id"] = video_id
     return updates
@@ -4998,9 +5010,12 @@ async def admin_delete_creator_folder_body(id: str, creator_slug: str = "kapaglo
 
 
 @app.get("/api/creators/{slug}/storefront")
-async def creator_storefront(slug: str, request: Request, user: dict | None = Depends(_current_user_optional)):
+async def creator_storefront(slug: str, request: Request, demo: str | None = None, user: dict | None = Depends(_current_user_optional)):
     slug = re.sub(r"[^a-z0-9-]", "", slug.lower())
     if not slug: raise HTTPException(404, "creator not found")
+    if demo == "youtuber" and slug == "exam-crackers-official":
+        from lib.channel_demo import channel_demo_storefront
+        return jsonable_encoder(channel_demo_storefront())
     partners = await db.partner_teachers.find({}, {"_id": 0}).to_list(2000)
     partner = next((item for item in partners if str(item.get("slug", "")).lower() == slug or _creator_slug(str(item.get("teacher_name", "")), str(item.get("channel_url", ""))) == slug), {})
     partner_id = str(partner.get("id", ""))
@@ -5045,7 +5060,7 @@ async def creator_storefront(slug: str, request: Request, user: dict | None = De
     ]
     featured_url = str(profile.get("featured_video_url") or (reels[0].get("video_url", "") if reels else ""))
     featured_id = str(profile.get("featured_video_id") or _youtube_id(featured_url))
-    creator = {"slug": slug, "id": partner_id, "name": profile.get("name") or name, "brand_name": profile.get("brand_name") or partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": profile.get("bio") or partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "tagline": profile.get("tagline", ""), "accent_color": profile.get("accent_color", "#4F46E5"), "card_style": profile.get("card_style", "Glass"), "banner_url": profile.get("banner_url") or partner.get("banner_url", ""), "avatar_url": profile.get("avatar_url") or partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": profile.get("channel_url") or channel, "followers": followers, "following": following, "handle": profile.get("handle") or (channel.rstrip("/").split("/")[-1] if channel else slug), "featured_video_url": featured_url, "featured_video_id": featured_id, "featured_video_title": profile.get("featured_video_title") or (reels[0].get("title", "Featured lesson") if reels else "Featured lesson"), "glass_opacity": float(profile.get("glass_opacity", 0.78)), "ambient_motion_enabled": bool(profile.get("ambient_motion_enabled", True)), "views": int(reels[0].get("views_count", 0) if reels else 0), "synced_at": profile.get("updated_at") or (reels[0].get("created_at") if reels else None)}
+    creator = {"slug": slug, "id": partner_id, "name": profile.get("name") or name, "brand_name": profile.get("brand_name") or partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": profile.get("bio") or partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "tagline": profile.get("tagline", ""), "accent_color": profile.get("accent_color", "#4F46E5"), "card_style": profile.get("card_style", "Glass"), "banner_url": profile.get("banner_url") or partner.get("banner_url", ""), "avatar_url": profile.get("avatar_url") or partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": profile.get("channel_url") or channel, "followers": followers, "following": following, "handle": profile.get("handle") or (channel.rstrip("/").split("/")[-1] if channel else slug), "featured_video_url": featured_url, "featured_video_id": featured_id, "featured_video_title": profile.get("featured_video_title") or (reels[0].get("title", "Featured lesson") if reels else "Featured lesson"), "glass_opacity": float(profile.get("glass_opacity", 0.78)), "ambient_motion_enabled": bool(profile.get("ambient_motion_enabled", True)), "ambient_motion": profile.get("ambient_motion", "aurora" if profile.get("ambient_motion_enabled", True) else "off"), "section_visibility": profile.get("section_visibility", {}), "views": int(reels[0].get("views_count", 0) if reels else 0), "synced_at": profile.get("updated_at") or (reels[0].get("created_at") if reels else None)}
     return jsonable_encoder({"creator": creator, "subjects": list(subjects.values()), "folders": folders, "tests": tests, "reels": reels, "articles": articles, "playlists": playlists, "batches": batches, "partner_page_layout": partner.get("partner_page_layout") or {"blocks": []}})
 
 
@@ -7178,3 +7193,61 @@ async def admin_update_help_callback(callback_id: str, body: dict, admin: dict =
     if not row: raise HTTPException(404, "Callback request not found")
     await db.help_callbacks.update_one({"id": callback_id}, {"$set": {"status": status, "updated_at": datetime.now(timezone.utc), "updated_by": str(admin["id"])}})
     return {"ok": True, "id": callback_id, "status": status}
+
+
+@app.get("/api/tests/rule-presets")
+async def get_test_rule_presets():
+    from lib.exam_presets import EXAM_RULE_PRESETS
+    return {"presets": EXAM_RULE_PRESETS}
+
+
+@app.get("/api/partner/tests")
+async def partner_list_tests(user: dict = Depends(_require_partner)):
+    rows = await db.tests.find({"teacher_id": str(user.get("partner_id", ""))}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return {"tests": [jsonable_encoder(row) for row in rows]}
+
+
+@app.post("/api/partner/tests/generate")
+async def partner_generate_test_draft(body: dict, user: dict = Depends(_require_partner)):
+    from routers.admin import TestGenerationRequest, _generate_test_draft
+    try:
+        request_body = TestGenerationRequest(**body)
+        draft = await _generate_test_draft(request_body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, "Invalid partner test generation request") from exc
+    return jsonable_encoder(draft.model_dump())
+
+
+@app.post("/api/partner/tests")
+async def partner_publish_test(body: dict, user: dict = Depends(_require_partner)):
+    from routers.admin import BulkTestImport, _store_imported_test
+    try:
+        payload = BulkTestImport(**body)
+    except Exception as exc:
+        raise HTTPException(422, "Invalid test or question data") from exc
+    if not payload.questions: raise HTTPException(422, "Add at least one question before publishing")
+    partner_id = str(user.get("partner_id", ""))
+    teacher = await db.partner_teachers.find_one({"id": partner_id}) or {}
+    creator_name = str(teacher.get("teacher_name") or user.get("name", "Partner"))
+    creator_slug = _creator_slug(creator_name, str(teacher.get("channel_url", "")))
+    created = await _store_imported_test(payload, str(user["id"]))
+    await db.tests.update_one({"id": created.id}, {"$set": {"teacher_id": partner_id, "creator_slug": creator_slug, "content_provenance": "partner_authored"}})
+    result = await db.tests.find_one({"id": created.id}, {"_id": 0}) or {**created.model_dump(), "teacher_id": partner_id, "creator_slug": creator_slug}
+    return jsonable_encoder(result)
+
+
+@app.put("/api/partner/tests/{test_id}")
+async def partner_update_test(test_id: str, body: dict, user: dict = Depends(_require_partner)):
+    existing = await db.tests.find_one({"id": test_id, "teacher_id": str(user.get("partner_id", ""))}, {"_id": 0})
+    if not existing: raise HTTPException(404, "Partner test not found")
+    allowed = {"title", "description", "exam_category", "difficulty", "duration_mins", "marks_per_q", "negative", "exam_preset", "exam_template", "timer_mode", "sectional_timer_enabled", "sectional_lock", "sectional_switching_allowed", "sections", "section_durations", "allow_pause_test", "allow_early_submit", "cbt_enabled"}
+    if set(body) - allowed: raise HTTPException(422, "Unsupported partner test fields")
+    try:
+        from models.content import TestSeries
+        merged = TestSeries(**{**existing, **body}).model_dump()
+    except Exception as exc:
+        raise HTTPException(422, "Partner test rules are invalid") from exc
+    await db.tests.update_one({"id": test_id, "teacher_id": str(user.get("partner_id", ""))}, {"$set": merged})
+    return jsonable_encoder(merged)

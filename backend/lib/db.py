@@ -82,6 +82,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     ],
     "tests": [IndexModel([("kind", ASCENDING)], name="kind")],
     "test_attempts": [
+        IndexModel([("idempotency_key", ASCENDING)], name="test_attempt_idempotency", unique=True, sparse=True),
         IndexModel([("user_id", ASCENDING), ("submitted_at", DESCENDING)], name="user_recent"),
         IndexModel([("test_id", ASCENDING)], name="test"),
     ],

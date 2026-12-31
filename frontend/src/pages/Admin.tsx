@@ -45,6 +45,8 @@ import AdminBatchStudio from "@/components/AdminBatchStudio";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 import SiteControlStudio from "@/components/admin/SiteControlStudio";
 import PrintPublishStudio from "@/components/admin/PrintPublishStudio";
+import ExamRulePresetEditor from "@/components/ExamRulePresetEditor";
+import { EXAM_PRESETS, type ExamRules } from "@/lib/examPresets";
 
 const PRODUCT_FIELDS: Field[] = [
   { key: "title", label: "Title", type: "text", required: true },
@@ -430,7 +432,7 @@ type BulkQuestionDraft = {
 };
 type BulkTestDraft = {
   title: string; description: string; subject: string; exam_category: string; kind: string; difficulty: string;
-  duration_mins: number; marks_per_q: number; negative: number; questions: BulkQuestionDraft[];
+  duration_mins: number; marks_per_q: number; negative: number; questions: BulkQuestionDraft[]; exam_preset?: string; exam_template?: string; timer_mode?: "overall" | "sectional" | "untimed"; sectional_timer_enabled?: boolean; sectional_lock?: boolean; sectional_switching_allowed?: boolean; sections?: string[]; section_durations?: Record<string, number>; allow_pause_test?: boolean;
 };
 
 const TEST_CATEGORIES = ["UPSC CSE (IAS/IPS)", "State PCS (RAS/UPPSC/BPSC/MPPSC)", "SSC (CGL/CHSL/CPO)", "Banking (IBPS/SBI/RBI)", "Defence (CDS/NDA/AFCAT)", "Railways (RRB NTPC/Group D)"];
@@ -666,6 +668,7 @@ function ExamEngineRulesEditor() {
   const site = useQuery({ queryKey: ["site"], queryFn: () => apiGet<SiteSettings>("/site") });
   const publicSettings = useQuery({ queryKey: ["site-settings-public"], queryFn: () => apiGet<Record<string, unknown>>("/site-settings") });
   const [testId, setTestId] = useState("");
+  const [presetRules, setPresetRules] = useState<ExamRules>(EXAM_PRESETS.upsc_state_custom.rules);
   const [rules, setRules] = useState({ exam_template: "NTA_JEE_NEET", marks_correct: 2, marks_wrong: 0.5, sectional_timer_enabled: false, section_durations: '{"PART-A":20,"PART-B":20,"PART-C":20,"PART-D":20}', sectional_switching_allowed: true, shuffle_sections: false, shuffle_questions: false, shuffle_options: false, enable_onscreen_calculator: false, enforce_fullscreen: true, allow_pause_test: true, allow_early_submit: true, cbt_enabled: true });
   const [theme, setTheme] = useState({ header_bg:"#0c4a6e",header_text:"#ffffff",answered_color:"#16a34a",not_answered_color:"#dc2626",marked_color:"#7c3aed",save_btn_color:"#15803d",submit_btn_color:"#0284c7",cbt_font_family:"Inter" });
   const [defaultPause,setDefaultPause]=useState(true);
@@ -689,6 +692,19 @@ function ExamEngineRulesEditor() {
       allow_pause_test: selected.allow_pause_test !== false,
       allow_early_submit: selected.allow_early_submit !== false,
     });
+    setPresetRules({
+      exam_preset: (String(selected.exam_preset || "upsc_state_custom") in EXAM_PRESETS ? String(selected.exam_preset || "upsc_state_custom") : "upsc_state_custom") as ExamRules["exam_preset"],
+      exam_template: (selected.exam_template as ExamRules["exam_template"]) || "NTA_JEE_NEET",
+      duration_mins: Number(selected.duration_mins ?? 30),
+      timer_mode: (selected.timer_mode as ExamRules["timer_mode"]) || (selected.sectional_timer_enabled ? "sectional" : "overall"),
+      sectional_timer_enabled: Boolean(selected.sectional_timer_enabled), sectional_lock: Boolean(selected.sectional_lock),
+      sectional_switching_allowed: selected.sectional_switching_allowed !== false,
+      sections: Array.isArray(selected.sections) && selected.sections.length ? selected.sections as string[] : EXAM_PRESETS.upsc_state_custom.rules.sections,
+      section_durations: (selected.section_durations as Record<string, number>) || {},
+      marks_correct: Number(selected.marks_correct ?? selected.marks_per_q ?? 2),
+      marks_wrong: Number(selected.marks_wrong ?? selected.negative ?? 0.5),
+      allow_pause_test: selected.allow_pause_test !== false,
+    });
   }, [selected]);
   useEffect(() => {
     if (site.data?.cbt_theme) setTheme({ ...theme, ...site.data.cbt_theme });
@@ -696,19 +712,16 @@ function ExamEngineRulesEditor() {
   useEffect(()=>{if(publicSettings.data){setDefaultPause(publicSettings.data.allow_pause_test_default!==false);setDefaultEarly(publicSettings.data.allow_early_submit_default!==false);}},[publicSettings.data]);
   const save = useMutation({
     mutationFn: () => apiPut(`/admin/tests/${testId}`, {
-      exam_template: rules.exam_template,
-      marks_correct: rules.marks_correct,
-      marks_wrong: rules.marks_wrong,
-      sectional_timer_enabled: rules.sectional_timer_enabled,
-      section_durations: JSON.parse(rules.section_durations),
-      sectional_switching_allowed: rules.sectional_switching_allowed,
+      ...presetRules,
+      marks_per_q: presetRules.marks_correct,
+      negative: presetRules.marks_wrong,
       shuffle_sections: rules.shuffle_sections,
       shuffle_questions: rules.shuffle_questions,
       shuffle_options: rules.shuffle_options,
       enable_onscreen_calculator: rules.enable_onscreen_calculator,
       enforce_fullscreen: rules.enforce_fullscreen,
       cbt_enabled: rules.cbt_enabled,
-      allow_pause_test: rules.allow_pause_test,
+      allow_pause_test: presetRules.allow_pause_test,
       allow_early_submit: rules.allow_early_submit,
     }),
     onSuccess: () => { toast.success("Exam engine rules saved"); void qc.invalidateQueries({ queryKey: ["admin", "engine-tests"] }); },
@@ -727,9 +740,8 @@ function ExamEngineRulesEditor() {
       <h2 className="font-heading text-xl">Exam Engine & Timer Rules</h2>
       <select value={testId} onChange={(e) => setTestId(e.target.value)} className="h-10 w-full rounded-lg border px-3 text-sm"><option value="">Select test</option>{(tests.data ?? []).map((test) => <option key={String(test.id)} value={String(test.id)}>{String(test.title)}</option>)}</select>
       {testId && <>
-        <div className="grid gap-3 sm:grid-cols-3"><label className="text-sm font-semibold">Exam template<select value={rules.exam_template} onChange={(e)=>setRules({...rules,exam_template:e.target.value})} className="mt-1 h-10 w-full rounded-lg border px-2"><option>NTA_JEE_NEET</option><option>SSC_TCS</option><option>BANKING_IBPS</option></select></label><label className="text-sm font-semibold">Marks correct<input type="number" step="0.25" value={rules.marks_correct} onChange={(e)=>setRules({...rules,marks_correct:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label><label className="text-sm font-semibold">Marks wrong<input type="number" step="0.25" value={rules.marks_wrong} onChange={(e)=>setRules({...rules,marks_wrong:Number(e.target.value)})} className="mt-1 h-10 w-full rounded-lg border px-2"/></label></div>
-        <div className="grid gap-3 sm:grid-cols-2">{(["sectional_timer_enabled","sectional_switching_allowed","shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen","allow_pause_test","allow_early_submit","cbt_enabled"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
-        <Textarea value={rules.section_durations} onChange={(e)=>setRules({...rules,section_durations:e.target.value})} placeholder='{"PART-A":20,"PART-B":20}'/>
+        <ExamRulePresetEditor value={presetRules} onChange={(next) => { setPresetRules(next); setRules((current) => ({ ...current, exam_template: next.exam_template, marks_correct: next.marks_correct, marks_wrong: next.marks_wrong, sectional_timer_enabled: next.sectional_timer_enabled, sectional_switching_allowed: next.sectional_switching_allowed, section_durations: JSON.stringify(next.section_durations), allow_pause_test: next.allow_pause_test })); }} />
+        <div className="grid gap-3 sm:grid-cols-2">{(["shuffle_sections","shuffle_questions","shuffle_options","enable_onscreen_calculator","enforce_fullscreen","allow_early_submit","cbt_enabled"] as const).map((key) => <label key={key} className="flex items-center gap-2 rounded-xl border p-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(rules[key])} onChange={() => toggle(key)}/>{key.replace(/_/g," ")}</label>)}</div>
         <Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save Engine Rules"}</Button>
       </>}
       <div className="border-t pt-4">
@@ -792,6 +804,7 @@ function TestEngineStudio() {
     title: "", description: "", subject: "Mixed", exam_category: TEST_CATEGORIES[0],
     kind: "sectional", difficulty: "medium", duration_mins: 30, marks_per_q: 2, negative: 0.66,
   });
+  const [examRules, setExamRules] = useState<ExamRules>(EXAM_PRESETS.upsc_state_custom.rules);
   const [questions, setQuestions] = useState<BulkQuestionDraft[]>([]);
   const [fileName, setFileName] = useState("");
   const [topic, setTopic] = useState("");
@@ -803,6 +816,11 @@ function TestEngineStudio() {
   const [aiDuration, setAiDuration] = useState(30);
   const [yearFrom, setYearFrom] = useState(2011);
   const [yearTo, setYearTo] = useState(2025);
+  const applyExamRules = (next: ExamRules) => {
+    setExamRules(next);
+    setMeta((current) => ({ ...current, duration_mins: next.duration_mins, marks_per_q: next.marks_correct, negative: next.marks_wrong }));
+    setAiDuration(next.duration_mins);
+  };
   useEffect(() => {
     if (site && !uiConfig) {
       setUiConfig({
@@ -819,13 +837,13 @@ function TestEngineStudio() {
     onError: () => toast.error("Could not save test experience settings"),
   });
   const publishBulk = useMutation({
-    mutationFn: () => apiPost<TestSeriesOut>("/admin/tests/bulk-import", { ...meta, questions }),
+    mutationFn: () => apiPost<TestSeriesOut>("/admin/tests/bulk-import", { ...meta, ...examRules, duration_mins: examRules.timer_mode === "untimed" ? 0 : examRules.duration_mins, marks_per_q: examRules.marks_correct, negative: examRules.marks_wrong, questions }),
     onSuccess: (test) => { toast.success(`Published ${test.title}`); setQuestions([]); setFileName(""); void qc.invalidateQueries(); },
     onError: (error) => toast.error((error instanceof ApiError && (error.body as { detail?: string } | null)?.detail) || "Bulk import failed validation"),
   });
   const generationRequest = () => ({
     topic, title: aiTitle, exam_category: aiCategory, subject: aiSubject, difficulty: aiDifficulty,
-    question_count: aiCount, duration_mins: aiDuration, marks_per_q: 2, negative: 0.66,
+    question_count: aiCount, ...examRules, duration_mins: examRules.timer_mode === "untimed" ? 0 : examRules.duration_mins, marks_per_q: examRules.marks_correct, negative: examRules.marks_wrong,
     year_from: yearFrom, year_to: yearTo,
   });
   const generate = useMutation({
@@ -836,6 +854,7 @@ function TestEngineStudio() {
         kind: draft.kind, difficulty: draft.difficulty, duration_mins: draft.duration_mins,
         marks_per_q: draft.marks_per_q, negative: draft.negative,
       });
+      setExamRules({ ...examRules, exam_preset: (draft.exam_preset as ExamRules["exam_preset"]) || examRules.exam_preset, exam_template: (draft.exam_template as ExamRules["exam_template"]) || examRules.exam_template, timer_mode: draft.timer_mode || examRules.timer_mode, duration_mins: draft.duration_mins, sectional_timer_enabled: draft.sectional_timer_enabled ?? examRules.sectional_timer_enabled, sectional_lock: draft.sectional_lock ?? examRules.sectional_lock, sectional_switching_allowed: draft.sectional_switching_allowed ?? examRules.sectional_switching_allowed, sections: draft.sections ?? examRules.sections, section_durations: draft.section_durations ?? examRules.section_durations, marks_correct: draft.marks_per_q, marks_wrong: draft.negative, allow_pause_test: draft.allow_pause_test ?? examRules.allow_pause_test });
       setQuestions(draft.questions);
       setFileName("AI-generated draft");
       toast.success(`${draft.questions.length} questions generated; review them before publishing`);
@@ -984,15 +1003,16 @@ function TestEngineStudio() {
             <h2 className="font-heading text-2xl">Bulk JSON / CSV Test Import</h2>
             <p className="mt-1 text-sm text-slate-500">Use question_text, statements, options A–D, correct_option, heavy_explanation, trap_analysis, topic_tag, pyq_source, source_url, exam, year, and difficulty. Only import official question text you are authorized to use; original practice remains clearly identified.</p>
           </div>
+          <ExamRulePresetEditor value={examRules} onChange={applyExamRules}/>
           <div className="grid gap-3 md:grid-cols-3">
             <Input placeholder="Test title" value={meta.title} onChange={(event) => setMeta({ ...meta, title: event.target.value })} />
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.exam_category} onChange={(event) => setMeta({ ...meta, exam_category: event.target.value })}>{categoryOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.subject} onChange={(event) => setMeta({ ...meta, subject: event.target.value })}>{subjectOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.kind} onChange={(event) => setMeta({ ...meta, kind: event.target.value })}>{typeOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={meta.difficulty} onChange={(event) => setMeta({ ...meta, difficulty: event.target.value })}>{difficultyOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
-            <Input placeholder="Duration (minutes)" type="number" value={meta.duration_mins} onChange={(event) => setMeta({ ...meta, duration_mins: Number(event.target.value) })} />
-            <Input placeholder="Marks per question" type="number" step="0.25" value={meta.marks_per_q} onChange={(event) => setMeta({ ...meta, marks_per_q: Number(event.target.value) })} />
-            <Input placeholder="Negative marking" type="number" step="0.01" value={meta.negative} onChange={(event) => setMeta({ ...meta, negative: Number(event.target.value) })} />
+            <Input placeholder="Duration (minutes)" type="number" value={examRules.duration_mins} onChange={(event) => applyExamRules({ ...examRules, duration_mins: Number(event.target.value), timer_mode: Number(event.target.value) === 0 ? "untimed" : examRules.timer_mode === "untimed" ? "overall" : examRules.timer_mode })} />
+            <Input placeholder="Marks per question" type="number" step="0.25" value={examRules.marks_correct} onChange={(event) => applyExamRules({ ...examRules, marks_correct: Number(event.target.value) })} />
+            <Input placeholder="Negative marking" type="number" step="0.01" value={examRules.marks_wrong} onChange={(event) => applyExamRules({ ...examRules, marks_wrong: Number(event.target.value) })} />
           </div>
           <Textarea placeholder="Description (optional)" value={meta.description} onChange={(event) => setMeta({ ...meta, description: event.target.value })} />
           <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-sky-700">
@@ -1040,6 +1060,7 @@ function TestEngineStudio() {
             <h2 className="flex items-center gap-2 font-heading text-2xl"><Sparkles className="size-5 text-violet-600" /> Original PYQ-Style Pack Generator</h2>
             <p className="mt-1 text-sm text-slate-500">Builds 25–100 original practice questions with detailed explanations and traps. The selected year window guides broad syllabus coverage only; generated items are not official PYQs and receive no fabricated year or shift tags. Review the draft before publishing.</p>
           </div>
+          <ExamRulePresetEditor value={examRules} onChange={applyExamRules}/>
           <div className="grid gap-3 md:grid-cols-3">
             <Input placeholder="Topic or syllabus area" value={topic} onChange={(event) => setTopic(event.target.value)} />
             <Input placeholder="Test title" value={aiTitle} onChange={(event) => setAiTitle(event.target.value)} />
@@ -1047,7 +1068,7 @@ function TestEngineStudio() {
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiSubject} onChange={(event) => setAiSubject(event.target.value)}>{subjectOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiDifficulty} onChange={(event) => setAiDifficulty(event.target.value)}>{difficultyOptions.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
             <select className="h-10 rounded-lg border border-slate-200 px-3 text-sm" value={aiCount} onChange={(event) => setAiCount(Number(event.target.value))}><option value={25}>25 questions</option><option value={50}>50 questions</option><option value={100}>100 questions</option></select>
-            <Input placeholder="Duration (minutes)" type="number" value={aiDuration} onChange={(event) => setAiDuration(Number(event.target.value))} />
+            <Input placeholder="Duration (minutes)" type="number" value={aiDuration} onChange={(event) => applyExamRules({ ...examRules, duration_mins: Number(event.target.value), timer_mode: Number(event.target.value) === 0 ? "untimed" : examRules.timer_mode === "untimed" ? "overall" : examRules.timer_mode })} />
             <label className="space-y-1 text-xs font-semibold text-slate-600">Study-window start (not PYQ provenance)
               <select className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal" value={yearFrom} onChange={(event) => setYearFrom(Number(event.target.value))}>{Array.from({ length: 15 }, (_, index) => 2011 + index).map((year) => <option key={year} value={year}>{year}</option>)}</select>
             </label>

@@ -174,7 +174,7 @@ class TestSeries(BaseModel):
     coverage_year_start: int | None = Field(default=None, ge=2011, le=2025)
     coverage_year_end: int | None = Field(default=None, ge=2011, le=2025)
     content_provenance: str = "original_practice"
-    duration_mins: int
+    duration_mins: int = Field(ge=0, le=600)
     marks_per_q: float = 2.0
     negative: float = 0.66
     question_ids: list[str] = []
@@ -189,6 +189,9 @@ class TestSeries(BaseModel):
     node_id: str = ""
     sections: list[str] = []
     sectional_timer_enabled: bool = False
+    sectional_lock: bool = False
+    timer_mode: Literal["overall", "sectional", "untimed"] = "overall"
+    exam_preset: str = "custom"
     section_durations: dict[str, int] = {}
     sectional_switching_allowed: bool = True
     shuffle_sections: bool = False
@@ -202,7 +205,37 @@ class TestSeries(BaseModel):
     exam_template: str = "NTA_JEE_NEET"
     marks_correct: float = 2.0
     marks_wrong: float = 0.5
+    teacher_id: str = ""
+    creator_slug: str = ""
     created_at: datetime = Field(default_factory=_now)
+
+    @model_validator(mode="after")
+    def normalize_timer_rules(self) -> "TestSeries":
+        if "marks_correct" not in self.model_fields_set:
+            self.marks_correct = self.marks_per_q
+        if "marks_wrong" not in self.model_fields_set:
+            self.marks_wrong = self.negative
+        # Backfill semantics for tests saved before timer_mode/sectional_lock existed.
+        if "timer_mode" not in self.model_fields_set and self.sectional_timer_enabled:
+            self.timer_mode = "sectional"
+        if "sectional_lock" not in self.model_fields_set and self.sectional_timer_enabled and not self.sectional_switching_allowed:
+            self.sectional_lock = True
+        if self.timer_mode == "untimed":
+            self.duration_mins = 0
+            self.sectional_timer_enabled = False
+            self.sectional_lock = False
+            self.sectional_switching_allowed = True
+        elif self.timer_mode == "sectional":
+            self.sectional_timer_enabled = True
+            if not self.section_durations:
+                each = max(1, self.duration_mins // max(1, len(self.sections)))
+                self.section_durations = {section: each for section in self.sections}
+        else:
+            self.sectional_timer_enabled = False
+            self.sectional_lock = False
+        if self.sectional_lock:
+            self.sectional_switching_allowed = False
+        return self
 
     @field_validator("section_durations", mode="before")
     @classmethod
@@ -240,6 +273,9 @@ class TestSeriesOut(BaseModel):
     node_id: str = ""
     sections: list[str] = []
     sectional_timer_enabled: bool = False
+    sectional_lock: bool = False
+    timer_mode: str = "overall"
+    exam_preset: str = "custom"
     section_durations: dict[str, int] = {}
     sectional_switching_allowed: bool = True
     shuffle_sections: bool = False
@@ -253,6 +289,8 @@ class TestSeriesOut(BaseModel):
     exam_template: str = "NTA_JEE_NEET"
     marks_correct: float = 2.0
     marks_wrong: float = 0.5
+    teacher_id: str = ""
+    creator_slug: str = ""
     source_url: str = ""
     pyq_source: str = ""
 
@@ -266,6 +304,7 @@ class TestSubmit(BaseModel):
     answers: dict[str, str]  # question_id -> selected key (unanswered omitted)
     time_taken_seconds: int = Field(default=0, ge=0, le=36000)
     answer_key_map: dict[str, dict[str, str]] = {}
+    client_attempt_id: str = Field(default="", max_length=120)
 
 
 class ReviewItem(BaseModel):

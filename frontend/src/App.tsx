@@ -103,6 +103,12 @@ function TenantStatusGate(){
   return <div className="fixed inset-0 z-[100000] grid place-items-center bg-slate-950 p-5 text-white"><div className="max-w-lg rounded-3xl border border-white/15 bg-white/10 p-8 text-center backdrop-blur-xl"><p className="text-xs font-black uppercase tracking-widest text-sky-200">{resolved.data.brand_name||"Academy Portal"}</p><h1 className="mt-3 font-heading text-2xl font-black">{resolved.data.message}</h1><p className="mt-3 text-sm text-white/70">Your academy portal will be available when its account and domain checks are complete.</p></div></div>;
 }
 
+function HomeRoute() {
+  const [searchParams] = useSearchParams();
+  if (searchParams.get("demo") === "youtuber") return <Navigate to="/teacher/exam-crackers-official?demo=youtuber" replace />;
+  return <AppShell><CurrentAffairs /></AppShell>;
+}
+
 export default function App() {
   useEffect(() => {
     void wakeBackend();
@@ -129,7 +135,7 @@ export default function App() {
     <PageActivityTracker />
     <TenantStatusGate />
     <Routes>
-      <Route path="/" element={<AppShell><CurrentAffairs /></AppShell>} />
+      <Route path="/" element={<HomeRoute />} />
       <Route path="/login" element={<Login />} />
       <Route path="/super-admin-login" element={<Login />} />
       <Route

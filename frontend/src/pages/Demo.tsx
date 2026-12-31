@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { ArrowRight, BadgeCheck, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, CirclePlay, GraduationCap, Printer, ShoppingBag, Users } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { apiPost } from "@/lib/api";
 import { beginSession } from "@/lib/session";
@@ -53,6 +53,7 @@ export function DemoHub() {
           <button type="button" disabled={login.isPending} onClick={() => login.mutate(demo.id)} className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo-700 px-4 py-2.5 text-xs font-black text-white disabled:cursor-wait disabled:opacity-60">
             {login.isPending && login.variables === demo.id ? "Starting secure demo…" : demo.loginLabel}<ArrowRight className="size-4"/>
           </button>
+          {demo.id==="youtuber"&&<Link to="/teacher/exam-crackers-official?demo=youtuber" className="ml-2 mt-4 inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-black text-indigo-800">Preview public channel</Link>}
         </article>;
       })}</div>
     </section>)}

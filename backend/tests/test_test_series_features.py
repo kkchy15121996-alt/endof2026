@@ -5,8 +5,11 @@ from pydantic import ValidationError
 from fastapi import HTTPException
 
 import lib.site_config as site_config
+from lib.channel_demo import channel_demo_storefront
+from lib.exam_presets import EXAM_RULE_PRESETS
 import seed_pyq_bank
 import routers.admin as admin_router
+from routers.tests import _resolve_answer_key
 from models.content import SiteSettings, TestFilterOption as FilterOptionModel, TestSubmit as SubmitInputModel
 from routers.admin import BulkTestImport, BulkTestQuestion, TestGenerationRequest as GenerationRequestModel
 
@@ -222,3 +225,28 @@ def test_generated_pack_rejects_reversed_year_range() -> None:
 def test_test_submit_rejects_elapsed_time_outside_supported_range() -> None:
     with pytest.raises(ValidationError):
         SubmitInputModel(answers={}, time_taken_seconds=36_001)
+
+
+def test_official_exam_presets_and_channel_demo_are_populated() -> None:
+    demo = channel_demo_storefront()
+
+    assert set(EXAM_RULE_PRESETS) == {
+        "ssc_cgl_chsl",
+        "ibps_sbi_sectional",
+        "rrb_ntpc_group_d",
+        "upsc_state_custom",
+    }
+    assert EXAM_RULE_PRESETS["ibps_sbi_sectional"]["sectional_lock"] is True
+    assert demo["creator"]["followers"] == 124800
+    assert demo["creator"]["views"] == 1800000
+    assert len(demo["reels"]) == 8
+    assert len(demo["tests"]) == 32
+    assert {folder["name"] for folder in demo["folders"]} == {"Quant", "Reasoning", "English", "GS"}
+    assert len(demo["batches"]) == 4
+    assert len(demo["articles"]) == 3
+
+
+def test_shuffled_answer_selection_is_resolved_to_original_option_key() -> None:
+    assert _resolve_answer_key("A", {"A": "C", "B": "A", "C": "D", "D": "B"}) == "C"
+    assert _resolve_answer_key("D", {}) == "D"
+    assert _resolve_answer_key(None, {}) is None
