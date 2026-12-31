@@ -11,6 +11,7 @@ import { usePublicSiteSettings } from "@/hooks/useSite";
 import type { TestAttemptAnalytics, TestAttemptOut, TestResult } from "@/lib/types";
 import PostTestAnalytics from "@/components/PostTestAnalytics";
 import MyEnrolledBatches from "@/components/MyEnrolledBatches";
+import StudentReferralSquad from "@/components/StudentReferralSquad";
 
 interface TargetExam {
   exam_id: string;
@@ -282,6 +283,8 @@ export default function Dashboard() {
         </div>
         <button type="button" onClick={() => void shareQuote()} aria-label="Share today's quote" className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50"><Share2 className="size-4" /></button>
       </header>
+
+      <StudentReferralSquad />
 
       <MyEnrolledBatches />
 

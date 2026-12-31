@@ -51,6 +51,7 @@ class VerifyOtpIn(BaseModel):
     target: str
     otp: str
     name: str = ""
+    student_referral_code: str = ""
 
 
 class GoogleAuthIn(BaseModel):
@@ -176,6 +177,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
     await verify_otp(db, channel, target, body.otp)
     lookup = {"email": target} if channel == "email" else {"mobile": target}
     doc = await db.users.find_one(lookup)
+    created_new = False
     if not doc:
         tenant_id = await tenant_id_for_host(request.headers.get("origin") or request.headers.get("x-tenant-host") or request.headers.get("host"))
         doc = {
@@ -194,7 +196,11 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
             "streak_count": 0,
             "streak_last": None,
             "xp": 0,
+            "student_referral_code": f"KG{uuid.uuid4().hex[:8].upper()}",
         }
+        inviter = await db.users.find_one({"student_referral_code": body.student_referral_code.strip().upper()[:32], "is_active": True}, {"_id": 0, "id": 1}) if body.student_referral_code.strip() else None
+        if inviter and str(inviter.get("id")) != str(doc["id"]):
+            doc["referred_by_student_code"] = body.student_referral_code.strip().upper()[:32]
         if super_admin_otp:
             doc.update({
                 "name": body.name.strip() or "Super Admin",
@@ -208,6 +214,7 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
         if tenant_id: doc["tenant_id"] = tenant_id
         try:
             await db.users.insert_one(doc)
+            created_new = True
         except DuplicateKeyError:
             doc = await db.users.find_one(lookup)
             if not doc:
@@ -236,6 +243,19 @@ async def verify_auth_otp(body: VerifyOtpIn, request: Request, response: Respons
         doc.update(verified_fields)
     if doc.get("is_active", True) is not True and not super_admin_otp:
         raise HTTPException(status_code=403, detail="This account is inactive")
+    if created_new and doc.get("referred_by_student_code"):
+        referrer = await db.users.find_one({"student_referral_code": doc["referred_by_student_code"], "id": {"$ne": doc["id"]}}, {"_id": 0, "id": 1})
+        settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules.referral_reward_coins": 1}) or {}
+        reward = max(0, min(100000, int(((settings.get("tax_rules") or {}).get("referral_reward_coins", 100)))))
+        if referrer and reward:
+            row = {"id": str(uuid.uuid4()), "referred_user_id": doc["id"], "referrer_user_id": referrer["id"], "code": doc["referred_by_student_code"], "coins": reward, "created_at": datetime.now(timezone.utc)}
+            try:
+                await db.student_referrals.insert_one(row)
+                from routers.coins import _award
+                await _award(str(referrer["id"]), reward, "Student referral signup", "referral_signup", f"student-referral:{doc['id']}:referrer")
+                await _award(str(doc["id"]), reward, "Student referral signup", "referral_signup", f"student-referral:{doc['id']}:invitee")
+            except DuplicateKeyError:
+                pass
     await _record_auth_event(doc, "login", request)
     return await _auth_response(doc, response)
 
@@ -344,12 +364,32 @@ async def signup(input: UserCreate, request: Request, response: Response):
         "streak_count": 0,
         "streak_last": None,
         "xp": 0,
+        "student_referral_code": f"KG{uuid.uuid4().hex[:8].upper()}",
     }
+    referral_code = input.student_referral_code.strip().upper()[:32]
+    if referral_code:
+        inviter = await db.users.find_one({"student_referral_code": referral_code, "is_active": True}, {"_id": 0, "id": 1})
+        if inviter and str(inviter.get("id")) != str(doc["id"]):
+            doc["referred_by_student_code"] = referral_code
     if tenant_id: doc["tenant_id"] = tenant_id
     try:
         await db.users.insert_one(doc)
     except DuplicateKeyError as exc:
         raise HTTPException(status_code=409, detail="an account with this email already exists") from exc
+    if doc.get("referred_by_student_code"):
+        rules_doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules.referral_reward_coins": 1}) or {}
+        reward = max(0, min(100000, int(((rules_doc.get("tax_rules") or {}).get("referral_reward_coins", 100)))))
+        inviter = await db.users.find_one({"student_referral_code": doc["referred_by_student_code"], "id": {"$ne": doc["id"]}}, {"_id": 0, "id": 1})
+        if inviter and reward:
+            referral_reward = {"id": str(uuid.uuid4()), "referred_user_id": doc["id"], "referrer_user_id": inviter["id"], "code": doc["referred_by_student_code"], "coins": reward, "created_at": datetime.now(timezone.utc)}
+            try:
+                await db.student_referrals.insert_one(referral_reward)
+                from routers.coins import _award
+                await _award(str(inviter["id"]), reward, "Student referral signup", "referral_signup", f"student-referral:{doc['id']}:referrer")
+                await _award(str(doc["id"]), reward, "Student referral signup", "referral_signup", f"student-referral:{doc['id']}:invitee")
+            except DuplicateKeyError:
+                # A previously recorded reward is never issued twice.
+                pass
     await _record_auth_event(doc, "signup", request)
     return await _auth_response(doc, response)
 

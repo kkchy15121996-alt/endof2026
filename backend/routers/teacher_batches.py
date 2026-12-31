@@ -1071,6 +1071,9 @@ async def cancel_batch_checkout(body: dict, user: dict = Depends(require_user)):
     if changed.modified_count:
         await db.batch_enrollments.update_one({"id": payment["batch_enrollment_id"], "payment_status": "pending"}, {"$set": {"payment_status": "failed"}})
         await _refund_pending_batch_coins(payment)
+        account = await db.users.find_one({"id": str(user["id"])}, {"_id": 0, "name": 1, "phone": 1, "phone_number": 1, "email": 1}) or {}
+        batch = await db.teacher_batches.find_one({"id": str(payment.get("batch_id", ""))}, {"_id": 0, "title": 1, "partner_id": 1}) or {}
+        await db.abandoned_checkouts.update_one({"checkout_id": checkout_id}, {"$set": {"checkout_id": checkout_id, "user_id": str(user["id"]), "partner_id": str(batch.get("partner_id", "")), "kind": "batch", "item_id": str(payment.get("batch_id", "")), "item_title": str(batch.get("title", "Batch")), "contact_name": account.get("name", ""), "email": account.get("email", ""), "phone": account.get("phone") or account.get("phone_number", ""), "status": "open", "created_at": _NOW()}}, upsert=True)
     return {"ok": True}
 
 

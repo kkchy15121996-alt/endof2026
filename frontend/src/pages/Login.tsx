@@ -71,6 +71,7 @@ export default function Login() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState(() => isPrivateAdminGate ? SUPER_ADMIN_EMAIL : "");
   const [password, setPassword] = useState("");
+  const [studentReferralCode] = useState(() => new URLSearchParams(window.location.search).get("ref_student")?.trim().toUpperCase() ?? "");
   const [adminRecoveryOpen, setAdminRecoveryOpen] = useState(false);
   const [adminRecoveryPin, setAdminRecoveryPin] = useState("");
   const [adminNewPassword, setAdminNewPassword] = useState("");
@@ -125,10 +126,10 @@ export default function Login() {
   const otpAddress = method === "phone" ? (() => { const digits = target.replace(/\D/g, ""); return digits.startsWith("91") ? `+${digits}` : `+91${digits}`; })() : target.trim();
   const authPost = <T,>(path: string, body: unknown) => apiAuthPost<T>(path, body, setAuthConnectionState);
   const sendOtp = useMutation({ mutationFn: () => authPost<{ ok: boolean; mode: string; dev_otp?: string; testing_otp?: string }>("/auth/send-otp", { channel: otpChannel, target: otpAddress }), onSuccess: data => { const otpPreview = data.dev_otp || data.testing_otp || ""; setOtpSent(true); setTestingOtp(otpPreview); setOtp(""); setResendSeconds(45); toast.success(otpPreview ? `Testing OTP: ${otpPreview}` : "OTP sent"); window.setTimeout(() => otpInput.current?.focus(), 80); }, onError: error => toast.error(errorMessage(error)) });
-  const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => authPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
+  const verifyOtp = useMutation({ mutationFn: (input: { code: string }) => authPost<AuthResponse>("/auth/verify-otp", { channel: otpChannel, target: otpAddress, otp: input.code, name: mode === "signup" ? name.trim() : "", student_referral_code: mode === "signup" ? studentReferralCode : "" }), onSuccess: session => finish(session, mode === "signup" ? "Account verified and ready" : "Signed in successfully"), onError: error => toast.error(errorMessage(error)) });
   const google = useMutation({ mutationFn: (credential: string) => authPost<AuthResponse>("/auth/google", { credential }), onSuccess: session => finish(session, "Signed in with Google"), onError: error => toast.error(errorMessage(error)) });
   const login = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/login", { email: email.trim().toLowerCase(), password }), onSuccess: session => finish(session, `Welcome back, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
-  const signup = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
+  const signup = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/register", { name: name.trim(), email: email.trim(), password, student_referral_code: studentReferralCode }), onSuccess: session => finish(session, `Welcome to KapaGlobal, ${session.user.name}!`), onError: error => toast.error(errorMessage(error)) });
   const demo = useMutation({ mutationFn: () => authPost<AuthResponse>("/auth/demo-login", {}), onSuccess: session => finish(session, "Demo student session ready"), onError: error => toast.error(errorMessage(error)) });
   const adminQuickReset = useMutation({
     mutationFn: () => authPost<AuthResponse>("/auth/admin-quick-reset", {

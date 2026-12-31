@@ -10,6 +10,9 @@ import PartnerOffersAnalytics from "@/components/PartnerOffersAnalytics";
 import PartnerCommerce from "@/components/PartnerCommerce";
 import SaasOnboardingForm from "@/components/SaasOnboardingForm";
 import SectionGuideDock from "@/components/SectionGuideDock";
+import TaxVaultPanel from "@/components/TaxVaultPanel";
+import AffiliateLeaderboard from "@/components/AffiliateLeaderboard";
+import AbandonedCheckoutLeads from "@/components/AbandonedCheckoutLeads";
 import type { PortalAcl, PortalRole } from "@/lib/siteControls";
 import CreatorFolderManager from "@/components/CreatorFolderManager";
 import CreatorChannelEditor from "@/components/CreatorChannelEditor";
@@ -78,6 +81,9 @@ export default function Partner() {
         </div>
         <div className="relative mt-7 grid grid-cols-2 gap-3 md:max-w-2xl md:grid-cols-4">{[["Published reels",reels.length],["Audience actions",summary.views],["Quiz questions",summary.quizzes],["Verified quizzes",summary.verified]].map(([label,value])=><div key={label} className="rounded-2xl border border-white/10 bg-white/[.06] p-3"><p className="text-[11px] text-white/55">{label}</p><p className="mt-1 text-xl font-black">{value}</p></div>)}</div>
       </header>
+      <TaxVaultPanel />
+      <AffiliateLeaderboard />
+      <AbandonedCheckoutLeads />
       {visibleTabs.length > 0
         ? <nav className="sticky top-2 z-30 flex gap-1 overflow-x-auto rounded-2xl border border-slate-200/70 bg-white/90 p-1.5 shadow-sm backdrop-blur-xl">{visibleTabs.map(({id,label,icon:Icon})=><button type="button" key={id} onClick={()=>setTab(id)} className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-3 text-xs font-bold transition md:px-4 md:text-sm ${tab===id?"bg-slate-950 text-white shadow":"text-slate-500 hover:bg-slate-100 hover:text-slate-900"}`}><Icon className="size-4"/>{label}</button>)}</nav>
         : <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">No partner portal functions are enabled for your role. Ask an administrator to review your access.</div>}

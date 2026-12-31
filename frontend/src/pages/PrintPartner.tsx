@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { useMe } from "@/hooks/useMe";
+import TaxVaultPanel from "@/components/TaxVaultPanel";
 
 export default function PrintPartner() {
   const client = useQueryClient();
@@ -45,6 +46,7 @@ export default function PrintPartner() {
   const field = "mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400";
   if (profileQuery.data?.application?.status === "approved") return <main className="mx-auto max-w-4xl space-y-5 px-4 py-8">
     <header className="rounded-3xl bg-gradient-to-r from-indigo-950 to-emerald-900 p-7 text-white"><p className="text-xs font-black uppercase tracking-widest text-emerald-200">Approved print partner</p><h1 className="mt-2 font-heading text-3xl font-black">{profileQuery.data.application.institute_name}</h1><p className="mt-2 text-sm text-white/75">Your print partner application is approved. Keep product media and print files at your external cloud host.</p><Link to="/partner" className="mt-4 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-xs font-black text-indigo-950">Open Partner Portal<ArrowUpRight className="size-4"/></Link></header>
+    <TaxVaultPanel />
     <form onSubmit={(event) => { event.preventDefault(); saveProfile.mutate(); }} className="grid gap-4 rounded-3xl border bg-white p-6 sm:grid-cols-2"><h2 className="font-heading text-xl font-black sm:col-span-2">Storefront & payout details</h2><label className="text-xs font-bold sm:col-span-2">Public storefront or cloud catalog URL<input type="url" className={field} value={partnerProfile.storefront_url} onChange={(e) => setPartnerProfile({ ...partnerProfile, storefront_url: e.target.value })}/></label><label className="text-xs font-bold">UPI ID for payout requests<input className={field} value={partnerProfile.upi_id} onChange={(e) => setPartnerProfile({ ...partnerProfile, upi_id: e.target.value })} placeholder="name@bank"/></label><button disabled={saveProfile.isPending} className="self-end rounded-xl bg-indigo-700 px-4 py-3 text-sm font-black text-white">{saveProfile.isPending ? "Saving…" : "Save details"}</button><p className="text-xs text-slate-500 sm:col-span-2">Payout account information is restricted to this approved partner and Super Admin. Contact the print team for royalty statements.</p></form>
   </main>;
   if (submitted) return <main className="mx-auto max-w-2xl rounded-3xl border bg-white p-8 text-center shadow-xl"><BadgeCheck className="mx-auto size-12 text-emerald-600"/><h1 className="mt-4 font-heading text-2xl font-black">Application received</h1><p className="mt-2 text-sm text-slate-500">Reference {submitted}. The Super Admin will review your print services and activate your partner access.</p><Link to="/print-publish" className="mt-5 inline-flex items-center gap-2 rounded-full bg-indigo-700 px-5 py-3 text-sm font-black text-white">Back to Print & Publish<ArrowUpRight className="size-4"/></Link></main>;

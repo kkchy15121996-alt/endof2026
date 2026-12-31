@@ -9,6 +9,7 @@ class UserCreate(BaseModel):
     name: str
     email: EmailStr
     password: str
+    student_referral_code: str = ""
 
 
 class UserLogin(BaseModel):

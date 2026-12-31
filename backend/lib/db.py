@@ -38,6 +38,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "users": [
         IndexModel([("email", ASCENDING)], name="email", unique=True),
         IndexModel([("id", ASCENDING)], name="id", unique=True),
+        IndexModel([("student_referral_code", ASCENDING)], name="student_referral_code_unique", unique=True, sparse=True),
     ],
     "user_activities": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_activity_recent")],
     "staff_users": [IndexModel([("user_id", ASCENDING)], name="staff_user", unique=True),
@@ -58,6 +59,13 @@ INDEXES: dict[str, list[IndexModel]] = {
     "payment_callbacks": [IndexModel([("received_at", DESCENDING)], name="recent")],
     "shipping_webhook_events": [IndexModel([("received_at", DESCENDING)], name="recent")],
     "sessions": [IndexModel([("token", ASCENDING)], name="token", unique=True)],
+    "student_referrals": [IndexModel([("referred_user_id", ASCENDING)], name="student_referral_once", unique=True), IndexModel([("referrer_user_id", ASCENDING), ("created_at", DESCENDING)], name="student_referrer_recent")],
+    "tax_profiles": [IndexModel([("user_id", ASCENDING)], name="tax_profile_owner", unique=True)],
+    "tax_statements": [IndexModel([("id", ASCENDING)], name="tax_statement_id", unique=True), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="tax_statement_owner_recent")],
+    "attribution_receipts": [IndexModel([("receipt_id", ASCENDING)], name="attribution_receipt_unique", unique=True), IndexModel([("created_at", DESCENDING)], name="attribution_receipt_recent")],
+    "audit_logs": [IndexModel([("created_at", DESCENDING)], name="audit_recent")],
+    "support_tickets": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="support_ticket_owner_recent")],
+    "abandoned_checkouts": [IndexModel([("checkout_id", ASCENDING)], name="abandoned_checkout_unique", unique=True), IndexModel([("partner_id", ASCENDING), ("created_at", DESCENDING)], name="abandoned_partner_recent")],
     "current_affairs": [IndexModel([("date", DESCENDING)], name="date_desc")],
     "questions": [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -122,6 +130,7 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("id", ASCENDING)], name="offer_click_id", unique=True),
         IndexModel([("offer_id", ASCENDING), ("created_at", DESCENDING)], name="offer_clicks_recent"),
         IndexModel([("affiliate_code", ASCENDING), ("created_at", DESCENDING)], name="affiliate_clicks_recent"),
+        IndexModel([("offer_id", ASCENDING), ("visitor_fingerprint", ASCENDING), ("affiliate_code", ASCENDING), ("click_window", ASCENDING)], name="offer_click_dedupe_window", unique=True, sparse=True),
     ],
     "offer_impressions": [
         IndexModel([("offer_id", ASCENDING), ("session_id", ASCENDING), ("day", ASCENDING)], name="daily_offer_impression", unique=True),

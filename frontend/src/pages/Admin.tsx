@@ -38,6 +38,8 @@ import { APPEARANCE_THEMES } from "@/lib/appearanceThemes";
 import { SITE_UI_CONTROLS, PORTAL_ACL_MODULES, PORTAL_ACL_ROLES } from "@/lib/siteControls";
 import AdminCoins from "@/components/AdminCoins";
 import AdminCommerce from "@/components/AdminCommerce";
+import AdminTaxFilingCenter from "@/components/AdminTaxFilingCenter";
+import AdminTrustCenter from "@/components/AdminTrustCenter";
 import AdminBatchStudio from "@/components/AdminBatchStudio";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 import SiteControlStudio from "@/components/admin/SiteControlStudio";
@@ -1938,7 +1940,7 @@ export default function Admin() {
         <TabsContent value="business" className="mt-6"><BusinessAnalytics /></TabsContent>
         <TabsContent value="radar" className="mt-6"><Customer360 liveOnly /></TabsContent>
         <TabsContent value="customers" className="mt-6"><Customer360 /></TabsContent>
-        <TabsContent value="gst" className="mt-6"><GstInvoiceStudio /></TabsContent>
+        <TabsContent value="gst" className="mt-6"><div className="space-y-5"><GstInvoiceStudio /><AdminTaxFilingCenter /><AdminTrustCenter /></div></TabsContent>
         <TabsContent value="roles" className="mt-6"><StaffRolesManager /></TabsContent>
         <TabsContent value="theme-studio" className="mt-6"><AdminActionGate module="theme" action="can_edit"><ThemeStudio /></AdminActionGate></TabsContent>
         <TabsContent value="brand-footer-app" className="mt-6"><AdminActionGate module="theme" action="can_edit"><BrandFooterAppSyncStudio /></AdminActionGate></TabsContent>

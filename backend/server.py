@@ -7,7 +7,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, Depends, Request, HTTPException, UploadFile, File, Form
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from pymongo.errors import DuplicateKeyError, PyMongoError
@@ -424,20 +424,9 @@ _UPLOAD_DIR = _Path(__file__).resolve().parent / "uploads"
 @app.post("/api/admin/upload")
 @app.post("/api/upload")
 async def _local_upload_handler(file: _UploadFile = _File(...), kind: str = _Form("file"), admin: dict = _Depends(_require_admin)):
-    ext = _Path(file.filename or "file.bin").suffix
-    fname = f"{_uuid.uuid4().hex}{ext}"
-    dest = _UPLOAD_DIR / fname
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with dest.open("wb") as buf:
-        _shutil.copyfileobj(file.file, buf)
-    url = f"/api/files/{fname}"
-    record = {
-        "id": _uuid.uuid4().hex, "owner_id": admin["id"], "url": url, "storage_path": fname,
-        "original_filename": file.filename or fname, "content_type": file.content_type or "application/octet-stream",
-        "size": dest.stat().st_size, "is_deleted": False, "created_at": datetime.now(timezone.utc),
-    }
-    await db.media.insert_one(dict(record))
-    return record
+    # Enforce the platform's 0 MB server-side binary storage policy. Keep this
+    # endpoint for compatibility, but never copy request bytes to disk or Mongo.
+    raise HTTPException(422, "Server file uploads are disabled. Use a YouTube ID or an HTTPS image, Drive, or PDF link.")
 
 @app.get("/api/files/{path:path}")
 async def _local_file_serve(path: str):
@@ -497,6 +486,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     portal_acl: dict | None = None
     render_deploy_hook_url: str | None = None
     print_publish: dict | None = None
+    tax_rules: dict | None = None
 
 
 PRINT_PUBLISH_DEFAULTS = {
@@ -925,6 +915,15 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
     "portal_acl": DEFAULT_PORTAL_ACL,
     "reel_quiz_config": {"default_question_count": 5, "default_duration_minutes": 5, "auto_generate_on_upload": True, "marks_correct": 2.0, "marks_wrong": 0.5},
     "coin_economy": {"coin_to_inr_rate": 1.0, "max_coin_discount_pct": 50, "reel_watch_coins": 2, "quiz_complete_coins": 10, "mock_test_coins": 25, "daily_streak_coins": 5, "partner_offer_min_coins": 10, "partner_offer_max_coins": 500, "referral_visit_coins": 2, "referral_conversion_coins": 10},
+    "tax_rules": {
+        "platform_gstin": "", "platform_state_code": "08", "commission_sac_code": "998599",
+        "commission_gst_pct": 18.0, "tds_194o_with_pan_pct": 0.1, "tds_194o_no_pan_pct": 5.0,
+        "tds_194h_with_pan_pct": 2.0, "tds_194h_no_pan_pct": 20.0,
+        "tds_194h_annual_threshold_inr": 20000.0, "tcs_sec52_gst_pct": 0.5,
+        "home_state_name": "Rajasthan", "referral_reward_coins": 100,
+        "tier_boost_pct": {"Silver": 0.0, "Gold": 2.0, "Platinum": 3.5, "Diamond": 5.0},
+        "tier_conversion_thresholds": {"Silver": 0, "Gold": 10, "Platinum": 50, "Diamond": 100},
+    },
     "section_guides": {},
     "auth_stage": {
         "style": "minimal_gradient",
@@ -1092,6 +1091,8 @@ def _public_site_settings_response(
             for role in DEFAULT_PORTAL_ACL
         }
     out["auth_integrations"] = _public_auth_integrations(values, auth_config)
+    saved_tax = values.get("tax_rules")
+    out["tax_rules"] = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(saved_tax if isinstance(saved_tax, dict) else {})}
     out["apk_download_count"] = download_count
     return out
 
@@ -2590,6 +2591,7 @@ async def cancel_print_checkout(order_id: str, user: dict = Depends(_require_use
     )
     if not changed.modified_count:
         raise HTTPException(409, "Print checkout was already completed")
+    await db.abandoned_checkouts.update_one({"checkout_id": order_id}, {"$set": {"checkout_id": order_id, "user_id": str(user["id"]), "partner_id": str(order.get("partner_id", "")), "kind": "print", "item_id": str(order.get("service_slug", "")), "item_title": str(order.get("service_name", "Print service")), "contact_name": str(order.get("customer_name", "")), "email": str(order.get("email", "")), "phone": str(order.get("phone", "")), "status": "open", "created_at": datetime.now(timezone.utc)}}, upsert=True)
     return {"order_id": order_id, "status": "cancelled"}
 
 
@@ -3160,6 +3162,49 @@ async def update_public_site_settings(
                 raise HTTPException(status_code=422, detail=f"Invalid value for {key}")
         current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "coin_economy": 1}) or {}
         updates["coin_economy"] = {**DEFAULT_RULES, **(current.get("coin_economy") or {}), **coin_updates}
+    if "tax_rules" in updates:
+        email = str(admin.get("email", "")).strip().lower()
+        if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
+            raise HTTPException(status_code=403, detail="super admin access only for tax rules")
+        patch = updates["tax_rules"]
+        if not isinstance(patch, dict):
+            raise HTTPException(status_code=422, detail="tax_rules must be an object")
+        allowed = set(PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"])
+        if set(patch) - allowed:
+            raise HTTPException(status_code=422, detail="tax_rules contains unsupported settings")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules": 1}) or {}
+        rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(current.get("tax_rules") or {}), **patch}
+        for field in ("commission_gst_pct", "tds_194o_with_pan_pct", "tds_194o_no_pan_pct", "tds_194h_with_pan_pct", "tds_194h_no_pan_pct", "tcs_sec52_gst_pct"):
+            try:
+                number = float(rules[field])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"tax_rules.{field} must be numeric")
+            if number < 0 or number > 100:
+                raise HTTPException(status_code=422, detail=f"tax_rules.{field} must be between 0 and 100")
+            rules[field] = number
+        for field in ("tier_boost_pct", "tier_conversion_thresholds"):
+            matrix = rules.get(field)
+            if not isinstance(matrix, dict) or set(matrix) != {"Silver", "Gold", "Platinum", "Diamond"}:
+                raise HTTPException(status_code=422, detail=f"tax_rules.{field} must define Silver, Gold, Platinum and Diamond")
+            for tier, value in matrix.items():
+                try: number = float(value)
+                except (TypeError, ValueError): raise HTTPException(status_code=422, detail=f"tax_rules.{field}.{tier} must be numeric")
+                if number < 0 or number > (100 if field == "tier_boost_pct" else 1_000_000):
+                    raise HTTPException(status_code=422, detail=f"tax_rules.{field}.{tier} is outside allowed range")
+                matrix[tier] = int(number) if field == "tier_conversion_thresholds" else number
+        try:
+            rules["tds_194h_annual_threshold_inr"] = max(0.0, float(rules["tds_194h_annual_threshold_inr"]))
+            rules["referral_reward_coins"] = min(100000, max(0, int(rules["referral_reward_coins"])))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="tax threshold and referral reward must be valid numbers")
+        gstin = str(rules.get("platform_gstin") or "").upper().strip()
+        if gstin and not re.fullmatch(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", gstin):
+            raise HTTPException(status_code=422, detail="platform_gstin must be a valid 15-character GSTIN")
+        if not re.fullmatch(r"[0-9]{2}", str(rules.get("platform_state_code", ""))):
+            raise HTTPException(status_code=422, detail="platform_state_code must be a two-digit state code")
+        if gstin and gstin[:2] != str(rules["platform_state_code"]):
+            raise HTTPException(status_code=422, detail="platform_gstin state prefix must match platform_state_code")
+        updates["tax_rules"] = rules
     if "render_deploy_hook_url" in updates:
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
@@ -5812,6 +5857,10 @@ async def redeem_offer_coupon(body: dict, user: dict = Depends(_require_user)):
         await db.users.update_one({"id": user_id}, {"$inc": {"share_coins": cost}})
         logger.exception("Coupon redemption could not be saved")
         raise HTTPException(503, "Coupon unlock could not be recorded; your coins were returned") from exc
+    receipt = _signed_receipt("coupon_unlock", redemption["id"], {"offer_id": offer_id, "coins_spent": cost}, user_id)
+    await db.attribution_receipts.insert_one(receipt)
+    await db.coupon_redemptions.update_one({"id": redemption["id"]}, {"$set": {"receipt_id": receipt["receipt_id"]}})
+    await db.audit_logs.insert_one({"id": str(uuid.uuid4()), "actor_id": user_id, "action": "financial.coupon_unlocked", "target_id": offer_id, "receipt_id": receipt["receipt_id"], "created_at": datetime.now(timezone.utc)})
     return {"coupon_code": offer["coupon_code"], "cost": cost, "already_unlocked": False}
 
 
@@ -5860,11 +5909,30 @@ async def tracked_offer_redirect(offer_id: str, request: Request, aff: str = "",
     click_id = uuid.uuid4().hex
     creator_code = re.sub(r"[^A-Z0-9-]", "", aff.upper())[:40]
     profile = await db.affiliate_profiles.find_one({"affiliate_code": creator_code}) if creator_code else None
-    actual_affiliate = profile.get("affiliate_code") if profile else ""
     visitor = str((await _current_user_optional(request) or {}).get("id") or "")[:100]
-    click = {"id": click_id, "offer_id": offer_id, "partner_id": str(offer.get("partner_id", "")), "affiliate_code": actual_affiliate, "user_id": visitor, "marketplace": marketplace, "created_at": datetime.now(timezone.utc), "referrer": request.headers.get("referer", "")[:1000]}
-    await db.offer_clicks.insert_one(click)
-    await db.marketplace_offers.update_one({"id": offer_id}, {"$inc": {"clicks": 1}})
+    actual_affiliate = profile.get("affiliate_code") if profile and str(profile.get("user_id", "")) != visitor else ""
+    now = datetime.now(timezone.utc)
+    fingerprint = hashlib.sha256(f"{request.client.host if request.client else ''}|{request.headers.get('user-agent', '')[:250]}|{visitor}".encode()).hexdigest()
+    click_window = int(now.timestamp() // 4)
+    prior_click = await db.offer_clicks.find_one({"offer_id": offer_id, "visitor_fingerprint": fingerprint, "affiliate_code": actual_affiliate, "created_at": {"$gte": now - timedelta(seconds=4)}}, {"_id": 0})
+    click_id = str(prior_click.get("id")) if prior_click else click_id
+    click_receipt_id = str(prior_click.get("receipt_id", "")) if prior_click else ""
+    if not prior_click:
+        receipt = _signed_receipt("offer_click", click_id, {"offer_id": offer_id, "partner_id": str(offer.get("partner_id", "")), "affiliate_code": actual_affiliate, "marketplace": marketplace}, visitor)
+        click = {"id": click_id, "receipt_id": receipt["receipt_id"], "offer_id": offer_id, "partner_id": str(offer.get("partner_id", "")), "affiliate_code": actual_affiliate, "user_id": visitor, "visitor_fingerprint": fingerprint, "click_window": click_window, "marketplace": marketplace, "created_at": now, "referrer": request.headers.get("referer", "")[:1000]}
+        await db.attribution_receipts.insert_one(receipt)
+        try:
+            await db.offer_clicks.insert_one(click)
+        except DuplicateKeyError:
+            await db.attribution_receipts.delete_one({"receipt_id": receipt["receipt_id"]})
+            duplicate = await db.offer_clicks.find_one({"offer_id": offer_id, "visitor_fingerprint": fingerprint, "affiliate_code": actual_affiliate, "click_window": click_window}, {"_id": 0, "id": 1})
+            click_id = str((duplicate or {}).get("id") or click_id)
+            prior_click = duplicate or {"id": click_id}
+        if prior_click:
+            pass
+        else:
+            click_receipt_id = receipt["receipt_id"]
+            await db.marketplace_offers.update_one({"id": offer_id}, {"$inc": {"clicks": 1}})
     if sid and visitor:
         share = await db.offer_shares.find_one({"id": sid, "offer_id": offer_id, "reward_awarded": False})
         if share and str(share.get("shared_by")) != visitor:
@@ -5873,6 +5941,8 @@ async def tracked_offer_redirect(offer_id: str, request: Request, aff: str = "",
                 await db.users.update_one({"id": str(share["shared_by"])}, {"$inc": {"share_coins": 5}})
                 await db.offer_clicks.update_one({"id": click_id}, {"$set": {"share_id": sid, "share_rewarded": True}})
     params.update({"ref": ["kapaglobal"], "cid": [click_id]})
+    if click_receipt_id:
+        params["receipt_id"] = [click_receipt_id]
     if offer.get("partner_id"):
         params["seller"] = [str(offer["partner_id"])]
     if visitor:
@@ -5992,10 +6062,14 @@ async def affiliate_me(user: dict = Depends(_require_user)):
     ]
     referral_orders.sort(key=lambda row: row["date"] if isinstance(row["date"], datetime) else datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     user_doc = await db.users.find_one({"id": user_id}, {"_id": 0, "share_coins": 1}) or {}
-    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1}) or {}
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1, "tax_rules": 1}) or {}
     portal_acl = settings.get("portal_acl")
     affiliate_permissions = portal_acl.get("affiliate", {}) if isinstance(portal_acl, dict) else {}
     profile_public = {key: value for key, value in profile.items() if key not in {"_id", "user_id", "payout_details_enc", "payout_details"}}
+    tier_rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(settings.get("tax_rules") or {})}
+    tier, boost = _affiliate_tier_for_count(len(conversions), tier_rules)
+    profile_public.update({"tier": tier, "commission_boost_pct": boost, "verified_conversions": len(conversions)})
+    await db.affiliate_profiles.update_one({"user_id": user_id}, {"$set": {"tier": tier, "commission_boost_pct": boost, "verified_conversions": len(conversions)}})
     response = {
         "joined": True,
         "profile": profile_public,
@@ -6242,16 +6316,34 @@ async def partner_record_conversion(body: dict, request: Request):
     split = {**PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_rules"], **(settings.get("affiliate_rules") or {})}
     creator_settings = {**PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_creator_settings"], **(settings.get("affiliate_creator_settings") or {})}
     seller_commission = order_value * float(offer.get("commission_pct", 0) or 0) / 100
-    creator_cut = min(100, max(0, float(offer.get("creator_share_pct", creator_settings.get("default_creator_commission_share_pct", split.get("creator_share_pct", 60))) or 0)))
     creator_code = str((click or {}).get("affiliate_code", ""))
-    conversion = {"id": str(uuid.uuid4()), "order_id": order_id, "offer_id": offer_id, "partner_id": str(partner["id"]), "affiliate_code": creator_code, "order_value_inr": round(order_value, 2), "commission_inr": round(seller_commission, 2), "creator_commission_inr": round(seller_commission * creator_cut / 100, 2) if creator_code else 0, "platform_commission_inr": round(seller_commission * (100 - creator_cut) / 100, 2) if creator_code else round(seller_commission, 2), "created_at": datetime.now(timezone.utc)}
+    creator_cut = min(100, max(0, float(offer.get("creator_share_pct", creator_settings.get("default_creator_commission_share_pct", split.get("creator_share_pct", 60))) or 0)))
+    creator_tier, tier_boost = "Silver", 0.0
+    affiliate_profile = await db.affiliate_profiles.find_one({"affiliate_code": creator_code}) if creator_code else None
+    if affiliate_profile:
+        tax_rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(settings.get("tax_rules") or {})}
+        verified_count = len(await db.offer_conversions.find({"affiliate_code": creator_code}, {"_id": 0, "id": 1}).to_list(100000)) + 1
+        thresholds = tax_rules.get("tier_conversion_thresholds") or {}
+        boosts = tax_rules.get("tier_boost_pct") or {}
+        for tier_name in ("Diamond", "Platinum", "Gold", "Silver"):
+            if verified_count >= int(thresholds.get(tier_name, 0)):
+                creator_tier = tier_name
+                tier_boost = float(boosts.get(tier_name, 0))
+                break
+        creator_cut = min(100, creator_cut + tier_boost)
+        await db.affiliate_profiles.update_one({"affiliate_code": creator_code}, {"$set": {"tier": creator_tier, "commission_boost_pct": tier_boost, "verified_conversions": verified_count}})
+    conversion = {"id": str(uuid.uuid4()), "order_id": order_id, "offer_id": offer_id, "partner_id": str(partner["id"]), "affiliate_code": creator_code, "affiliate_tier": creator_tier if creator_code else "", "commission_boost_pct": tier_boost if creator_code else 0, "order_value_inr": round(order_value, 2), "commission_inr": round(seller_commission, 2), "creator_commission_inr": round(seller_commission * creator_cut / 100, 2) if creator_code else 0, "platform_commission_inr": round(seller_commission * (100 - creator_cut) / 100, 2) if creator_code else round(seller_commission, 2), "created_at": datetime.now(timezone.utc)}
     conversion["marketplace"] = offer.get("marketplace", "")
     conversion["coins_issued"] = int(offer.get("coin_cashback", 0) or 0) if click and click.get("user_id") else 0
+    receipt = _signed_receipt("verified_order_conversion", conversion["id"], {"offer_id": offer_id, "partner_id": str(partner["id"]), "order_id": order_id, "gross_sales_inr": order_value, "commission_inr": conversion["commission_inr"], "affiliate_code": creator_code}, str((click or {}).get("user_id", "")))
+    conversion["receipt_id"] = receipt["receipt_id"]
     try:
         await db.offer_conversions.insert_one(conversion)
     except DuplicateKeyError:
         existing = await db.offer_conversions.find_one({"partner_id": str(partner["id"]), "order_id": order_id})
         return {"ok": True, "duplicate": True, "id": existing.get("id") if existing else ""}
+    await db.attribution_receipts.insert_one(receipt)
+    await db.audit_logs.insert_one({"id": str(uuid.uuid4()), "actor_id": str(partner.get("id", "")), "action": "financial.conversion.recorded", "target_id": conversion["id"], "receipt_id": receipt["receipt_id"], "created_at": datetime.now(timezone.utc)})
     increments = {"conversion_count": 1, "gmv_inr": order_value, "commission_owed_inr": seller_commission}
     if conversion["coins_issued"]:
         increments["coins_issued"] = conversion["coins_issued"]
@@ -6336,12 +6428,421 @@ async def admin_mark_affiliate_settlement(record_id: str, body: dict, admin: dic
     result = await db.affiliate_payouts.update_one({"id": record_id}, {"$set": {"status": "paid", "paid_at": datetime.now(timezone.utc), "paid_by": str(admin.get("id", ""))}})
     if not result.matched_count:
         raise HTTPException(404, "payout request not found")
+    await db.audit_logs.insert_one({"id": str(uuid.uuid4()), "actor_id": str(admin.get("id", "")), "actor_email": str(admin.get("email", "")), "action": "financial.affiliate_payout.settled", "target_id": record_id, "created_at": datetime.now(timezone.utc)})
     return {"ok": True, "id": record_id, "status": "paid"}
 
 
 @app.put("/api/admin/seller-settlements/{partner_id}")
 async def admin_mark_seller_settlement(partner_id: str, admin: dict = Depends(_require_super_admin)):
-    result = await db.marketplace_offers.update_many({"partner_id": partner_id, "status": "approved"}, {"$set": {"settlement_status": "settled", "settled_at": datetime.now(timezone.utc), "settled_by": str(admin.get("id", ""))}})
+    result = await db.marketplace_offers.update_many({"partner_id": partner_id, "status": "approved", "settlement_status": {"$ne": "settled"}}, {"$set": {"settlement_status": "settled", "settled_at": datetime.now(timezone.utc), "settled_by": str(admin.get("id", ""))}})
     if not result.matched_count:
-        raise HTTPException(404, "seller has no approved offers to settle")
+        raise HTTPException(404, "seller has no unsettled approved offers")
+    conversions = await db.offer_conversions.find({"partner_id": partner_id}, {"_id": 0}).to_list(100000)
+    total_sales = round(sum(float(row.get("order_value_inr", 0) or 0) for row in conversions), 2)
+    commission = round(sum(float(row.get("commission_inr", 0) or 0) for row in conversions), 2)
+    owner = await db.users.find_one({"partner_id": partner_id}, {"_id": 0, "id": 1})
+    profile_record = await db.tax_profiles.find_one({"partner_id": partner_id}, {"_id": 0, "encrypted_profile": 1, "user_id": 1})
+    profile = _decrypt_tax_vault(profile_record["encrypted_profile"]) if profile_record else {}
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules": 1}) or {}
+    rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(settings.get("tax_rules") or {})}
+    same_state = str(profile.get("state_code") or rules["platform_state_code"]) == str(rules["platform_state_code"])
+    gst_rate = float(rules["commission_gst_pct"])
+    commission_gst = round(commission * gst_rate / 100, 2)
+    tds_rate = float(rules["tds_194o_with_pan_pct"] if profile.get("pan_number") else rules["tds_194o_no_pan_pct"])
+    tds = round(total_sales * tds_rate / 100, 2)
+    tcs = round(total_sales * float(rules["tcs_sec52_gst_pct"]) / 100, 2) if profile.get("is_gst_registered") else 0.0
+    statement = {"id": str(uuid.uuid4()), "user_id": str((owner or {}).get("id") or (profile_record or {}).get("user_id") or ""), "partner_id": partner_id, "invoice_no": f"KG-SET-{uuid.uuid4().hex[:10].upper()}", "utr_ref": "", "status": "settled", "gross_sales_inr": total_sales, "kapa_coins_discount_inr": 0.0, "platform_commission_inr": commission, "commission_gst_cgst_inr": round(commission_gst / 2, 2) if same_state else 0.0, "commission_gst_sgst_inr": round(commission_gst / 2, 2) if same_state else 0.0, "commission_gst_igst_inr": 0.0 if same_state else commission_gst, "tds_194o_inr": tds, "tcs_sec52_inr": tcs, "net_bank_payout_inr": round(max(0.0, total_sales - commission - commission_gst - tds - tcs), 2), "created_at": datetime.now(timezone.utc)}
+    receipt = _signed_receipt("seller_settlement", statement["id"], statement, statement["user_id"])
+    statement["receipt_id"] = receipt["receipt_id"]
+    await db.tax_statements.insert_one(statement)
+    await db.attribution_receipts.insert_one(receipt)
+    await db.audit_logs.insert_one({"id": str(uuid.uuid4()), "actor_id": str(admin.get("id", "")), "actor_email": str(admin.get("email", "")), "action": "financial.seller_settlement.recorded", "target_id": statement["id"], "receipt_id": receipt["receipt_id"], "created_at": datetime.now(timezone.utc)})
     return {"ok": True, "partner_id": partner_id, "settled_offers": result.modified_count}
+
+
+# KapaGlobal compliance and trust primitives. Sensitive identifiers are encrypted at rest;
+# only the authenticated owner and the Super Admin can read the plaintext vault.
+def _tax_vault_key() -> bytes:
+    import base64
+    from fastapi import HTTPException
+    configured = os.environ.get("PAYOUT_ENCRYPTION_KEY", "").strip()
+    try:
+        key = bytes.fromhex(configured) if re.fullmatch(r"[a-fA-F0-9]{64}", configured) else base64.urlsafe_b64decode(configured + "=" * (-len(configured) % 4))
+    except Exception as exc:
+        raise HTTPException(503, "Tax vault encryption is not configured; set PAYOUT_ENCRYPTION_KEY") from exc
+    if len(key) != 32:
+        raise HTTPException(503, "PAYOUT_ENCRYPTION_KEY must decode to exactly 32 bytes")
+    return key
+
+
+def _encrypt_tax_vault(values: dict) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import base64
+    nonce = os.urandom(12)
+    payload = AESGCM(_tax_vault_key()).encrypt(nonce, json.dumps(values, separators=(",", ":")).encode(), b"kapaglobal-tax-vault-v1")
+    return base64.urlsafe_b64encode(nonce + payload).decode()
+
+
+def _decrypt_tax_vault(value: str) -> dict:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import base64
+    from cryptography.exceptions import InvalidTag
+    try:
+        payload = base64.urlsafe_b64decode(value.encode())
+        return json.loads(AESGCM(_tax_vault_key()).decrypt(payload[:12], payload[12:], b"kapaglobal-tax-vault-v1"))
+    except InvalidTag as exc:
+        raise HTTPException(503, "Tax vault could not be decrypted; verify PAYOUT_ENCRYPTION_KEY") from exc
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(503, "Tax vault data is unavailable") from exc
+
+
+def _clean_tax_profile(body: dict, state_default: str) -> dict:
+    allowed = {"legal_entity_name", "pan_number", "aadhaar_last4", "gstin", "is_gst_registered", "state_code", "bank_account_holder", "bank_account_number", "ifsc_code", "upi_id"}
+    if set(body) - allowed:
+        raise HTTPException(422, "Unsupported tax profile fields")
+    data = {key: body.get(key, "") for key in allowed}
+    data["legal_entity_name"] = str(data["legal_entity_name"] or "").strip()[:160]
+    data["pan_number"] = str(data["pan_number"] or "").strip().upper()
+    if data["pan_number"] and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", data["pan_number"]):
+        raise HTTPException(422, "PAN must match the 10-character Indian PAN format")
+    data["aadhaar_last4"] = str(data["aadhaar_last4"] or "").strip()
+    if data["aadhaar_last4"] and not re.fullmatch(r"[0-9]{4}", data["aadhaar_last4"]):
+        raise HTTPException(422, "Only the last four Aadhaar digits may be stored")
+    data["gstin"] = str(data["gstin"] or "").strip().upper()
+    if data["gstin"] and not re.fullmatch(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", data["gstin"]):
+        raise HTTPException(422, "GSTIN must match the 15-character GSTIN format")
+    if data["gstin"] and data["pan_number"] and data["gstin"][2:12] != data["pan_number"]:
+        raise HTTPException(422, "GSTIN PAN portion must match the supplied PAN")
+    if not isinstance(data["is_gst_registered"], bool):
+        data["is_gst_registered"] = str(data["is_gst_registered"]).lower() in {"true", "1", "yes"}
+    if data["is_gst_registered"] and not data["gstin"]:
+        raise HTTPException(422, "GSTIN is required when GST registration is enabled")
+    data["state_code"] = str(data["state_code"] or state_default).strip()
+    if not re.fullmatch(r"[0-9]{2}", data["state_code"]):
+        raise HTTPException(422, "State code must be two digits")
+    for key in ("bank_account_holder", "bank_account_number", "ifsc_code", "upi_id"):
+        data[key] = str(data[key] or "").strip()[:160]
+    if data["ifsc_code"] and not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", data["ifsc_code"].upper()):
+        raise HTTPException(422, "IFSC code format is invalid")
+    data["ifsc_code"] = data["ifsc_code"].upper()
+    if data["bank_account_number"] and not re.fullmatch(r"[0-9]{6,24}", data["bank_account_number"]):
+        raise HTTPException(422, "Bank account number must contain 6-24 digits")
+    return data
+
+
+@app.get("/api/tax/profile")
+async def get_own_tax_profile(user: dict | None = Depends(_current_user_optional)):
+    if not user:
+        raise HTTPException(401, "Sign in to view your compliance vault")
+    record = await db.tax_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0})
+    if not record:
+        return {"profile": None, "updated_at": None}
+    return {"profile": _decrypt_tax_vault(record["encrypted_profile"]), "updated_at": record.get("updated_at")}
+
+
+@app.put("/api/tax/profile")
+async def save_own_tax_profile(body: dict, user: dict | None = Depends(_current_user_optional)):
+    if not user:
+        raise HTTPException(401, "Sign in to save your compliance vault")
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules": 1}) or {}
+    rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(settings.get("tax_rules") or {})}
+    profile = _clean_tax_profile(body, str(rules.get("platform_state_code", "08")))
+    now = datetime.now(timezone.utc)
+    affiliate = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0, "affiliate_code": 1})
+    await db.tax_profiles.update_one({"user_id": str(user["id"])}, {"$set": {"user_id": str(user["id"]), "partner_id": str(user.get("partner_id", "")), "affiliate_code": str((affiliate or {}).get("affiliate_code", "")), "owner_type": str(user.get("portal_role") or user.get("role") or "student"), "encrypted_profile": _encrypt_tax_vault(profile), "updated_at": now}}, upsert=True)
+    await db.audit_logs.insert_one({"id": str(uuid.uuid4()), "actor_id": str(user["id"]), "actor_email": str(user.get("email", "")), "action": "tax_profile.updated", "target_id": str(user["id"]), "created_at": now})
+    return {"ok": True, "profile": profile, "updated_at": now.isoformat()}
+
+
+@app.get("/api/partner/tax/statements")
+async def partner_tax_statements(user: dict | None = Depends(_current_user_optional), since: str = "", until: str = ""):
+    if not user:
+        raise HTTPException(401, "Sign in to view tax statements")
+    query = {"user_id": str(user["id"])}
+    try:
+        date_filter = {}
+        if since: date_filter["$gte"] = datetime.fromisoformat(since).replace(tzinfo=timezone.utc)
+        if until: date_filter["$lt"] = datetime.fromisoformat(until).replace(tzinfo=timezone.utc) + timedelta(days=1)
+        if date_filter: query["created_at"] = date_filter
+    except ValueError as exc:
+        raise HTTPException(422, "since and until must use YYYY-MM-DD") from exc
+    rows = await db.tax_statements.find(query, {"_id": 0}).sort("created_at", -1).to_list(5000)
+    return {"statements": rows, "filters": {"since": since, "until": until}, "note": "Amounts reflect recorded KapaGlobal settlement events; have your CA verify applicability and statutory filing treatment."}
+
+
+def _one_page_pdf(lines: list[str]) -> bytes:
+    safe_lines = [line.encode("ascii", "replace").decode("ascii")[:110] for line in lines[:42]]
+    commands = ["BT", "/F1 10 Tf", "50 780 Td"]
+    for index, line in enumerate(safe_lines):
+        escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        if index: commands.append("0 -16 Td")
+        commands.append(f"({escaped}) Tj")
+    commands.append("ET")
+    stream = "\n".join(commands).encode("ascii")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+    ]
+    result = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, obj in enumerate(objects, 1):
+        offsets.append(len(result)); result.extend(f"{number} 0 obj\n".encode()); result.extend(obj); result.extend(b"\nendobj\n")
+    xref = len(result)
+    result.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets[1:]: result.extend(f"{offset:010d} 00000 n \n".encode())
+    result.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
+    return bytes(result)
+
+
+@app.get("/api/partner/tax/statements/{statement_id}.pdf")
+async def partner_tax_statement_pdf(statement_id: str, user: dict | None = Depends(_current_user_optional)):
+    if not user: raise HTTPException(401, "Sign in to view tax statements")
+    statement = await db.tax_statements.find_one({"id": statement_id}, {"_id": 0})
+    if not statement: raise HTTPException(404, "Settlement statement not found")
+    if str(user.get("email", "")).lower() != "kkchy15121996@gmail.com" and statement.get("user_id") != str(user["id"]):
+        raise HTTPException(403, "This statement belongs to another account")
+    lines = ["KapaGlobal - Settlement Statement (CA review copy)", f"Invoice No: {statement.get('invoice_no', '')}", f"Receipt ID: {statement.get('receipt_id', '')}", f"UTR Ref: {statement.get('utr_ref') or 'Not recorded'}", f"Gross Sales INR: {statement.get('gross_sales_inr', 0)}", f"KapaCoins Discount INR: {statement.get('kapa_coins_discount_inr', 0)}", f"Platform Commission INR: {statement.get('platform_commission_inr', 0)}", f"Commission CGST INR: {statement.get('commission_gst_cgst_inr', 0)}", f"Commission SGST INR: {statement.get('commission_gst_sgst_inr', 0)}", f"Commission IGST INR: {statement.get('commission_gst_igst_inr', 0)}", f"TDS u/s 194O INR: {statement.get('tds_194o_inr', 0)}", f"GST TCS u/s 52 INR: {statement.get('tcs_sec52_inr', 0)}", f"Net Bank Payout INR: {statement.get('net_bank_payout_inr', 0)}", "", "Preparation copy only. Verify amounts and statutory treatment with your Chartered Accountant."]
+    return Response(_one_page_pdf(lines), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="settlement-{statement_id}.pdf"'})
+
+
+def _csv_response(filename: str, rows: list[dict]) -> Response:
+    keys = list(dict.fromkeys(key for row in rows for key in row.keys()))
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=keys or ["empty"], extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({key: (value.isoformat() if isinstance(value, datetime) else value) for key, value in row.items()})
+    return Response(buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.get("/api/admin/tax/ca-export")
+async def admin_tax_ca_export(
+    format: str = "json", kind: str = "", since: str = "", until: str = "", admin: dict = Depends(_require_super_admin)
+):
+    if format not in {"json", "csv", "pdf"}:
+        raise HTTPException(422, "format must be json, csv, or pdf")
+    date_query: dict = {}
+    try:
+        if since: date_query["$gte"] = datetime.fromisoformat(since).replace(tzinfo=timezone.utc)
+        if until: date_query["$lt"] = datetime.fromisoformat(until).replace(tzinfo=timezone.utc) + timedelta(days=1)
+    except ValueError as exc:
+        raise HTTPException(422, "since and until must use YYYY-MM-DD") from exc
+    conversions = await db.offer_conversions.find({}, {"_id": 0}).sort("created_at", 1).to_list(200000)
+    rules_doc = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules": 1}) or {}
+    rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(rules_doc.get("tax_rules") or {})}
+    profiles = await db.tax_profiles.find({}, {"_id": 0, "user_id": 1, "partner_id": 1, "affiliate_code": 1, "encrypted_profile": 1}).to_list(100000)
+    profile_map, affiliate_profile_map = {}, {}
+    for record in profiles:
+        try:
+            data = _decrypt_tax_vault(record["encrypted_profile"])
+            profile_map[record["user_id"]] = data
+            if record.get("partner_id"): profile_map[str(record["partner_id"])] = data
+            if record.get("affiliate_code"): affiliate_profile_map[str(record["affiliate_code"]).upper()] = data
+        except HTTPException: raise
+    selected_since = datetime.fromisoformat(since).replace(tzinfo=timezone.utc) if since else None
+    selected_until = datetime.fromisoformat(until).replace(tzinfo=timezone.utc) + timedelta(days=1) if until else None
+    cumulative_194h, filtered_conversions = {}, []
+    for item in conversions:
+        created = item.get("created_at")
+        if isinstance(created, datetime) and created.tzinfo is None: created = created.replace(tzinfo=timezone.utc)
+        code = str(item.get("affiliate_code", "")).upper()
+        fy_key = f"{created.year if created.month >= 4 else created.year - 1}:{code}" if isinstance(created, datetime) else f"unknown:{code}"
+        commission_amount = float(item.get("creator_commission_inr", 0) or 0)
+        cumulative_194h[fy_key] = cumulative_194h.get(fy_key, 0.0) + commission_amount
+        in_period = (selected_since is None or (isinstance(created, datetime) and created >= selected_since)) and (selected_until is None or (isinstance(created, datetime) and created < selected_until))
+        if in_period:
+            item["_tds_194h_taxable_inr"] = round(max(0.0, min(commission_amount, cumulative_194h[fy_key] - float(rules["tds_194h_annual_threshold_inr"]))), 2)
+            filtered_conversions.append(item)
+    conversions = filtered_conversions
+    invoices, tds_rows, tcs_rows = [], [], []
+    for conversion in conversions:
+        seller_profile = profile_map.get(str(conversion.get("partner_id", "")), {})
+        affiliate_profile = affiliate_profile_map.get(str(conversion.get("affiliate_code", "")).upper(), {})
+        commission = round(float(conversion.get("commission_inr", 0) or 0), 2)
+        state = str(seller_profile.get("state_code") or rules["platform_state_code"])
+        intra = state == str(rules["platform_state_code"])
+        rate = float(rules["commission_gst_pct"])
+        invoices.append({"invoice_no": f"KG-COM-{conversion.get('id', '')}", "invoice_date": conversion.get("created_at"), "recipient_gstin": seller_profile.get("gstin", ""), "pos": state, "sac": rules["commission_sac_code"], "taxable_value_inr": commission, "igst_inr": 0 if intra else round(commission * rate / 100, 2), "cgst_inr": round(commission * rate / 200, 2) if intra else 0, "sgst_inr": round(commission * rate / 200, 2) if intra else 0, "receipt_id": conversion.get("receipt_id", conversion.get("id", ""))})
+        gross_sales = float(conversion.get("order_value_inr", 0) or 0)
+        rate_194o = float(rules["tds_194o_with_pan_pct"] if seller_profile.get("pan_number") else rules["tds_194o_no_pan_pct"])
+        tds_rows.append({"receipt_id": conversion.get("receipt_id", conversion.get("id", "")), "deductee_pan": seller_profile.get("pan_number", ""), "section": "194O", "gross_amount_inr": gross_sales, "tds_rate_pct": rate_194o, "tds_amount_inr": round(gross_sales * rate_194o / 100, 2)})
+        if seller_profile.get("is_gst_registered"):
+            rate_tcs = float(rules["tcs_sec52_gst_pct"])
+            tcs_rows.append({"receipt_id": conversion.get("receipt_id", conversion.get("id", "")), "seller_gstin": seller_profile.get("gstin", ""), "pos": state, "gross_value_inr": gross_sales, "igst_inr": round(gross_sales * rate_tcs / 100, 2) if not intra else 0, "cgst_inr": round(gross_sales * rate_tcs / 200, 2) if intra else 0, "sgst_inr": round(gross_sales * rate_tcs / 200, 2) if intra else 0})
+        tds_base = float(conversion.get("_tds_194h_taxable_inr", 0) or 0)
+        if tds_base:
+            rate_194h = float(rules["tds_194h_with_pan_pct"] if affiliate_profile.get("pan_number") else rules["tds_194h_no_pan_pct"])
+            tds_rows.append({"receipt_id": conversion.get("receipt_id", conversion.get("id", "")), "deductee_pan": affiliate_profile.get("pan_number", ""), "section": "194H", "gross_amount_inr": tds_base, "tds_rate_pct": rate_194h, "tds_amount_inr": round(tds_base * rate_194h / 100, 2)})
+    b2b_invoices = [row for row in invoices if row.get("recipient_gstin")]
+    pack = {"period": {"since": since, "until": until}, "disclaimer": "Preparation pack only. Validate statutory applicability, thresholds, rates, GSTIN, PAN, invoice numbering and filing schemas with your Chartered Accountant before submission.", "platform_gstin": rules["platform_gstin"], "gstr1_b2b_commission": b2b_invoices, "gstr8_tcs_return": tcs_rows, "form_26q_tds_register": tds_rows, "gstr8_tcs_register": tcs_rows, "commission_gst_invoices": invoices}
+    if format == "pdf":
+        lines = ["KapaGlobal CA Filing Summary (review copy)", f"Period: {since or 'all'} to {until or 'all'}", f"Commission GST invoice rows: {len(invoices)}", f"TDS register rows: {len(tds_rows)}", f"GST TCS register rows: {len(tcs_rows)}", f"Commission taxable total INR: {round(sum(float(row.get('taxable_value_inr', 0) or 0) for row in invoices), 2)}", f"TDS total INR: {round(sum(float(row.get('tds_amount_inr', 0) or 0) for row in tds_rows), 2)}", f"TCS total INR: {round(sum(float(row.get('cgst_inr', 0) or 0) + float(row.get('sgst_inr', 0) or 0) + float(row.get('igst_inr', 0) or 0) for row in tcs_rows), 2)}", "", "Preparation copy only; not a government filing or tax opinion."]
+        return Response(_one_page_pdf(lines), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="kapaglobal_ca_filing_summary.pdf"'})
+    if format == "csv":
+        sheet = {"form_26q_tds_register": tds_rows, "gstr8_tcs_register": tcs_rows, "commission_gst_invoices": invoices, "gstr1_b2b_commission": b2b_invoices, "gstr8_tcs_return": tcs_rows}.get(kind)
+        if sheet is None: raise HTTPException(422, "kind must name a supported CA export sheet")
+        return _csv_response(f"{kind}.csv", sheet)
+    return jsonable_encoder(pack)
+
+
+@app.post("/api/tickets")
+async def create_support_ticket(body: dict, user: dict | None = Depends(_current_user_optional)):
+    if not user: raise HTTPException(401, "Sign in to open a support ticket")
+    subject, message = str(body.get("subject", "")).strip()[:160], str(body.get("message", "")).strip()[:5000]
+    if len(subject) < 4 or len(message) < 10: raise HTTPException(422, "Provide a subject and at least 10 characters of detail")
+    receipt_id, order_id = str(body.get("receipt_id", "")).strip()[:120], str(body.get("order_id", "")).strip()[:120]
+    if receipt_id:
+        linked = await db.attribution_receipts.find_one({"receipt_id": receipt_id}, {"_id": 0, "user_id": 1, "payload": 1})
+        if not linked: raise HTTPException(404, "Linked receipt was not found")
+        payload = linked.get("payload") if isinstance(linked.get("payload"), dict) else {}
+        owned = str(linked.get("user_id", "")) == str(user["id"]) or bool(user.get("partner_id") and str(payload.get("partner_id", "")) == str(user["partner_id"]))
+        affiliate = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0, "affiliate_code": 1})
+        owned = owned or bool(affiliate and payload.get("affiliate_code") == affiliate.get("affiliate_code"))
+        if not owned and str(user.get("email", "")).lower() != "kkchy15121996@gmail.com": raise HTTPException(403, "You cannot open a ticket against another account's receipt")
+    now = datetime.now(timezone.utc)
+    ticket = {"id": str(uuid.uuid4()), "user_id": str(user["id"]), "user_email": str(user.get("email", "")), "subject": subject, "message": message, "receipt_id": receipt_id, "order_id": order_id, "status": "Open", "replies": [], "created_at": now, "updated_at": now}
+    await db.support_tickets.insert_one(ticket)
+    return jsonable_encoder({"ok": True, "ticket": {key: value for key, value in ticket.items() if key != "_id"}})
+
+
+@app.get("/api/tickets")
+async def list_support_tickets(admin: dict | None = Depends(_current_user_optional)):
+    if not admin: raise HTTPException(401, "Sign in to view tickets")
+    is_admin = str(admin.get("email", "")).lower() == "kkchy15121996@gmail.com"
+    rows = await db.support_tickets.find({} if is_admin else {"user_id": str(admin["id"])}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return jsonable_encoder({"tickets": rows})
+
+
+@app.put("/api/admin/tickets/{ticket_id}")
+async def resolve_support_ticket(ticket_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
+    status = str(body.get("status", "Under Review"))
+    if status not in {"Open", "Under Review", "Resolved"}: raise HTTPException(422, "Invalid ticket status")
+    reply = str(body.get("reply", "")).strip()[:5000]
+    update = {"status": status, "updated_at": datetime.now(timezone.utc), "resolved_by": str(admin["id"])}
+    if reply: update["$unused"] = None
+    if reply:
+        await db.support_tickets.update_one({"id": ticket_id}, {"$set": {k: v for k, v in update.items() if k != "$unused"}, "$push": {"replies": {"by": str(admin["id"]), "message": reply, "created_at": datetime.now(timezone.utc)}}})
+    else:
+        await db.support_tickets.update_one({"id": ticket_id}, {"$set": update})
+    row = await db.support_tickets.find_one({"id": ticket_id}, {"_id": 0})
+    if not row: raise HTTPException(404, "Ticket not found")
+    return jsonable_encoder({"ok": True, "ticket": row})
+
+
+@app.get("/api/admin/receipts/{receipt_id}")
+async def verify_attribution_receipt(receipt_id: str, admin: dict = Depends(_require_super_admin)):
+    receipt = await db.attribution_receipts.find_one({"receipt_id": receipt_id}, {"_id": 0})
+    if not receipt: raise HTTPException(404, "Receipt not found")
+    canonical = _canonical_receipt_json({"receipt_id": receipt.get("receipt_id"), "event_type": receipt.get("event_type"), "event_id": receipt.get("event_id"), "user_id": receipt.get("user_id", ""), "payload": receipt.get("payload", {})})
+    expected = hmac.new(_receipt_signing_secret(), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    return jsonable_encoder({**receipt, "verified": hmac.compare_digest(expected, str(receipt.get("signature", "")))})
+
+
+@app.get("/api/receipts/me")
+async def own_attribution_receipts(user: dict = Depends(_require_user)):
+    user_id = str(user["id"])
+    profile = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0, "affiliate_code": 1})
+    clauses = [{"user_id": user_id}]
+    if user.get("partner_id"): clauses.append({"payload.partner_id": str(user["partner_id"])})
+    if profile: clauses.append({"payload.affiliate_code": str(profile.get("affiliate_code", ""))})
+    rows = await db.attribution_receipts.find({"$or": clauses}, {"_id": 0, "signature": 0, "payload_sha256": 0}).sort("created_at", -1).to_list(500)
+    return jsonable_encoder({"receipts": rows})
+
+
+@app.get("/api/admin/audit-logs")
+async def admin_audit_logs(limit: int = 100, admin: dict = Depends(_require_super_admin)):
+    rows = await db.audit_logs.find({}, {"_id": 0}).sort("created_at", -1).to_list(min(500, max(1, limit)))
+    return jsonable_encoder({"logs": rows})
+
+
+@app.get("/api/admin/abandoned-checkouts")
+async def admin_abandoned_checkouts(admin: dict = Depends(_require_super_admin)):
+    rows = await db.abandoned_checkouts.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return jsonable_encoder({"leads": rows})
+
+
+@app.get("/api/partner/abandoned-checkouts")
+async def partner_abandoned_checkouts(user: dict = Depends(_require_partner)):
+    rows = await db.abandoned_checkouts.find({"partner_id": str(user["partner_id"])}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return jsonable_encoder({"leads": rows})
+
+
+@app.get("/api/student/referral/me")
+async def student_referral_dashboard(user: dict = Depends(_require_user)):
+    code = str(user.get("student_referral_code") or f"KG{str(user['id']).replace('-', '')[:8].upper()}")
+    if not user.get("student_referral_code"):
+        await db.users.update_one({"id": str(user["id"]), "student_referral_code": {"$exists": False}}, {"$set": {"student_referral_code": code}})
+    rewards = await db.student_referrals.find({"referrer_user_id": str(user["id"])}, {"_id": 0, "coins": 1}).to_list(10000)
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules.referral_reward_coins": 1}) or {}
+    reward = int(((settings.get("tax_rules") or {}).get("referral_reward_coins", 100)))
+    return {"code": code, "invite_url": f"https://kapaglobal.in/login?ref_student={quote(code)}", "successful_referrals": len(rewards), "coins_earned": sum(int(row.get("coins", 0) or 0) for row in rewards), "coins_per_referral": reward}
+
+
+def _receipt_signing_secret() -> bytes:
+    value = os.environ.get("RECEIPT_SIGNING_SECRET", "").strip() or os.environ.get("JWT_SECRET", "").strip() or os.environ.get("PAYOUT_ENCRYPTION_KEY", "").strip()
+    if len(value) < 16:
+        raise HTTPException(503, "Receipt signing is not configured; set RECEIPT_SIGNING_SECRET")
+    # Derive a fixed-size HMAC key; prefer the dedicated secret while retaining a
+    # stable fallback for deployments that already configured JWT/payout secrets.
+    return hashlib.sha256(f"kapaglobal-attribution-v1:{value}".encode("utf-8")).digest()
+
+
+def _canonical_receipt_json(value: Any) -> str:
+    def normalize(item: Any) -> Any:
+        if isinstance(item, datetime):
+            point = item.replace(tzinfo=timezone.utc) if item.tzinfo is None else item.astimezone(timezone.utc)
+            return point.isoformat()
+        if isinstance(item, dict):
+            return {str(key): normalize(child) for key, child in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [normalize(child) for child in item]
+        return item
+    return json.dumps(normalize(value), sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _signed_receipt(event_type: str, event_id: str, payload: dict, user_id: str = "") -> dict:
+    receipt_id = f"KGR-{uuid.uuid4().hex.upper()}"
+    canonical = _canonical_receipt_json({"receipt_id": receipt_id, "event_type": event_type, "event_id": event_id, "user_id": user_id, "payload": payload})
+    signature = hmac.new(_receipt_signing_secret(), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    return {"receipt_id": receipt_id, "event_type": event_type, "event_id": event_id, "user_id": user_id, "payload": payload, "payload_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(), "signature": signature, "created_at": datetime.now(timezone.utc)}
+
+
+def _record_signed_receipt(event_type: str, event_id: str, payload: dict, user_id: str = "") -> dict:
+    receipt = _signed_receipt(event_type, event_id, payload, user_id)
+    return receipt
+
+
+def _affiliate_tier_for_count(count: int, rules: dict) -> tuple[str, float]:
+    thresholds = rules.get("tier_conversion_thresholds") if isinstance(rules.get("tier_conversion_thresholds"), dict) else PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"]["tier_conversion_thresholds"]
+    boosts = rules.get("tier_boost_pct") if isinstance(rules.get("tier_boost_pct"), dict) else PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"]["tier_boost_pct"]
+    for tier in ("Diamond", "Platinum", "Gold", "Silver"):
+        if count >= int(thresholds.get(tier, 0)):
+            return tier, float(boosts.get(tier, 0))
+    return "Silver", float(boosts.get("Silver", 0))
+
+
+@app.get("/api/affiliates/leaderboard")
+async def affiliate_leaderboard(limit: int = 20):
+    profiles = await db.affiliate_profiles.find({"status": "active"}, {"_id": 0, "affiliate_code": 1, "name": 1, "handle": 1}).to_list(10000)
+    conversions = await db.offer_conversions.find({"affiliate_code": {"$ne": ""}}, {"_id": 0, "affiliate_code": 1, "creator_commission_inr": 1}).to_list(100000)
+    stats = {}
+    for row in conversions:
+        code = str(row.get("affiliate_code", "")).upper()
+        slot = stats.setdefault(code, {"verified_conversions": 0, "commission_inr": 0.0})
+        slot["verified_conversions"] += 1
+        slot["commission_inr"] += float(row.get("creator_commission_inr", 0) or 0)
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "tax_rules": 1}) or {}
+    rules = {**PUBLIC_SITE_SETTINGS_DEFAULTS["tax_rules"], **(settings.get("tax_rules") or {})}
+    rows = []
+    for profile in profiles:
+        code = str(profile.get("affiliate_code", "")).upper()
+        stat = stats.get(code, {"verified_conversions": 0, "commission_inr": 0.0})
+        tier, boost = _affiliate_tier_for_count(stat["verified_conversions"], rules)
+        rows.append({"name": profile.get("name", "Creator"), "handle": profile.get("handle", ""), "tier": tier, "verified_conversions": stat["verified_conversions"], "commission_boost_pct": boost})
+    rows.sort(key=lambda row: row["verified_conversions"], reverse=True)
+    return {"leaderboard": rows[:max(1, min(100, limit))]}

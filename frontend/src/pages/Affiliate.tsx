@@ -8,6 +8,8 @@ import { beginSession } from "@/lib/session";
 import { useMe } from "@/hooks/useMe";
 import type { AuthResponse } from "@/lib/types";
 import type { PortalAcl } from "@/lib/siteControls";
+import TaxVaultPanel from "@/components/TaxVaultPanel";
+import AffiliateLeaderboard from "@/components/AffiliateLeaderboard";
 
 type AffiliateState = {
   joined: boolean;
@@ -213,6 +215,7 @@ export default function Affiliate() {
             : <button type="button" onClick={() => videoId ? setPreviewVideo(true) : void setDemoPreview(true)} className="grid aspect-video w-full place-items-center rounded-xl bg-gradient-to-br from-emerald-500/30 to-indigo-500/30 text-sm font-bold text-white">{videoId ? "▶ Play explainer" : "1. Connect socials  →  2. Copy tracked link  →  3. Earn on verified orders"}</button>}
         </div>
       </header>
+      {me && <><TaxVaultPanel /><AffiliateLeaderboard /></>}
       {authStatus && <p role="status" className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">{authStatus === "retrying" ? "Reconnecting to the account service…" : "Connecting securely…"}</p>}
       {!me && <section className="grid gap-5 rounded-3xl border bg-white p-5 shadow-sm md:grid-cols-[1fr_.8fr] md:p-7">
         <div><h2 className="font-heading text-2xl font-black">Join creators in one minute</h2><p className="mt-2 text-sm text-slate-600">Sign in or create an account with a mobile WhatsApp/SMS code or email OTP. You will return here automatically.</p>
