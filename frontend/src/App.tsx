@@ -28,6 +28,7 @@ import Alerts from "@/pages/Alerts";
 import Store from "@/pages/Store";
 import Offers, { OfferRedirect } from "@/pages/Offers";
 import Affiliate from "@/pages/Affiliate";
+import AffiliateStorefront from "@/pages/AffiliateStorefront";
 import Checkout from "@/pages/Checkout";
 import Wallet from "@/pages/Wallet";
 import BrandStorefront from "@/pages/BrandStorefront";
@@ -162,6 +163,7 @@ export default function App() {
       <Route path="/store" element={<AppShell><Store /></AppShell>} />
       <Route path="/offers/go/:offerId" element={<OfferRedirect />} />
       <Route path="/affiliate" element={<AppShell><Affiliate /></AppShell>} />
+      <Route path="/c/:affiliateCode" element={<AffiliateStorefront />} />
       <Route path="/checkout" element={<AppShell><RequireAuth><Checkout /></RequireAuth></AppShell>} />
       <Route path="/orders" element={<AppShell><RequireAuth><MyOrders /></RequireAuth></AppShell>} />
       <Route path="/orders/:orderId" element={<AppShell><RequireAuth><OrderTracking /></RequireAuth></AppShell>} />

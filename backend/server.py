@@ -489,6 +489,7 @@ class PublicSiteSettingsUpdate(BaseModel):
     marketplace_affiliates: dict | None = None
     offer_guardrails: dict | None = None
     affiliate_rules: dict | None = None
+    affiliate_creator_settings: dict | None = None
     ui_controls: dict | None = None
     theme_presets: dict | None = None
     portal_acl: dict | None = None
@@ -843,6 +844,12 @@ PUBLIC_SITE_SETTINGS_DEFAULTS = {
         "auto_expire_past_dates": True,
     },
     "affiliate_rules": {"creator_share_pct": 60, "platform_share_pct": 40},
+    "affiliate_creator_settings": {
+        "explainer_video_url": "",
+        "hero_headline": "Share good finds. Earn on verified orders.",
+        "default_creator_commission_share_pct": 60,
+        "minimum_payout_inr": 500,
+    },
     "ui_controls": {
         **{key: True for key in UI_CONTROL_LABELS},
         **{f"{key}_label": label for key, label in UI_CONTROL_LABELS.items()},
@@ -2358,7 +2365,7 @@ async def update_public_site_settings(
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for revenue settings")
-    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "ui_controls", "theme_presets", "portal_acl")):
+    if any(key in updates for key in ("marketplace_affiliates", "offer_guardrails", "affiliate_rules", "affiliate_creator_settings", "ui_controls", "theme_presets", "portal_acl")):
         email = str(admin.get("email", "")).strip().lower()
         if email != "kkchy15121996@gmail.com" or admin.get("is_verified") is not True or admin.get("email_verified") is not True:
             raise HTTPException(status_code=403, detail="super admin access only for marketplace and affiliate settings")
@@ -2618,6 +2625,47 @@ async def update_public_site_settings(
         if not 0 <= creator_pct <= 100 or not 0 <= platform_pct <= 100 or round(creator_pct + platform_pct, 2) != 100:
             raise HTTPException(status_code=422, detail="Creator and platform shares must each be 0–100 and total 100")
         updates["affiliate_rules"] = {"creator_share_pct": creator_pct, "platform_share_pct": platform_pct}
+    if "affiliate_creator_settings" in updates:
+        submitted = updates["affiliate_creator_settings"]
+        if not isinstance(submitted, dict):
+            raise HTTPException(status_code=422, detail="affiliate_creator_settings must be an object")
+        allowed = set(PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_creator_settings"])
+        if set(submitted) - allowed:
+            raise HTTPException(status_code=422, detail="affiliate_creator_settings contains unsupported settings")
+        current = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "affiliate_creator_settings": 1}) or {}
+        config = {
+            **PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_creator_settings"],
+            **(current.get("affiliate_creator_settings") or {}),
+            **submitted,
+        }
+        headline = config.get("hero_headline")
+        video_url = config.get("explainer_video_url")
+        if not isinstance(headline, str) or not headline.strip() or len(headline.strip()) > 160:
+            raise HTTPException(status_code=422, detail="affiliate_creator_settings.hero_headline must contain 1 to 160 characters")
+        if not isinstance(video_url, str) or len(video_url.strip()) > 500:
+            raise HTTPException(status_code=422, detail="affiliate_creator_settings.explainer_video_url must be text of at most 500 characters")
+        video_value = video_url.strip()
+        if video_value and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_value) is None:
+            parsed_video = urlparse(video_value)
+            if (
+                parsed_video.scheme.lower() != "https"
+                or parsed_video.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
+            ):
+                raise HTTPException(status_code=422, detail="Explainer video must be a YouTube URL or 11-character video ID")
+        try:
+            share_pct = float(config.get("default_creator_commission_share_pct"))
+            minimum_payout = float(config.get("minimum_payout_inr"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Affiliate creator commission and payout threshold must be numeric") from exc
+        if not 0 <= share_pct <= 100 or not 0 <= minimum_payout <= 1_000_000:
+            raise HTTPException(status_code=422, detail="Affiliate commission must be 0–100 and payout threshold 0–1,000,000")
+        updates["affiliate_creator_settings"] = {
+            **config,
+            "hero_headline": headline.strip(),
+            "explainer_video_url": video_value,
+            "default_creator_commission_share_pct": share_pct,
+            "minimum_payout_inr": minimum_payout,
+        }
     if "ui_controls" in updates:
         controls = updates["ui_controls"]
         if not isinstance(controls, dict) or any(key not in PUBLIC_SITE_SETTINGS_DEFAULTS["ui_controls"] for key in controls):
@@ -4398,7 +4446,11 @@ from routers.enterprise import admin_router as enterprise_admin_router, invoice_
 from routers.eligibility import admin_router as eligibility_admin_router, router as eligibility_router
 from routers.coins import admin as coin_admin_router, partner as coin_partner_router, public as coin_public_router
 from routers.commerce import admin as commerce_admin_router, partner as commerce_partner_router, public as commerce_public_router
-from routers.teacher_batches import router as teacher_batches_router
+from routers.teacher_batches import (
+    _encrypt_payout_details,
+    _read_payout_details,
+    router as teacher_batches_router,
+)
 
 for resource_router in (
     auth_router, content_router, questions_router,
@@ -5029,31 +5081,58 @@ async def tracked_offer_redirect(offer_id: str, request: Request, aff: str = "",
     return RedirectResponse(target, status_code=302)
 
 
-@app.post("/api/affiliates/join")
-async def affiliate_join(user: dict = Depends(_require_user)):
-    await _require_portal_permission(user, "affiliate-links", "can_create", "affiliate")
+async def _ensure_affiliate_profile(user: dict) -> dict:
     user_id = str(user["id"])
     existing = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0})
     if existing:
-        return jsonable_encoder(existing)
+        return existing
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "affiliate_rules": 1, "affiliate_creator_settings": 1}) or {}
+    commission_pct = float(
+        (settings.get("affiliate_creator_settings") or {}).get(
+            "default_creator_commission_share_pct",
+            (settings.get("affiliate_rules") or {}).get("creator_share_pct", 60),
+        )
+    )
     name = re.sub(r"[^A-Z0-9]", "", str(user.get("name", "CREATOR")).upper())[:10] or "CREATOR"
-    for _ in range(5):
-        code = f"KG-{name}{uuid.uuid4().hex[:4].upper()}"
-        if not await db.affiliate_profiles.find_one({"affiliate_code": code}):
-            break
-    profile = {"id": str(uuid.uuid4()), "user_id": user_id, "name": str(user.get("name") or "Creator")[:120], "handle": "", "affiliate_code": code, "upi_id": "", "status": "active", "created_at": datetime.now(timezone.utc)}
-    try:
-        await db.affiliate_profiles.insert_one(profile)
-    except DuplicateKeyError:
-        existing = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0})
-        if existing:
-            return jsonable_encoder(existing)
-        raise
-    return jsonable_encoder(profile)
+    for _ in range(8):
+        code = f"KG-{name}{uuid.uuid4().hex[:6].upper()}"
+        profile = {
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "name": str(user.get("name") or "Creator")[:120],
+            "handle": "",
+            "affiliate_code": code,
+            "tier": "Rising Creator",
+            "commission_share_pct": commission_pct,
+            "upi_id": "",
+            "instagram_handle": "",
+            "youtube_url": "",
+            "telegram_url": "",
+            "bio": "",
+            "pinned_offer_ids": [],
+            "public_page_views": 0,
+            "status": "active",
+            "created_at": datetime.now(timezone.utc),
+        }
+        try:
+            await db.affiliate_profiles.insert_one(profile)
+            return profile
+        except DuplicateKeyError:
+            existing = await db.affiliate_profiles.find_one({"user_id": user_id}, {"_id": 0})
+            if existing:
+                return existing
+    raise HTTPException(status_code=503, detail="Could not allocate a unique Creator ID; please retry")
+
+
+@app.post("/api/affiliates/join")
+async def affiliate_join(user: dict = Depends(_require_user)):
+    await _require_portal_permission(user, "affiliate-links", "can_create", "affiliate")
+    return jsonable_encoder(await _ensure_affiliate_profile(user))
 
 
 @app.get("/api/affiliates/me")
 async def affiliate_me(user: dict = Depends(_require_user)):
+    user_id = str(user["id"])
     await _require_any_portal_permission(
         user,
         [
@@ -5063,36 +5142,66 @@ async def affiliate_me(user: dict = Depends(_require_user)):
         ],
         "affiliate",
     )
-    profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0})
-    if not profile:
-        return {"joined": False}
+    profile = await _ensure_affiliate_profile(user)
     code = profile["affiliate_code"]
     clicks = await db.offer_clicks.find({"affiliate_code": code}, {"_id": 0}).to_list(100000)
     conversions = await db.offer_conversions.find({"affiliate_code": code}, {"_id": 0}).to_list(100000)
     payouts = await db.affiliate_payouts.find({"affiliate_code": code}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    offers = await db.marketplace_offers.find({"id": {"$in": list({x["offer_id"] for x in clicks}) or ["__none__"]}}, {"_id": 0, "id": 1, "title": 1}).to_list(500)
+    offer_ids = list({str(item.get("offer_id")) for item in clicks + conversions if item.get("offer_id")})
+    offers = await db.marketplace_offers.find({"id": {"$in": offer_ids or ["__none__"]}}, {"_id": 0, "id": 1, "title": 1}).to_list(500)
     product_names = {row["id"]: row.get("title", "Product") for row in offers}
     earned = sum(float(x.get("creator_commission_inr", 0) or 0) for x in conversions)
     paid = sum(float(x.get("amount_inr", 0) or 0) for x in payouts if x.get("status") == "paid")
     today = datetime.now(timezone.utc).date()
+    page_views_by_day = profile.get("daily_page_views", {})
+    if not isinstance(page_views_by_day, dict):
+        page_views_by_day = {}
     daily = []
     for offset in range(6, -1, -1):
         date = today - timedelta(days=offset)
-        daily.append({"date": date.isoformat(), "clicks": sum(1 for item in clicks if isinstance(item.get("created_at"), datetime) and item["created_at"].date() == date), "conversions": sum(1 for item in conversions if isinstance(item.get("created_at"), datetime) and item["created_at"].date() == date)})
+        daily.append({
+            "date": date.isoformat(),
+            "views": int(page_views_by_day.get(date.isoformat(), 0) or 0),
+            "clicks": sum(1 for item in clicks if isinstance(item.get("created_at"), datetime) and item["created_at"].date() == date),
+            "conversions": sum(1 for item in conversions if isinstance(item.get("created_at"), datetime) and item["created_at"].date() == date),
+        })
     per_offer = {}
     for click in clicks:
-        slot = per_offer.setdefault(click["offer_id"], {"offer_id": click["offer_id"], "title": product_names.get(click["offer_id"], "Product"), "clicks": 0})
+        offer_id = str(click.get("offer_id", ""))
+        if not offer_id:
+            continue
+        slot = per_offer.setdefault(offer_id, {"offer_id": offer_id, "title": product_names.get(offer_id, "Product"), "clicks": 0})
         slot["clicks"] += 1
+    attribution = {"Instagram": 0, "YouTube": 0, "WhatsApp / Telegram": 0, "Other": 0}
+    for click in clicks:
+        referrer = str(click.get("referrer", "")).lower()
+        source = "Instagram" if "instagram" in referrer else "YouTube" if "youtube" in referrer else "WhatsApp / Telegram" if any(item in referrer for item in ("whatsapp", "telegram")) else "Other"
+        attribution[source] += 1
+    referral_orders = [
+        {
+            "id": str(item.get("id", "")),
+            "date": item.get("created_at"),
+            "product": product_names.get(str(item.get("offer_id", "")), "Marketplace product"),
+            "marketplace": str(item.get("marketplace", "")),
+            "status": "Verified",
+            "commission_inr": round(float(item.get("creator_commission_inr", 0) or 0), 2),
+        }
+        for item in conversions
+    ]
+    referral_orders.sort(key=lambda row: row["date"] if isinstance(row["date"], datetime) else datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     user_doc = await db.users.find_one({"id": user_id}, {"_id": 0, "share_coins": 1}) or {}
     settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "portal_acl": 1}) or {}
     portal_acl = settings.get("portal_acl")
     affiliate_permissions = portal_acl.get("affiliate", {}) if isinstance(portal_acl, dict) else {}
+    profile_public = {key: value for key, value in profile.items() if key not in {"_id", "user_id", "payout_details_enc", "payout_details"}}
     response = {
         "joined": True,
-        "profile": profile,
-        "kpis": {"views": len(clicks), "clicks": len(clicks), "conversions": len(conversions), "pending_commission_inr": round(max(0, earned - paid), 2), "paid_earnings_inr": round(paid, 2), "share_coins": int(user_doc.get("share_coins", 0) or 0)},
+        "profile": profile_public,
+        "kpis": {"views": int(profile.get("public_page_views", 0) or 0), "clicks": len(clicks), "conversions": len(conversions), "pending_commission_inr": round(max(0, earned - paid), 2), "paid_earnings_inr": round(paid, 2), "share_coins": int(user_doc.get("share_coins", 0) or 0)},
         "daily": daily,
         "products": list(per_offer.values()),
+        "attribution": [{"platform": key, "clicks": value} for key, value in attribution.items()],
+        "referral_orders": referral_orders[:200],
         "payouts": payouts,
     }
     if isinstance(affiliate_permissions.get("affiliate-analytics"), dict) and affiliate_permissions["affiliate-analytics"].get("can_view") is False:
@@ -5100,18 +5209,56 @@ async def affiliate_me(user: dict = Depends(_require_user)):
         response.pop("daily")
     if isinstance(affiliate_permissions.get("affiliate-links"), dict) and affiliate_permissions["affiliate-links"].get("can_view") is False:
         response.pop("products")
+        response.pop("referral_orders", None)
     if isinstance(affiliate_permissions.get("affiliate-payouts"), dict) and affiliate_permissions["affiliate-payouts"].get("can_view") is False:
-        response["profile"] = {key: value for key, value in profile.items() if key != "upi_id"}
+        response["profile"] = {key: value for key, value in profile_public.items() if key != "upi_id"}
         response.pop("payouts")
+        response.pop("payout_details", None)
         if "kpis" in response:
             response["kpis"].pop("paid_earnings_inr")
             response["kpis"].pop("pending_commission_inr")
+    else:
+        response["payout_details"] = _read_payout_details(profile)
     return jsonable_encoder(response)
+
+
+@app.get("/api/affiliates/{affiliate_code}/storefront")
+async def affiliate_public_storefront(affiliate_code: str):
+    code = re.sub(r"[^A-Z0-9-]", "", affiliate_code.upper())[:40]
+    profile = await db.affiliate_profiles.find_one({"affiliate_code": code, "status": "active"}, {"_id": 0})
+    if not profile:
+        raise HTTPException(status_code=404, detail="Creator page not found")
+    view_date = datetime.now(timezone.utc).date().isoformat()
+    await db.affiliate_profiles.update_one(
+        {"affiliate_code": code},
+        {"$inc": {"public_page_views": 1, f"daily_page_views.{view_date}": 1}},
+    )
+    pinned_ids = profile.get("pinned_offer_ids", [])
+    offers = await db.marketplace_offers.find(
+        {"id": {"$in": pinned_ids[:100] if isinstance(pinned_ids, list) else []}, "status": "approved"},
+        {"_id": 0, "id": 1, "title": 1, "marketplace": 1, "image_url": 1, "offer_price": 1, "mrp": 1, "discount_pct": 1},
+    ).to_list(100)
+    return jsonable_encoder({
+        "creator": {
+            "name": profile.get("name", "Creator"),
+            "handle": profile.get("handle", ""),
+            "affiliate_code": code,
+            "tier": profile.get("tier", "Rising Creator"),
+            "bio": profile.get("bio", ""),
+            "instagram_handle": profile.get("instagram_handle", ""),
+            "youtube_url": profile.get("youtube_url", ""),
+            "telegram_url": profile.get("telegram_url", ""),
+        },
+        "offers": offers,
+    })
 
 
 @app.put("/api/affiliates/profile")
 async def affiliate_update_profile(body: dict, user: dict = Depends(_require_user)):
-    await _require_portal_permission(user, "affiliate-payouts", "can_edit", "affiliate")
+    if set(body) == {"pinned_offer_ids"}:
+        await _require_portal_permission(user, "affiliate-links", "can_create", "affiliate")
+    else:
+        await _require_portal_permission(user, "affiliate-payouts", "can_edit", "affiliate")
     profile = await db.affiliate_profiles.find_one({"user_id": str(user["id"])})
     if not profile:
         raise HTTPException(404, "Join the affiliate program first")
@@ -5123,9 +5270,35 @@ async def affiliate_update_profile(body: dict, user: dict = Depends(_require_use
         if upi_id and not re.fullmatch(r"[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,100}", upi_id):
             raise HTTPException(422, "Enter a valid UPI ID")
         updates["upi_id"] = upi_id
+    for key, limit in (("instagram_handle", 120), ("youtube_url", 500), ("telegram_url", 500), ("bio", 500)):
+        if key in body:
+            value = str(body[key]).strip()[:limit]
+            if key.endswith("_url") and value and not _valid_https_url(value):
+                raise HTTPException(status_code=422, detail=f"{key} must be an HTTPS URL")
+            updates[key] = value
+    if "pinned_offer_ids" in body:
+        pinned_ids = body["pinned_offer_ids"]
+        if not isinstance(pinned_ids, list) or len(pinned_ids) > 100 or any(not isinstance(item, str) or len(item) > 100 for item in pinned_ids):
+            raise HTTPException(status_code=422, detail="pinned_offer_ids must be a list of up to 100 offer IDs")
+        normalized_ids = list(dict.fromkeys(pinned_ids))
+        approved = await db.marketplace_offers.count_documents({"id": {"$in": normalized_ids}, "status": "approved"})
+        if approved != len(normalized_ids):
+            raise HTTPException(status_code=422, detail="Only approved marketplace products can be pinned")
+        updates["pinned_offer_ids"] = normalized_ids
+    payout_fields = {"account_holder_name", "bank_name", "account_number", "ifsc_code", "pan_optional"}
+    if payout_fields.intersection(body):
+        details = _read_payout_details(profile)
+        for key in payout_fields.intersection(body):
+            details[key] = str(body[key]).strip()[:160]
+        if details.get("account_number") and not details.get("ifsc_code"):
+            raise HTTPException(status_code=422, detail="IFSC code is required when adding a bank account")
+        if any(str(details.get(key, "")).strip() for key in payout_fields) or profile.get("payout_details_enc"):
+            updates["payout_details_enc"] = _encrypt_payout_details(details)
     if updates:
         await db.affiliate_profiles.update_one({"user_id": str(user["id"])}, {"$set": updates})
-    return jsonable_encoder(await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0}))
+    saved = await db.affiliate_profiles.find_one({"user_id": str(user["id"])}, {"_id": 0})
+    profile_public = {key: value for key, value in saved.items() if key not in {"_id", "user_id", "payout_details_enc", "payout_details"}}
+    return jsonable_encoder({**profile_public, "payout_details": _read_payout_details(saved)})
 
 
 @app.post("/api/affiliates/payouts")
@@ -5144,6 +5317,10 @@ async def affiliate_request_payout(body: dict, user: dict = Depends(_require_use
     amount = round(sum(float(x.get("creator_commission_inr", 0) or 0) for x in conversions) - sum(float(x.get("amount_inr", 0) or 0) for x in paid), 2)
     if amount <= 0:
         raise HTTPException(422, "There are no unpaid verified commissions yet")
+    settings = await db.site_settings.find_one({"key": "main"}, {"_id": 0, "affiliate_creator_settings": 1}) or {}
+    minimum_payout = float((settings.get("affiliate_creator_settings") or {}).get("minimum_payout_inr", 500))
+    if amount < minimum_payout:
+        raise HTTPException(422, f"Your unpaid balance must reach ₹{minimum_payout:.0f} before requesting payout")
     payout = {"id": str(uuid.uuid4()), "affiliate_code": profile["affiliate_code"], "user_id": str(user["id"]), "amount_inr": amount, "upi_id": profile["upi_id"], "status": "pending", "created_at": datetime.now(timezone.utc)}
     await db.affiliate_payouts.insert_one(payout)
     return jsonable_encoder(payout)
@@ -5250,8 +5427,9 @@ async def partner_record_conversion(body: dict, request: Request):
     click = await db.offer_clicks.find_one({"id": click_id, "offer_id": offer_id}) if click_id else None
     settings = await db.site_settings.find_one({"key": "main"}) or {}
     split = {**PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_rules"], **(settings.get("affiliate_rules") or {})}
+    creator_settings = {**PUBLIC_SITE_SETTINGS_DEFAULTS["affiliate_creator_settings"], **(settings.get("affiliate_creator_settings") or {})}
     seller_commission = order_value * float(offer.get("commission_pct", 0) or 0) / 100
-    creator_cut = min(100, max(0, float(offer.get("creator_share_pct", split.get("creator_share_pct", 60)) or 0)))
+    creator_cut = min(100, max(0, float(offer.get("creator_share_pct", creator_settings.get("default_creator_commission_share_pct", split.get("creator_share_pct", 60))) or 0)))
     creator_code = str((click or {}).get("affiliate_code", ""))
     conversion = {"id": str(uuid.uuid4()), "order_id": order_id, "offer_id": offer_id, "partner_id": str(partner["id"]), "affiliate_code": creator_code, "order_value_inr": round(order_value, 2), "commission_inr": round(seller_commission, 2), "creator_commission_inr": round(seller_commission * creator_cut / 100, 2) if creator_code else 0, "platform_commission_inr": round(seller_commission * (100 - creator_cut) / 100, 2) if creator_code else round(seller_commission, 2), "created_at": datetime.now(timezone.utc)}
     conversion["marketplace"] = offer.get("marketplace", "")
