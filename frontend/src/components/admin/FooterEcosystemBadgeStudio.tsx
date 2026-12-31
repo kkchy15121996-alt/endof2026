@@ -31,7 +31,13 @@ export default function FooterEcosystemBadgeStudio() {
   }, [settings.data]);
 
   const save = useMutation({
-    mutationFn: () => apiPut("/admin/site-settings", { footer_ecosystem_badges: draft }),
+    mutationFn: async () => {
+      const saved = await apiPut<SettingsResponse>("/admin/site-settings", { footer_ecosystem_badges: draft });
+      if (!saved.footer_ecosystem_badges) {
+        throw new Error("The backend deployment does not yet support footer ecosystem badge settings. Try again after the API deploy completes.");
+      }
+      return saved;
+    },
     onSuccess: () => {
       toast.success("Footer ecosystem badges and spotlight saved");
       void queryClient.invalidateQueries({ queryKey: ["admin", "footer-ecosystem-badges"] });
@@ -55,6 +61,7 @@ export default function FooterEcosystemBadgeStudio() {
         <p className="text-xs font-black uppercase tracking-[.16em] text-sky-700">01 · Branding & Promotional Showcase</p>
         <h2 className="mt-2 font-heading text-2xl font-black">Footer App-Store & Play-Store Style Badge Bar</h2>
         <p className="mt-2 max-w-3xl text-sm text-slate-500">Edit the official brand/app badge content and colors. Logos are loaded directly from HTTPS URLs; this studio never uploads or stores image binaries.</p>
+        {!settings.data?.footer_ecosystem_badges && <p role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">The current API has not deployed footer badge settings yet. You can preview/edit this draft, but saving is disabled until the backend update is live.</p>}
         <label className="mt-5 flex items-center gap-3 rounded-xl border border-slate-200 p-3 text-sm font-bold">
           <input type="checkbox" checked={draft.spotlight_enabled} onChange={(event) => setDraft((current) => ({ ...current, spotlight_enabled: event.target.checked }))} />
           Show the top promotional spotlight banner
@@ -80,7 +87,7 @@ export default function FooterEcosystemBadgeStudio() {
           {id === "kapaglobal" && <p className="mt-3 rounded-xl bg-sky-50 p-3 text-xs leading-relaxed text-sky-800">This card uses the existing PWA install prompt and a quick share link. The destination website is included for browser fallbacks.</p>}
         </section>)}
       </div>
-      <Button type="button" disabled={save.isPending} onClick={() => save.mutate()}><Save className="mr-2 size-4" />{save.isPending ? "Saving…" : "Save Footer Badge Bar"}</Button>
+      <Button type="button" disabled={save.isPending || !settings.data?.footer_ecosystem_badges} onClick={() => save.mutate()}><Save className="mr-2 size-4" />{save.isPending ? "Saving…" : "Save Footer Badge Bar"}</Button>
     </div>
   );
 }
