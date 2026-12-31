@@ -72,6 +72,57 @@ export async function buyCourse(course: Course, qc: QueryClient, brand: string, 
   });
 }
 
+export async function buyTeacherBatch(
+  batch: { id: string; title: string },
+  qc: QueryClient,
+  brand: string,
+  color: string,
+  coinsToApply = 0,
+): Promise<boolean> {
+  const checkoutId = globalThis.crypto?.randomUUID?.() || `batch-${batch.id}-${Date.now()}`;
+  const checkout = await apiPost<{
+    mode: "coins" | "free" | "demo" | "order";
+    batch_id?: string;
+    coins_used?: number;
+    key_id?: string;
+    order_id?: string;
+    amount?: number;
+    currency?: string;
+    name?: string;
+    prefill_name?: string;
+    prefill_email?: string;
+  }>("/batches/enroll", { batch_id: batch.id, coins_to_apply: coinsToApply, checkout_id: checkoutId });
+  if (checkout.mode === "coins" || checkout.mode === "free") {
+    toast.success(checkout.mode === "coins" ? `${batch.title} unlocked with ${checkout.coins_used ?? 0} KapaCoins` : `${batch.title} is free — enrolment confirmed`);
+    await qc.invalidateQueries();
+    return true;
+  }
+  if (checkout.mode === "demo") {
+    await apiPost("/batches/demo-confirm", { order_id: checkout.order_id });
+    toast.success(`DEMO payment done — ${batch.title} unlocked (no real money moved)`);
+    await qc.invalidateQueries();
+    return true;
+  }
+  if (!checkout.key_id || !checkout.order_id) throw new Error("Payment checkout details are incomplete");
+  const result = await openRazorpay({
+    key_id: checkout.key_id,
+    order_id: checkout.order_id,
+    amount: checkout.amount ?? 0,
+    name: checkout.name ?? batch.title,
+    prefill_name: checkout.prefill_name ?? "",
+    prefill_email: checkout.prefill_email ?? "",
+    prefill_contact: "",
+  }, brand, color);
+  if (!result) {
+    await apiPost("/batches/cancel", { checkout_id: checkoutId });
+    return false;
+  }
+  await apiPost("/batches/verify", result);
+  toast.success(`${batch.title} unlocked — happy learning!`);
+  await qc.invalidateQueries();
+  return true;
+}
+
 /** Opens Razorpay for a store order; resolves with the signed result, or null if the buyer closes it. */
 export async function openRazorpay(o: { key_id: string; order_id: string; amount: number; name: string; prefill_name: string; prefill_email: string; prefill_contact: string }, brand: string, color: string): Promise<Record<string, string> | null> {
   await loadCheckout();

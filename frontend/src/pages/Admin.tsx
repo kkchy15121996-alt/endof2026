@@ -38,6 +38,7 @@ import { APPEARANCE_THEMES } from "@/lib/appearanceThemes";
 import { SITE_UI_CONTROLS, PORTAL_ACL_MODULES, PORTAL_ACL_ROLES } from "@/lib/siteControls";
 import AdminCoins from "@/components/AdminCoins";
 import AdminCommerce from "@/components/AdminCommerce";
+import AdminBatchStudio from "@/components/AdminBatchStudio";
 import { canAccessAdmin, isControlPanelUser } from "@/lib/persistedUser";
 import SiteControlStudio from "@/components/admin/SiteControlStudio";
 
@@ -1862,7 +1863,7 @@ export default function Admin() {
       overview: "group-00", business: "group-00", radar: "group-00", customers: "group-00", gst: "group-00",
       tests: "group-01", questions: "group-01", mains: "group-01", materials: "group-01", pdf: "group-01", "nta-engine": "group-01", ca: "group-01", desks: "group-01", desk_posts: "group-01", "eligibility-rules": "group-01", "official-alerts": "group-01",
       reels: "group-02", "reel-quiz-diagnostics": "group-02", "partner-teachers": "group-02", "affiliate-studio": "group-02",
-      courses: "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03",
+      courses: "group-03", "batch-settlements": "group-03", store: "group-03", orders: "group-03", payments: "group-03", shipping: "group-03", "offers-coins": "group-03", commerce: "group-03",
       "theme-studio": "group-04", "brand-footer-app": "group-04", "brand-header": "group-04", "login-slider": "group-04", "footer-studio": "group-04", "exam-hero": "group-04", site: "group-04",
       roles: "group-05", "auth-keys": "group-05", account: "group-05", "site-controls": "group-05",
       "saas-tenants": "group-06", media: "group-06",
@@ -1878,7 +1879,7 @@ export default function Admin() {
     { id: "group-00", title: "00 · Overview & Live Analytics", items: [["overview", "Live KPI Workspace", "overview"], ["business", "Business & Revenue Analytics", "analytics"], ["radar", "Live Geo-Radar", "customer-360"], ["customers", "Customer 360° Profiles", "customer-360"], ["gst", "GST & Invoice Settings", "gst"]] },
     { id: "group-01", title: "01 · Learning, Folders & Official Alerts", items: [["tests", "Categories, Sub-Exams & Folders", "tests"], ["questions", "Master Question Bank", "tests"], ["mains", "Mains Questions", "mains-material"], ["materials", "Study Materials", "mains-material"], ["pdf", "PDF / Web / Screenshot / Bulk Builder", "pdf-converter"], ["nta-engine", "CBT Templates, Timers & Rules", "tests"], ["ca", "Current Affairs", "current-affairs"], ["desks", "Exam Notification Desks", "exam-notifications"], ["desk_posts", "Exam Notification Posts", "exam-notifications"], ["eligibility-rules", "Eligibility Rules", "exam-notifications"], ["official-alerts", "Official Auto-Sync Alerts", "tests"]] },
     { id: "group-02", title: "02 · Reels, Partners & Affiliate Studio", items: [["reels", "Reels, Approvals & Channel Sync", "tests"], ["reel-quiz-diagnostics", "Quiz Health & Attempts", "tests"], ["partner-teachers", "Partner Accounts & Reels Review", "tests"], ["affiliate-studio", "Affiliate, Seller Sync & Settlement Studio", "partners"]] },
-    { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
+    { id: "group-03", title: "03 · Offers, Marketplace & Payouts", items: [["courses", "Courses & Subscriptions", "courses"], ["batch-settlements", "Teacher Course Sales & Settlements", "courses"], ["store", "Products & Store", "store"], ["orders", "Orders & Invoices", "orders"], ["payments", "Payment Gateway", "keys"], ["shipping", "Shipping & Delivery", "shipping"], ["offers-coins", "Offers, Coin Economy & Commissions", "offers-coins"], ["commerce", "Partner Pitches, Store Sync & Attribution", "offers-coins"]] },
     { id: "group-04", title: "04 · Branding, Appearance & Page Studio", items: [["theme-studio", "UI & Theme Studio", "theme"], ["brand-footer-app", "Brand, Footer & App Sync", "theme"], ["brand-header", "Brand & 3D Header Studio", "theme"], ["login-slider", "Login Slider & Showcase", "theme"], ["footer-studio", "Footer & 3D Glow", "theme"], ["exam-hero", "Exam Notifications Hero", "theme"], ["site", "Theme & Page Builder", "theme"]] },
     { id: "group-05", title: "05 · Admin, Security & Access Controls", items: [["roles", "Staff Roles & Access", "roles"], ["auth-keys", "Auth & Messaging Keys", "keys"], ["site-controls", "Dynamic Buttons & Partner Portal Permissions", "theme"], ["account", "Admin Password", "account"]] },
     { id: "group-06", title: "06 · Tenants & Media Library", items: [["saas-tenants", "Client Approvals & Domains", "saas"], ["media", "Media Library", "media"]] },
@@ -1967,6 +1968,7 @@ export default function Admin() {
         <TabsContent value="desk_posts" className="mt-6"><DeskPostsTab /></TabsContent>
         <TabsContent value="eligibility-rules" className="mt-6"><AdminActionGate module="exam-notifications" action="can_edit"><ExamEligibilityRulesAdmin /></AdminActionGate></TabsContent>
         <TabsContent value="courses" className="mt-6"><PaymentStatus /><CrudSection collection="courses" title="Courses & Subscriptions" fields={COURSE_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ₹${r.price}${r.period ?? ""} · ${r.published ? "published" : "draft"}` })} /></TabsContent>
+        <TabsContent value="batch-settlements" className="mt-6"><AdminBatchStudio /></TabsContent>
         <TabsContent value="store" className="mt-6"><CrudSection collection="products" title="Store products (delivered)" fields={PRODUCT_FIELDS} display={(r) => ({ primary: String(r.title), secondary: `${r.kind} · ₹${r.price} · ${r.weight_grams} g · ${r.published ? "published" : "draft"}` })} /></TabsContent>
         <TabsContent value="orders" className="mt-6"><OrdersAdmin /></TabsContent>
         <TabsContent value="payments" className="mt-6"><PaymentSettingsPanel /></TabsContent>

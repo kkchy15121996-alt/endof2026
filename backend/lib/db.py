@@ -131,6 +131,16 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("partner_id", ASCENDING), ("order_id", ASCENDING)], name="seller_order_id", unique=True),
         IndexModel([("affiliate_code", ASCENDING), ("created_at", DESCENDING)], name="affiliate_conversions_recent"),
     ],
+    "teacher_batches": [
+        IndexModel([("id", ASCENDING)], name="teacher_batch_id", unique=True),
+        IndexModel([("partner_id", ASCENDING), ("status", ASCENDING), ("category", ASCENDING)], name="partner_batch_catalog"),
+    ],
+    "batch_enrollments": [
+        IndexModel([("id", ASCENDING)], name="batch_enrollment_id", unique=True),
+        IndexModel([("user_id", ASCENDING), ("batch_id", ASCENDING)], name="user_batch_enrollment", unique=True),
+        IndexModel([("partner_id", ASCENDING), ("payment_status", ASCENDING), ("settled", ASCENDING)], name="partner_batch_settlements"),
+    ],
+    "batch_settlements": [IndexModel([("id", ASCENDING)], name="batch_settlement_id", unique=True)],
     "coupon_redemptions": [IndexModel([("offer_id", ASCENDING), ("user_id", ASCENDING)], name="user_offer_coupon", unique=True)],
     "affiliate_payouts": [
         IndexModel([("id", ASCENDING)], name="affiliate_payout_id", unique=True),

@@ -277,10 +277,15 @@ async def razorpay_webhook(request: Request):
             order = await db.orders.find_one({"order_id": rec["store_order_id"]})
             if order:
                 await mark_paid(order, "razorpay", pay["id"])
+        elif rec and rec.get("kind") == "batch" and pay.get("amount") == rec["amount"]:
+            from routers.teacher_batches import _finish_enrollment
+            await _finish_enrollment(rec, pay["id"])
     elif name == "payment.failed":
         pay = payload.get("payment", {}).get("entity", {})
         if pay.get("order_id"):
-            await db.payments.update_one({"order_id": pay["order_id"], "status": "created"}, {"$set": {"status": "failed"}})
+            rec = await db.payments.find_one({"order_id": pay["order_id"], "status": "created"})
+            if not rec or rec.get("kind") != "batch":
+                await db.payments.update_one({"order_id": pay["order_id"], "status": "created"}, {"$set": {"status": "failed"}})
     elif name.startswith("subscription."):
         sub = payload.get("subscription", {}).get("entity", {})
         rec = await db.payments.find_one({"subscription_id": sub.get("id")}) if sub.get("id") else None

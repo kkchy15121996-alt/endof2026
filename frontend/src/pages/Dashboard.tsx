@@ -10,6 +10,7 @@ import { useMe } from "@/hooks/useMe";
 import { usePublicSiteSettings } from "@/hooks/useSite";
 import type { TestAttemptAnalytics, TestAttemptOut, TestResult } from "@/lib/types";
 import PostTestAnalytics from "@/components/PostTestAnalytics";
+import MyEnrolledBatches from "@/components/MyEnrolledBatches";
 
 interface TargetExam {
   exam_id: string;
@@ -281,6 +282,8 @@ export default function Dashboard() {
         </div>
         <button type="button" onClick={() => void shareQuote()} aria-label="Share today's quote" className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50"><Share2 className="size-4" /></button>
       </header>
+
+      <MyEnrolledBatches />
 
       <FolderFrame id="countdowns" title="Live Exam Countdowns & Readiness" summary={`${completedTests} tests completed · ${currentTargets.length} target exams`} icon={Target} open={openSection === "countdowns"} onToggle={toggleSection}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

@@ -752,7 +752,7 @@ DEFAULT_THEME_PRESETS = {
 
 PORTAL_ACL_MODULES = (
     "sync", "folders", "quiz", "analytics", "offers", "storefront",
-    "blog", "seller-offers", "payouts", "affiliate-links",
+    "blog", "seller-offers", "payouts", "batches", "affiliate-links",
     "affiliate-analytics", "affiliate-payouts",
 )
 PORTAL_ACL_ACTIONS = ("can_view", "can_create", "can_edit", "can_delete")
@@ -774,9 +774,9 @@ def _portal_acl_role(view: set[str], create: set[str] | None = None, edit: set[s
 
 DEFAULT_PORTAL_ACL = {
     "partner": _portal_acl_role(
-        {"sync", "folders", "quiz", "analytics", "offers", "storefront", "blog", "seller-offers", "payouts"},
-        {"sync", "folders", "offers", "seller-offers", "blog", "payouts"},
-        {"sync", "folders", "quiz", "offers", "storefront", "seller-offers", "blog"},
+        {"sync", "folders", "quiz", "analytics", "offers", "storefront", "blog", "seller-offers", "payouts", "batches"},
+        {"sync", "folders", "offers", "seller-offers", "blog", "payouts", "batches"},
+        {"sync", "folders", "quiz", "offers", "storefront", "seller-offers", "blog", "batches"},
     ),
     "seller": _portal_acl_role(
         {"analytics", "storefront", "seller-offers", "payouts"},
@@ -3726,13 +3726,23 @@ async def partner_my_reels(user: dict = Depends(_require_partner)):
     return {"reels": reels}
 
 
-CREATOR_PROFILE_FIELDS = {"name", "brand_name", "bio", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_id", "featured_video_title", "glass_opacity", "ambient_motion_enabled", "handle", "youtube_playlists"}
+CREATOR_PROFILE_FIELDS = {"name", "brand_name", "bio", "tagline", "accent_color", "card_style", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_id", "featured_video_title", "glass_opacity", "ambient_motion_enabled", "handle", "youtube_playlists"}
 
 
 def _creator_profile_values(body: dict) -> dict:
     updates = {key: body[key] for key in CREATOR_PROFILE_FIELDS if key in body}
-    for key in ("name", "brand_name", "bio", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_title", "handle"):
+    for key in ("name", "brand_name", "bio", "tagline", "channel_url", "avatar_url", "banner_url", "featured_video_url", "featured_video_title", "handle"):
         if key in updates: updates[key] = str(updates[key] or "").strip()[:4000]
+    if "accent_color" in updates:
+        accent = str(updates["accent_color"] or "").strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+            raise HTTPException(422, "accent_color must be a six-digit hex color")
+        updates["accent_color"] = accent
+    if "card_style" in updates:
+        style = str(updates["card_style"] or "")
+        if style not in {"Glass", "Clean Paper", "Dark Studio"}:
+            raise HTTPException(422, "card_style must be Glass, Clean Paper, or Dark Studio")
+        updates["card_style"] = style
     if "glass_opacity" in updates: updates["glass_opacity"] = max(0.55, min(0.95, float(updates["glass_opacity"])))
     if "ambient_motion_enabled" in updates: updates["ambient_motion_enabled"] = bool(updates["ambient_motion_enabled"])
     video_id = _youtube_id(str(updates.get("featured_video_url", "")))
@@ -4100,10 +4110,30 @@ async def creator_storefront(slug: str, request: Request, user: dict | None = De
     for test in tests:
         subject = str(test.get("subject") or "General"); subjects.setdefault(subject, {"subject": subject, "folders": [], "tests": []})["tests"].append(test)
     profile = await db.creator_profiles.find_one({"creator_slug": slug}, {"_id": 0}) or {}
+    batches = await db.teacher_batches.find(
+        {"partner_id": partner_id, "status": "approved"} if partner_id else {"id": "__none__"},
+        {"_id": 0, "id": 1, "title": 1, "description": 1, "cover_image_url": 1, "mrp": 1, "offer_price": 1, "category": 1, "sub_category": 1, "valid_till": 1, "modules": 1, "lessons": 1, "coin_discount_allowed": 1, "teacher_name": 1},
+    ).sort("category", 1).to_list(2000)
+    current_time = datetime.now(timezone.utc)
+    batches = [
+        batch for batch in batches
+        if not batch.get("valid_till")
+        or _batch_expiry_is_current(str(batch["valid_till"]), current_time)
+    ]
     featured_url = str(profile.get("featured_video_url") or (reels[0].get("video_url", "") if reels else ""))
     featured_id = str(profile.get("featured_video_id") or _youtube_id(featured_url))
-    creator = {"slug": slug, "id": partner_id, "name": profile.get("name") or name, "brand_name": profile.get("brand_name") or partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": profile.get("bio") or partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "banner_url": profile.get("banner_url") or partner.get("banner_url", ""), "avatar_url": profile.get("avatar_url") or partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": profile.get("channel_url") or channel, "followers": followers, "following": following, "handle": profile.get("handle") or (channel.rstrip("/").split("/")[-1] if channel else slug), "featured_video_url": featured_url, "featured_video_id": featured_id, "featured_video_title": profile.get("featured_video_title") or (reels[0].get("title", "Featured lesson") if reels else "Featured lesson"), "glass_opacity": float(profile.get("glass_opacity", 0.78)), "ambient_motion_enabled": bool(profile.get("ambient_motion_enabled", True)), "views": int(reels[0].get("views_count", 0) if reels else 0), "synced_at": profile.get("updated_at") or (reels[0].get("created_at") if reels else None)}
-    return jsonable_encoder({"creator": creator, "subjects": list(subjects.values()), "folders": folders, "tests": tests, "reels": reels, "articles": articles, "playlists": playlists})
+    creator = {"slug": slug, "id": partner_id, "name": profile.get("name") or name, "brand_name": profile.get("brand_name") or partner.get("brand_name") or (reels[0].get("teacher_brand") if reels else name), "bio": profile.get("bio") or partner.get("bio") or partner.get("description") or "Exam-focused lessons, practice and notes.", "tagline": profile.get("tagline", ""), "accent_color": profile.get("accent_color", "#4F46E5"), "card_style": profile.get("card_style", "Glass"), "banner_url": profile.get("banner_url") or partner.get("banner_url", ""), "avatar_url": profile.get("avatar_url") or partner.get("logo_url") or (reels[0].get("teacher_logo_url", "") if reels else ""), "channel_url": profile.get("channel_url") or channel, "followers": followers, "following": following, "handle": profile.get("handle") or (channel.rstrip("/").split("/")[-1] if channel else slug), "featured_video_url": featured_url, "featured_video_id": featured_id, "featured_video_title": profile.get("featured_video_title") or (reels[0].get("title", "Featured lesson") if reels else "Featured lesson"), "glass_opacity": float(profile.get("glass_opacity", 0.78)), "ambient_motion_enabled": bool(profile.get("ambient_motion_enabled", True)), "views": int(reels[0].get("views_count", 0) if reels else 0), "synced_at": profile.get("updated_at") or (reels[0].get("created_at") if reels else None)}
+    return jsonable_encoder({"creator": creator, "subjects": list(subjects.values()), "folders": folders, "tests": tests, "reels": reels, "articles": articles, "playlists": playlists, "batches": batches, "partner_page_layout": partner.get("partner_page_layout") or {"blocks": []}})
+
+
+def _batch_expiry_is_current(value: str, current_time: datetime) -> bool:
+    try:
+        expiry = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    return expiry > current_time
 
 
 @app.put("/api/creators/{slug}/follow")
@@ -4203,7 +4233,7 @@ async def admin_create_partner(body: PartnerCreateIn, admin: dict = Depends(_req
 
 @app.get("/api/admin/partners")
 async def admin_partners(admin: dict = Depends(_require_super_admin)):
-    partners = await db.partner_teachers.find({}, {"_id":0, "offer_sync_key_hash":0}).to_list(100)
+    partners = await db.partner_teachers.find({}, {"_id":0, "offer_sync_key_hash":0, "payout_details":0, "payout_details_enc":0}).to_list(100)
     return partners
 
 
@@ -4211,8 +4241,10 @@ async def admin_partners(admin: dict = Depends(_require_super_admin)):
 async def admin_partner_update(partner_id: str, body: dict, admin: dict = Depends(_require_super_admin)):
     body.pop("id", None)
     body.pop("offer_sync_key_hash", None)
+    body.pop("payout_details", None)
+    body.pop("payout_details_enc", None)
     await db.partner_teachers.update_one({"id": partner_id}, {"$set": body})
-    return await db.partner_teachers.find_one({"id": partner_id}, {"_id":0, "offer_sync_key_hash":0}) or {}
+    return await db.partner_teachers.find_one({"id": partner_id}, {"_id":0, "offer_sync_key_hash":0, "payout_details":0, "payout_details_enc":0}) or {}
 
 
 @app.put("/api/admin/reels/{reel_id}")
@@ -4366,6 +4398,7 @@ from routers.enterprise import admin_router as enterprise_admin_router, invoice_
 from routers.eligibility import admin_router as eligibility_admin_router, router as eligibility_router
 from routers.coins import admin as coin_admin_router, partner as coin_partner_router, public as coin_public_router
 from routers.commerce import admin as commerce_admin_router, partner as commerce_partner_router, public as commerce_public_router
+from routers.teacher_batches import router as teacher_batches_router
 
 for resource_router in (
     auth_router, content_router, questions_router,
@@ -4378,6 +4411,7 @@ for resource_router in (
     eligibility_router, eligibility_admin_router,
     coin_public_router, coin_partner_router, coin_admin_router,
     commerce_public_router, commerce_partner_router, commerce_admin_router,
+    teacher_batches_router,
 ):
     api_router.include_router(resource_router)
 

@@ -47,6 +47,7 @@ export const PORTAL_ACL_MODULES = [
   { key: "storefront", label: "Storefront & Catalog" },
   { key: "blog", label: "Creator Articles" },
   { key: "seller-offers", label: "Seller Offer Sync" },
+  { key: "batches", label: "Courses & Batch Marketplace" },
   { key: "payouts", label: "Seller Payout Requests" },
   { key: "affiliate-links", label: "Affiliate Deal Links" },
   { key: "affiliate-analytics", label: "Affiliate Analytics" },
