@@ -66,7 +66,7 @@ export default function CreatorHub() {
   const [quizAnswers,setQuizAnswers]=useState<Record<number,number>>({});
   const [quizScore,setQuizScore]=useState<number|null>(null);
   const cacheKey=`kg_creator_storefront_${slug}${demoMode?":demo":""}`;
-  const query=useQuery({queryKey:["creator-storefront",slug,demoMode?"youtuber":"live"],queryFn:()=>apiGet<CreatorStorefront>(`/creators/${encodeURIComponent(slug)}/storefront${demoMode?"?demo=youtuber":""}`),initialData:()=>{if(demoMode)return cachedDemo();try{const raw=localStorage.getItem(cacheKey);return raw?JSON.parse(raw) as CreatorStorefront:undefined;}catch{return undefined;}},staleTime:15_000,refetchOnMount:"always",refetchInterval:30_000,placeholderData:(previous)=>previous});
+  const query=useQuery({queryKey:["creator-storefront",slug,demoMode?"youtuber":"live"],queryFn:async()=>{const response=await apiGet<CreatorStorefront>(`/creators/${encodeURIComponent(slug)}/storefront${demoMode?"?demo=youtuber":""}`);return demoMode&&!response.creator?.demo?cachedDemo():response;},initialData:()=>{if(demoMode)return cachedDemo();try{const raw=localStorage.getItem(cacheKey);return raw?JSON.parse(raw) as CreatorStorefront:undefined;}catch{return undefined;}},staleTime:15_000,refetchOnMount:"always",refetchInterval:30_000,placeholderData:(previous)=>previous});
   useEffect(()=>{if(query.data)localStorage.setItem(cacheKey,JSON.stringify(query.data));},[cacheKey,query.data]);
   useEffect(()=>{setTheme(cachedTheme(slug));},[slug]);
   useEffect(()=>{if(batchesOpen)document.getElementById("teacher-batch-explorer")?.scrollIntoView({behavior:"smooth",block:"start"});},[batchesOpen]);
